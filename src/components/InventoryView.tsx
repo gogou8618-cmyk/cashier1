@@ -1,0 +1,612 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Eye, History, Lock, Plus, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { createClient } from '../api';
+import { tr } from '../i18n';
+import type { BranchStatus, MobileEvent, SessionData } from '../types';
+import { asRec, extractItems, formatDateTime, getNum, getStr, money } from '../utils/events';
+
+interface Props {
+  session: SessionData;
+  english: boolean;
+  selectedBranch: string;
+  onSelectBranch: (code: string) => void;
+  onSessionUpdate: (s: SessionData | null) => void;
+}
+
+interface StockMovement {
+  id: string;
+  type: string;
+  branchCode: string;
+  delta: number;
+  createdAt: string;
+  reference: string;
+}
+
+interface ProductSummary {
+  barcode: string;
+  name: string;
+  purchasePrice: number;
+  salePrice: number;
+  minStock: number;
+  stockByBranch: Record<string, number>;
+  movements: StockMovement[];
+}
+
+export const InventoryView: React.FC<Props> = ({
+  session,
+  english,
+  selectedBranch,
+  onSelectBranch,
+  onSessionUpdate,
+}) => {
+  const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
+
+  const [branches, setBranches] = useState<BranchStatus[]>([]);
+  const [branchFilter, setBranchFilter] = useState<string>(selectedBranch || 'ALL');
+  const [search, setSearch] = useState('');
+  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [events, setEvents] = useState<MobileEvent[]>([]);
+  const [productEvents, setProductEvents] = useState<MobileEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<ProductSummary | null>(null);
+
+  // Add/Edit Product form (Owner only for unified sale price)
+  const [showProdForm, setShowProdForm] = useState(false);
+  const [pBarcode, setPBarcode] = useState('');
+  const [pName, setPName] = useState('');
+  const [pBuy, setPBuy] = useState('');
+  const [pSell, setPSell] = useState('');
+  const [pMinStock, setPMinStock] = useState('5');
+
+  // Stock adjustment form
+  const [showAdjForm, setShowAdjForm] = useState(false);
+  const [adjBranch, setAdjBranch] = useState(selectedBranch || '');
+  const [adjBarcode, setAdjBarcode] = useState('');
+  const [adjDelta, setAdjDelta] = useState('');
+  const [adjReason, setAdjReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const isManager = String(session.role || '').toLowerCase() === 'manager';
+
+  useEffect(() => {
+    if (selectedBranch) {
+      setBranchFilter(selectedBranch);
+      setAdjBranch(selectedBranch);
+    }
+  }, [selectedBranch]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const st = await client.status();
+      setBranches(st.branches);
+      if (!adjBranch && st.branches[0]?.code) setAdjBranch(st.branches[0].code);
+      const [prodRes, allOps] = await Promise.all([
+        client.mobileOperations('ALL', 'Product', { limit: 1000 }),
+        client.mobileOperations('ALL', undefined, { limit: 1000 }),
+      ]);
+      setProductEvents(prodRes.events);
+      setEvents(allOps.events);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل المخزن', 'Failed to load inventory'));
+    } finally {
+      setLoading(false);
+    }
+  }, [client, adjBranch, english]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const branchNameMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const b of branches) m.set(b.code.toUpperCase(), b.name || b.code);
+    return m;
+  }, [branches]);
+
+  const catalog = useMemo(() => {
+    const map = new Map<string, ProductSummary>();
+    // Events are ordered DESC (newest first) -> keep newest product definition per barcode
+    for (const ev of productEvents) {
+      const p = ev.payload;
+      const barcode = getStr(p, 'Barcode', 'barcode');
+      if (!barcode) continue;
+      if (!map.has(barcode)) {
+        map.set(barcode, {
+          barcode,
+          name: getStr(p, 'Name', 'name') || barcode,
+          purchasePrice: getNum(p, 'PurchasePrice', 'purchasePrice'),
+          salePrice: getNum(p, 'SalePrice', 'salePrice'),
+          minStock: getNum(p, 'MinStock', 'minStock') || 3,
+          stockByBranch: {},
+          movements: [],
+        });
+      }
+    }
+
+    const ensure = (barcode: string, fallbackName = ''): ProductSummary => {
+      let item = map.get(barcode);
+      if (!item) {
+        item = {
+          barcode,
+          name: fallbackName || barcode,
+          purchasePrice: 0,
+          salePrice: 0,
+          minStock: 3,
+          stockByBranch: {},
+          movements: [],
+        };
+        map.set(barcode, item);
+      }
+      return item;
+    };
+
+    const addMove = (barcode: string, name: string, branchCode: string, delta: number, type: string, createdAt: string, reference: string) => {
+      if (!barcode || !branchCode || !Number.isFinite(delta) || delta === 0) return;
+      const bc = branchCode.toUpperCase();
+      const prod = ensure(barcode, name);
+      prod.stockByBranch[bc] = (prod.stockByBranch[bc] || 0) + delta;
+      prod.movements.push({ id: `${bc}-${type}-${createdAt}-${prod.movements.length}`, type, branchCode: bc, delta, createdAt, reference });
+    };
+
+    // Process movement events chronologically
+    const ordered = [...events].reverse();
+    for (const ev of ordered) {
+      const p = ev.payload;
+      const bc = ev.branchCode;
+      if (ev.entityType === 'Purchase') {
+        const pur = asRec(p.Purchase) || asRec(p.purchase) || p;
+        const ref = getStr(pur, 'InvoiceNo', 'invoiceNo') || ev.eventId;
+        const dt = getStr(pur, 'CreatedAt', 'createdAt') || ev.createdAt;
+        for (const it of extractItems(p)) addMove(it.barcode, it.name, bc, it.quantity, english ? 'Purchase' : 'مشتريات', dt, ref);
+      } else if (ev.entityType === 'Sale') {
+        const sale = asRec(p.Sale) || asRec(p.sale) || p;
+        const ref = getStr(sale, 'InvoiceNo', 'invoiceNo') || ev.eventId;
+        const dt = getStr(sale, 'CreatedAt', 'createdAt') || ev.createdAt;
+        for (const it of extractItems(p)) addMove(it.barcode, it.name, bc, -Math.abs(it.quantity), english ? 'Sale' : 'مبيعات', dt, ref);
+      } else if (ev.entityType === 'Return') {
+        const sale = asRec(p.Sale) || asRec(p.sale) || p;
+        const ref = getStr(sale, 'InvoiceNo', 'invoiceNo') || ev.eventId;
+        const dt = getStr(sale, 'CreatedAt', 'createdAt') || ev.createdAt;
+        for (const it of extractItems(p)) addMove(it.barcode, it.name, bc, Math.abs(it.quantity), english ? 'Return' : 'مرتجع', dt, ref);
+      } else if (ev.entityType === 'Transfer') {
+        const fromBc = getStr(p, 'FromBranchCode', 'fromBranchCode') || bc;
+        const toBc = getStr(p, 'ToBranchCode', 'toBranchCode', 'DestinationBranchCode');
+        const dt = getStr(p, 'CreatedAt', 'createdAt') || ev.createdAt;
+        for (const it of extractItems(p)) {
+          addMove(it.barcode, it.name, fromBc, -Math.abs(it.quantity), english ? 'Transfer Out' : 'تحويل صادر', dt, `${fromBc} → ${toBc}`);
+          if (toBc) addMove(it.barcode, it.name, toBc, Math.abs(it.quantity), english ? 'Transfer In' : 'تحويل وارد', dt, `${fromBc} → ${toBc}`);
+        }
+      } else if (ev.entityType === 'StockAdjustment') {
+        const barcode = getStr(p, 'Barcode', 'barcode');
+        const delta = getNum(p, 'delta', 'Delta');
+        const reason = getStr(p, 'reason', 'Reason') || (english ? 'Adjustment' : 'تسوية');
+        addMove(barcode, barcode, bc, delta, english ? 'Adjustment' : 'تسوية مخزون', ev.createdAt, reason);
+      }
+    }
+
+    for (const prod of map.values()) {
+      prod.movements.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+    }
+    return [...map.values()];
+  }, [productEvents, events, english]);
+
+  const getQtyForFilter = useCallback(
+    (prod: ProductSummary) => {
+      if (branchFilter === 'ALL') {
+        return Object.values(prod.stockByBranch).reduce((a, b) => a + b, 0);
+      }
+      return prod.stockByBranch[branchFilter.toUpperCase()] || 0;
+    },
+    [branchFilter]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return catalog.filter((p) => {
+      if (q && !p.barcode.toLowerCase().includes(q) && !p.name.toLowerCase().includes(q)) return false;
+      if (lowStockOnly && getQtyForFilter(p) > p.minStock) return false;
+      return true;
+    });
+  }, [catalog, search, lowStockOnly, getQtyForFilter]);
+
+  const saveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetBranch = branchFilter !== 'ALL' ? branchFilter : branches[0]?.code || 'MAIN';
+    setSubmitting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await client.createMobileOperation({
+        requestId: crypto.randomUUID(),
+        branchCode: targetBranch,
+        entityType: 'Product',
+        operation: 'Upsert',
+        payload: {
+          Barcode: pBarcode.trim(),
+          Name: pName.trim(),
+          PurchasePrice: Number(pBuy) || 0,
+          SalePrice: Number(pSell) || 0,
+          MinStock: Number(pMinStock) || 3,
+          IsActive: true,
+        },
+      });
+      setMessage(tr(english, 'تم حفظ المنتج وتحديث السعر الموحد لجميع فروع الشركة.', 'Product saved and synced across company branches.'));
+      setShowProdForm(false);
+      setPBarcode('');
+      setPName('');
+      setPBuy('');
+      setPSell('');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ المنتج', 'Failed to save product'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const saveAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adjBranch) return;
+    setSubmitting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await client.createMobileOperation({
+        requestId: crypto.randomUUID(),
+        branchCode: adjBranch,
+        entityType: 'StockAdjustment',
+        operation: 'Create',
+        payload: {
+          Barcode: adjBarcode.trim(),
+          delta: Number(adjDelta) || 0,
+          reason: adjReason.trim() || 'تسوية جرد',
+        },
+      });
+      setMessage(tr(english, 'تم تسجيل تسوية المخزون بنجاح.', 'Stock adjustment saved.'));
+      setShowAdjForm(false);
+      setAdjBarcode('');
+      setAdjDelta('');
+      setAdjReason('');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ التسوية', 'Failed to adjust stock'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+            {tr(english, 'المخزن والمنتجات', 'Inventory & Catalog')}
+          </h2>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'كتالوج المنتجات الموحد وأرصدة كل فرع وحركة المخزون وحدود التنبيه', 'Shared catalog, per-branch quantities, low-stock alerts & movement log')}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setShowAdjForm((v) => !v);
+              setShowProdForm(false);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer glass-card"
+            style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            {tr(english, 'تسوية مخزون', 'Adjust stock')}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowProdForm((v) => !v);
+              setShowAdjForm(false);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
+            style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}
+          >
+            <Plus className="w-4 h-4" />
+            {tr(english, 'إضافة / تعديل منتج', 'Add / edit product')}
+          </button>
+          <button
+            type="button"
+            onClick={load}
+            disabled={loading}
+            className="p-2 rounded-xl border cursor-pointer glass-card"
+            style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-3 gap-3 items-end" style={{ borderColor: 'var(--border)' }}>
+        <div>
+          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
+          <select
+            value={branchFilter}
+            onChange={(e) => {
+              setBranchFilter(e.target.value);
+              if (e.target.value !== 'ALL') onSelectBranch(e.target.value);
+            }}
+            className="w-full rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
+            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+          >
+            <option value="ALL">{tr(english, 'جميع فروع الشركة', 'All company branches')}</option>
+            {branches.map((b) => (
+              <option key={b.code} value={b.code}>{b.name || b.code}</option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'بحث بالباركود أو اسم المنتج', 'Search barcode or name')}</label>
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3" style={{ color: 'var(--text-muted)' }} />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={tr(english, 'ابحث عن منتج...', 'Search products...')}
+              className="w-full rounded-xl ps-8 pe-3 py-2 text-xs border outline-none"
+              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            />
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 cursor-pointer py-2 text-xs font-semibold" style={{ color: lowStockOnly ? 'var(--status-error)' : 'var(--text-primary)' }}>
+          <input type="checkbox" checked={lowStockOnly} onChange={(e) => setLowStockOnly(e.target.checked)} className="accent-amber-400" />
+          <AlertTriangle className="w-4 h-4" style={{ color: 'var(--gold)' }} />
+          {tr(english, 'الأصناف التي وصلت لحد التنبيه فقط', 'Low stock alert items only')}
+        </label>
+      </div>
+
+      {/* Add/Edit Product Form */}
+      {showProdForm && (
+        <form onSubmit={saveProduct} className="rounded-2xl p-4 border glass-card space-y-3" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)' }}>
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold" style={{ color: 'var(--gold)' }}>
+              {tr(english, 'إضافة أو تعديل منتج (سعر البيع الموحد لصاحب الشركة فقط)', 'Add / Update Product (Unified Price — Owner Only)')}
+            </h3>
+            <button type="button" onClick={() => setShowProdForm(false)} className="text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+              {tr(english, 'إغلاق', 'Close')}
+            </button>
+          </div>
+          {isManager ? (
+            <div className="flex items-center gap-2 p-3 rounded-xl border text-xs" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>
+              <Lock className="w-4 h-4 shrink-0" />
+              {tr(english, 'صاحب الشركة وحده هو الذي يستطيع تعديل كتالوج المنتجات أو تغيير سعر البيع الموحد.', 'Only the company owner can change unified selling prices.')}
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+                <input required value={pBarcode} onChange={(e) => setPBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+                <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+                <input required type="number" step="any" value={pBuy} onChange={(e) => setPBuy(e.target.value)} placeholder={tr(english, 'سعر الشراء', 'Purchase price')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+                <input required type="number" step="any" value={pSell} onChange={(e) => setPSell(e.target.value)} placeholder={tr(english, 'سعر البيع الموحد', 'Unified sale price')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+                <input type="number" value={pMinStock} onChange={(e) => setPMinStock(e.target.value)} placeholder={tr(english, 'حد التنبيه', 'Min stock')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+              </div>
+              <button type="submit" disabled={submitting} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}>
+                {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ وتعميم السعر الموحد', 'Save unified price')}
+              </button>
+            </>
+          )}
+        </form>
+      )}
+
+      {/* Stock Adjustment Form */}
+      {showAdjForm && (
+        <form onSubmit={saveAdjustment} className="rounded-2xl p-4 border glass-card space-y-3" style={{ borderColor: 'color-mix(in srgb, var(--cyan) 45%, transparent)' }}>
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold" style={{ color: 'var(--cyan)' }}>{tr(english, 'تسوية رصيد المخزن للفرع', 'Branch Stock Adjustment')}</h3>
+            <button type="button" onClick={() => setShowAdjForm(false)} className="text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إغلاق', 'Close')}</button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <select value={adjBranch} onChange={(e) => setAdjBranch(e.target.value)} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+              {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
+            </select>
+            <input required value={adjBarcode} onChange={(e) => setAdjBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+            <input required type="number" step="any" value={adjDelta} onChange={(e) => setAdjDelta(e.target.value)} placeholder={tr(english, 'فرق الكمية (+ أو -)', 'Quantity delta')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+            <input value={adjReason} onChange={(e) => setAdjReason(e.target.value)} placeholder={tr(english, 'سبب التسوية', 'Reason')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+          </div>
+          <button type="submit" disabled={submitting} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ backgroundColor: 'var(--cyan)', color: '#11161C' }}>
+            {tr(english, 'حفظ التسوية', 'Save adjustment')}
+          </button>
+        </form>
+      )}
+
+      {message && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-online)', color: 'var(--status-online)' }}>{message}</div>}
+      {error && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>{error}</div>}
+
+      {/* Inventory Table */}
+      <div className="rounded-2xl border glass-card overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-start">
+            <thead>
+              <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                <th className="py-3 px-3 text-start">{tr(english, 'الباركود', 'Barcode')}</th>
+                <th className="py-3 px-3 text-start">{tr(english, 'اسم المنتج', 'Product Name')}</th>
+                <th className="py-3 px-3 text-start">{tr(english, 'الكمية المتاحة', 'Available Qty')}</th>
+                <th className="py-3 px-3 text-start">{tr(english, 'توزيع الفروع', 'Branches Stock')}</th>
+                <th className="py-3 px-3 text-start">{tr(english, 'سعر الشراء', 'Purchase Price')}</th>
+                <th className="py-3 px-3 text-start">{tr(english, 'سعر البيع', 'Sale Price')}</th>
+                <th className="py-3 px-3 text-start">{tr(english, 'حد التنبيه', 'Min Stock')}</th>
+                <th className="py-3 px-3 text-center">{tr(english, 'التفاصيل والحركة', 'Details & Log')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredProducts.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                    {loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد منتجات مطابقة', 'No matching products')}
+                  </td>
+                </tr>
+              ) : (
+                filteredProducts.map((p) => {
+                  const qty = getQtyForFilter(p);
+                  const isLow = qty <= p.minStock;
+                  const branchStockPairs = Object.entries(p.stockByBranch).filter(([, v]) => v !== 0);
+                  return (
+                    <tr
+                      key={p.barcode}
+                      onClick={() => setSelectedProduct(p)}
+                      className="border-b cursor-pointer hover:bg-white/5"
+                      style={{ borderColor: 'color-mix(in srgb, var(--border) 50%, transparent)' }}
+                    >
+                      <td className="py-3 px-3 font-mono font-semibold" style={{ color: 'var(--cyan)' }}>{p.barcode}</td>
+                      <td className="py-3 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>{p.name}</td>
+                      <td className="py-3 px-3">
+                        <span
+                          className="px-2.5 py-0.5 rounded-full font-bold"
+                          style={{
+                            backgroundColor: isLow
+                              ? 'color-mix(in srgb, var(--status-error) 18%, transparent)'
+                              : 'color-mix(in srgb, var(--status-online) 18%, transparent)',
+                            color: isLow ? 'var(--status-error)' : 'var(--status-online)',
+                          }}
+                        >
+                          {qty}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3" style={{ color: 'var(--text-muted)' }}>
+                        {branchStockPairs.length > 0
+                          ? branchStockPairs.map(([bc, v]) => `${bc}: ${v}`).join(' · ')
+                          : '—'}
+                      </td>
+                      <td className="py-3 px-3">{money(p.purchasePrice)}</td>
+                      <td className="py-3 px-3 font-bold" style={{ color: 'var(--gold)' }}>{money(p.salePrice)}</td>
+                      <td className="py-3 px-3">{p.minStock}</td>
+                      <td className="py-3 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            setSelectedProduct(p);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border cursor-pointer"
+                          style={{ borderColor: 'var(--border)', color: 'var(--gold)' }}
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          {tr(english, 'حركة الصنف', 'History')}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Product Details & Movement History Modal */}
+      {selectedProduct && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setSelectedProduct(null)}>
+          <div
+            className="w-full max-w-2xl rounded-2xl p-5 border glass-card space-y-4 max-h-[90vh] overflow-y-auto"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)', backgroundColor: 'var(--surface)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border)' }}>
+              <div>
+                <h3 className="text-lg font-bold" style={{ color: 'var(--gold)' }}>{selectedProduct.name}</h3>
+                <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
+                  {tr(english, 'باركود:', 'Barcode:')} {selectedProduct.barcode} · {tr(english, 'حد التنبيه:', 'Min stock:')} {selectedProduct.minStock}
+                </p>
+              </div>
+              <button type="button" onClick={() => setSelectedProduct(null)} className="p-1.5 rounded-lg cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+                <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'سعر الشراء', 'Purchase Price')}</div>
+                <div className="text-base font-bold mt-0.5">{money(selectedProduct.purchasePrice)} {tr(english, 'ج.م', 'EGP')}</div>
+              </div>
+              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+                <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'سعر البيع الموحد', 'Unified Sale Price')}</div>
+                <div className="text-base font-bold mt-0.5" style={{ color: 'var(--gold)' }}>{money(selectedProduct.salePrice)} {tr(english, 'ج.م', 'EGP')}</div>
+              </div>
+              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+                <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'إجمالي الكمية بالشركة', 'Total Company Qty')}</div>
+                <div className="text-base font-bold mt-0.5" style={{ color: 'var(--cyan)' }}>
+                  {Object.values(selectedProduct.stockByBranch).reduce((a, b) => a + b, 0)}
+                </div>
+              </div>
+            </div>
+
+            {/* Per-branch availability */}
+            <div>
+              <h4 className="text-xs font-bold mb-2" style={{ color: 'var(--text-primary)' }}>
+                {tr(english, 'الرصيد المتاح حسب الفرع', 'Availability by Branch')}
+              </h4>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {branches.map((b) => {
+                  const q = selectedProduct.stockByBranch[b.code.toUpperCase()] || 0;
+                  return (
+                    <div key={b.code} className="p-2.5 rounded-xl border flex items-center justify-between text-xs" style={{ borderColor: 'var(--border)' }}>
+                      <span className="truncate">{b.name || b.code}</span>
+                      <span className="font-bold" style={{ color: q <= selectedProduct.minStock ? 'var(--status-error)' : 'var(--status-online)' }}>
+                        {q}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Movement log */}
+            <div>
+              <div className="flex items-center gap-2 mb-2">
+                <History className="w-4 h-4" style={{ color: 'var(--cyan)' }} />
+                <h4 className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                  {tr(english, 'سجل حركة المخزون', 'Stock Movement History')}
+                </h4>
+              </div>
+              <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                      <th className="py-2 px-3 text-start">{tr(english, 'النوع', 'Type')}</th>
+                      <th className="py-2 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
+                      <th className="py-2 px-3 text-start">{tr(english, 'الكمية', 'Qty')}</th>
+                      <th className="py-2 px-3 text-start">{tr(english, 'المرجع', 'Reference')}</th>
+                      <th className="py-2 px-3 text-start">{tr(english, 'التاريخ', 'Date')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selectedProduct.movements.length === 0 ? (
+                      <tr><td colSpan={5} className="py-4 text-center" style={{ color: 'var(--text-muted)' }}>{tr(english, 'لا توجد حركات مسجلة', 'No movements')}</td></tr>
+                    ) : (
+                      selectedProduct.movements.map((mv) => (
+                        <tr key={mv.id} className="border-b" style={{ borderColor: 'color-mix(in srgb, var(--border) 40%, transparent)' }}>
+                          <td className="py-2 px-3 font-medium">{mv.type}</td>
+                          <td className="py-2 px-3">{branchNameMap.get(mv.branchCode) || mv.branchCode}</td>
+                          <td className="py-2 px-3 font-bold" style={{ color: mv.delta >= 0 ? 'var(--status-online)' : 'var(--status-error)' }}>
+                            {mv.delta >= 0 ? `+${mv.delta}` : mv.delta}
+                          </td>
+                          <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{mv.reference}</td>
+                          <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(mv.createdAt)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

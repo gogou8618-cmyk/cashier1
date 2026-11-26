@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Cashier Gold</string>
+    <string name="title_activity_main">Cashier Gold</string>
+    <string name="package_name">com.cashiergold.app</string>
+    <string name="custom_url_scheme">com.cashiergold.app</string>
+</resources>
