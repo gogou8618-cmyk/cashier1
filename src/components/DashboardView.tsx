@@ -74,18 +74,18 @@ export const DashboardView: React.FC<Props> = ({
       const [ok, st] = await Promise.all([client.health().catch(() => false), client.status()]);
       setServerOnline(ok);
       setStatus(st);
-      const listBranches = (Array.isArray(st?.branches) ? st.branches : []).filter((b) => !!b?.code);
+      const rawBranches = (Array.isArray(st?.branches) ? st.branches : []).filter((b) => !!b?.code);
+      const isTestBranch = (b: BranchStatus) =>
+        /test/i.test(b.code || '') || /test/i.test(b.name || '');
+      const realBranches = rawBranches.filter((b) => !isTestBranch(b));
+      const listBranches = realBranches.length > 0 ? realBranches : rawBranches;
       setBranches(listBranches);
       const current = selectedBranchRef.current;
       const currentValid = current && listBranches.some((b) => b.code === current);
-      const isTestBranch = (b: BranchStatus) =>
-        /test/i.test(b.code || '') || /test/i.test(b.name || '');
       const hasActivity = (b: BranchStatus) =>
         !!b.online || !!b.lastSyncOk || (b.totalSales ?? 0) > 0 || (b.invoiceCount ?? 0) > 0;
       const preferredReal =
-        listBranches.find((b) => b.active !== false && !isTestBranch(b) && hasActivity(b)) ||
-        listBranches.find((b) => b.active !== false && !isTestBranch(b)) ||
-        listBranches.find((b) => !isTestBranch(b)) ||
+        listBranches.find((b) => b.active !== false && hasActivity(b)) ||
         listBranches.find((b) => b.active !== false) ||
         listBranches[0];
       const nextCode = currentValid ? current : preferredReal?.code || '';

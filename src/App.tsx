@@ -205,23 +205,27 @@ export function App() {
           borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)',
         }}
       >
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-3 px-4 py-2.5">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-6xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-2.5">
+          <div className="justify-self-start flex items-center">
             <img
               src="/cashier-gold-logo.png"
               alt="Cashier Gold"
               className="w-10 h-10 object-contain shrink-0"
             />
-            <div className="text-xs font-semibold truncate" style={{ color: 'var(--gold)' }}>
-              Design by Abdulrahman
-            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div
+            className="justify-self-center text-center text-sm sm:text-base font-bold whitespace-nowrap tracking-wide"
+            style={{ color: 'var(--gold)' }}
+          >
+            Design by Abdulrahman
+          </div>
+
+          <div className="justify-self-end flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setEnglish((v) => !v)}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer hover:opacity-80"
+              className="px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer hover:opacity-80"
               style={{ color: 'var(--gold)' }}
             >
               {english ? 'عربي' : 'EN'}
