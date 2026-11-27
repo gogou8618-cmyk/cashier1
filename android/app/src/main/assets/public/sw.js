@@ -87,7 +87,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "46e5d54bcdcdc5e725b48bcab4eb7fcb"
   }, {
     "url": "index.html",
-    "revision": "e051e6a701b2c057ebc1419361658fe1"
+    "revision": "7b4145eaa510861b9d1f3774d222fe2d"
   }, {
     "url": "cashier-gold-logo.png",
     "revision": "0ea48dfba5366a52703505ff775a20b4"
@@ -98,13 +98,16 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-BBnX5xw4.js",
     "revision": null
   }, {
-    "url": "assets/index-DNfswrYH.css",
+    "url": "assets/index-CU-RAs2s.js",
     "revision": null
   }, {
-    "url": "assets/index-DCEGsS0J.js",
+    "url": "assets/index-BfWbE4i_.css",
     "revision": null
   }, {
     "url": "assets/aistudio/image_455bf94a.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_1e00b66b.png",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",
@@ -123,7 +126,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "a4446ba1be391b9d6104006a4bd6c558"
   }, {
     "url": "manifest.webmanifest",
-    "revision": "f56581b0d82912e006cac74b9b7f912b"
+    "revision": "87682b34fff2b7b35366de8688a83e94"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {

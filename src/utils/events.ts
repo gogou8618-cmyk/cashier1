@@ -24,17 +24,19 @@ export function getNum(obj: Record<string, unknown> | undefined, ...keys: string
   return 0;
 }
 
-export function money(v: number): string {
-  return v.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+export function money(v: unknown): string {
+  const num = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : 0;
+  const safe = Number.isFinite(num) ? num : 0;
+  return safe.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
 
-export function formatDateTime(iso: string): string {
-  if (!iso) return '—';
+export function formatDateTime(iso: unknown): string {
+  if (typeof iso !== 'string' || !iso) return '—';
   return iso.slice(0, 16).replace('T', ' ');
 }
 
-export function timeOnly(iso: string): string {
-  if (!iso) return '—';
+export function timeOnly(iso: unknown): string {
+  if (typeof iso !== 'string' || !iso) return '—';
   const idx = iso.indexOf('T');
   const part = idx >= 0 ? iso.slice(idx + 1, idx + 6) : iso.slice(0, 5);
   return /^\d{2}:\d{2}$/.test(part) ? part : iso.slice(0, 16);

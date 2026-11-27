@@ -40,10 +40,22 @@ const MAIN_PAGES: MainPage[] = [
   { route: 'settings', arabic: 'الإعدادات والمزامنة', english: 'Settings & Sync', iconName: 'gear' },
 ];
 
+function getBranchStorageKey(companyCode?: string): string {
+  return `cg_branch_pref_v2_${(companyCode || 'MAIN').toUpperCase()}`;
+}
+
+function getInitialBranch(sess: SessionData | null): string {
+  if (!sess) return '';
+  const saved = localStorage.getItem(getBranchStorageKey(sess.companyCode));
+  if (saved) return saved;
+  if (sess.branchCode && !/test/i.test(sess.branchCode)) return sess.branchCode;
+  return '';
+}
+
 export function App() {
   const [session, setSession] = useState<SessionData | null>(() => loadSession());
   const [route, setRoute] = useState<string>('dashboard');
-  const [selectedBranch, setSelectedBranch] = useState<string>(() => loadSession()?.branchCode || '');
+  const [selectedBranch, setSelectedBranch] = useState<string>(() => getInitialBranch(loadSession()));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [english, setEnglish] = useState<boolean>(() => localStorage.getItem('cg_english') === 'true');
   const [darkTheme, setDarkTheme] = useState<boolean>(() => localStorage.getItem('cg_dark') !== 'false');
@@ -65,6 +77,13 @@ export function App() {
     setSession(next);
   };
 
+  const handleSelectBranch = (code: string, persist = true) => {
+    setSelectedBranch(code);
+    if (persist && session && code) {
+      localStorage.setItem(getBranchStorageKey(session.companyCode), code);
+    }
+  };
+
   if (!session) {
     return (
       <LoginView
@@ -74,7 +93,7 @@ export function App() {
         onToggleTheme={() => setDarkTheme((v) => !v)}
         onLoggedIn={(next) => {
           setSession(next);
-          setSelectedBranch(next.branchCode || '');
+          setSelectedBranch(getInitialBranch(next));
           setRoute('dashboard');
           setDrawerOpen(false);
         }}
@@ -114,16 +133,11 @@ export function App() {
               <div className="flex items-center gap-3 min-w-0">
                 <img
                   src="/cashier-gold-logo.png"
-                  alt={tr(english, 'شعار Cashier Gold')}
+                  alt="Cashier Gold"
                   className="w-10 h-10 object-contain shrink-0"
                 />
-                <div className="min-w-0">
-                  <div className="font-bold text-base truncate" style={{ color: 'var(--text-primary)' }}>
-                    Cashier Gold
-                  </div>
-                  <div className="text-[11px] truncate" style={{ color: 'var(--gold)' }}>
-                    Design by Abdulrahman
-                  </div>
+                <div className="text-xs font-semibold truncate" style={{ color: 'var(--gold)' }}>
+                  Design by Abdulrahman
                 </div>
               </div>
               <button
@@ -183,50 +197,23 @@ export function App() {
         </div>
       )}
 
-      {/* Top Header: Logo + ☰ button directly below the logo, preserving Design by Abdulrahman */}
+      {/* Top Header with gold line, logo + Design by Abdulrahman only; ☰ button sits right below the gold line on start side (right in AR, left in EN) */}
       <header
         className="sticky top-0 z-30 border-b backdrop-blur-md"
         style={{
           backgroundColor: 'color-mix(in srgb, var(--bg) 88%, transparent)',
-          borderColor: 'color-mix(in srgb, var(--gold) 20%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)',
         }}
       >
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-3 px-4 py-2.5">
-          {/* Logo stacked with ☰ menu button directly beneath it */}
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="flex flex-col items-center gap-1 shrink-0">
-              <img
-                src="/cashier-gold-logo.png"
-                alt={tr(english, 'شعار Cashier Gold')}
-                className="w-9 h-9 object-contain"
-              />
-              <button
-                type="button"
-                onClick={() => setDrawerOpen((v) => !v)}
-                className="p-1.5 rounded-lg border cursor-pointer hover:opacity-85 glass-card"
-                style={{ borderColor: 'color-mix(in srgb, var(--gold) 35%, transparent)' }}
-                aria-label={tr(english, 'فتح القائمة')}
-                title={tr(english, 'القائمة', 'Menu')}
-              >
-                <DesktopIcon name="menu" size={20} />
-              </button>
-            </div>
-
-            <div className="pt-0.5 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-                  Cashier Gold
-                </span>
-                <span className="text-[11px] truncate" style={{ color: 'var(--gold)' }}>
-                  Design by Abdulrahman
-                </span>
-              </div>
-              <div className="flex items-center gap-2 mt-1">
-                <DesktopIcon name={currentPage.iconName} size={18} />
-                <h1 className="text-sm font-bold truncate" style={{ color: 'var(--cyan)' }}>
-                  {english ? currentPage.english : currentPage.arabic}
-                </h1>
-              </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/cashier-gold-logo.png"
+              alt="Cashier Gold"
+              className="w-10 h-10 object-contain shrink-0"
+            />
+            <div className="text-xs font-semibold truncate" style={{ color: 'var(--gold)' }}>
+              Design by Abdulrahman
             </div>
           </div>
 
@@ -253,13 +240,30 @@ export function App() {
         </div>
       </header>
 
+      {/* Sidebar menu toggle directly below the gold line at start of screen (right in Arabic, left in English) */}
+      <div className="max-w-6xl mx-auto w-full px-4 pt-2.5 flex justify-start">
+        <button
+          type="button"
+          onClick={() => setDrawerOpen((v) => !v)}
+          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border cursor-pointer hover:opacity-85 glass-card"
+          style={{ borderColor: 'color-mix(in srgb, var(--gold) 40%, transparent)' }}
+          aria-label={tr(english, 'فتح القائمة')}
+          title={tr(english, 'القائمة', 'Menu')}
+        >
+          <DesktopIcon name="menu" size={20} />
+          <span className="text-xs font-semibold" style={{ color: 'var(--gold)' }}>
+            {tr(english, 'القائمة', 'Menu')}
+          </span>
+        </button>
+      </div>
+
       <main className="flex-1 overflow-y-auto">
         {currentPage.route === 'dashboard' && (
           <DashboardView
             session={session}
             english={english}
             selectedBranch={selectedBranch}
-            onSelectBranch={setSelectedBranch}
+            onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
             onOpenReports={() => navigate('analytics')}
           />
@@ -269,7 +273,7 @@ export function App() {
             session={session}
             english={english}
             selectedBranch={selectedBranch}
-            onSelectBranch={setSelectedBranch}
+            onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
             onOpenReports={() => navigate('analytics')}
           />
@@ -279,7 +283,7 @@ export function App() {
             session={session}
             english={english}
             selectedBranch={selectedBranch}
-            onSelectBranch={setSelectedBranch}
+            onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
           />
         )}
@@ -288,7 +292,7 @@ export function App() {
             session={session}
             english={english}
             selectedBranch={selectedBranch}
-            onSelectBranch={setSelectedBranch}
+            onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
           />
         )}
@@ -297,7 +301,7 @@ export function App() {
             session={session}
             english={english}
             selectedBranch={selectedBranch}
-            onSelectBranch={setSelectedBranch}
+            onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
           />
         )}
@@ -306,7 +310,7 @@ export function App() {
             session={session}
             english={english}
             selectedBranch={selectedBranch}
-            onSelectBranch={setSelectedBranch}
+            onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
           />
         )}
@@ -315,7 +319,7 @@ export function App() {
             session={session}
             english={english}
             selectedBranch={selectedBranch}
-            onSelectBranch={setSelectedBranch}
+            onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
           />
         )}
@@ -324,7 +328,7 @@ export function App() {
             session={session}
             english={english}
             selectedBranch={selectedBranch}
-            onSelectBranch={setSelectedBranch}
+            onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
           />
         )}
@@ -334,7 +338,7 @@ export function App() {
             english={english}
             onSessionUpdate={handleSessionUpdate}
             onOpenBranch={(code) => {
-              setSelectedBranch(code);
+              handleSelectBranch(code);
               navigate('dashboard');
             }}
           />
@@ -344,7 +348,7 @@ export function App() {
             session={session}
             english={english}
             selectedBranch={selectedBranch}
-            onSelectBranch={setSelectedBranch}
+            onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
           />
         )}

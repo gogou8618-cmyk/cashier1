@@ -42,10 +42,11 @@ jobs:
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "../Cashier Gold.apk"
 
       - name: Upload Cashier Gold APK
         uses: actions/upload-artifact@v4
         with:
-          name: CashierGold-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Cashier Gold
+          path: Cashier Gold.apk
           if-no-files-found: error

@@ -41,6 +41,83 @@ async function startServer() {
     next();
   });
 
+  // Server-side relay for external Cashier Gold servers (e.g. Cloudflare Workers without CORS headers)
+  app.post('/api/remote-proxy', express.json({ limit: '5mb' }), async (req, res) => {
+    try {
+      const { targetUrl, method = 'GET', headers = {}, body } = req.body || {};
+      if (typeof targetUrl !== 'string' || !targetUrl.trim()) {
+        res.status(400).json({ error: 'رابط السيرفر غير صالح' });
+        return;
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(targetUrl.trim());
+      } catch {
+        res.status(400).json({ error: 'رابط السيرفر غير صالح' });
+        return;
+      }
+
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        res.status(400).json({ error: 'بروتوكول غير مدعوم' });
+        return;
+      }
+
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host === '[::1]' ||
+        host.startsWith('127.') ||
+        host.startsWith('169.254.') ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      ) {
+        res.status(403).json({ error: 'العنوان غير مسموح عبر البروكسي' });
+        return;
+      }
+
+      if (parsed.pathname !== '/health' && !parsed.pathname.startsWith('/api/')) {
+        res.status(403).json({ error: 'المسار غير مسموح' });
+        return;
+      }
+
+      const safeMethod = String(method || 'GET').toUpperCase();
+      if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(safeMethod)) {
+        res.status(405).json({ error: 'الطريقة غير مدعومة' });
+        return;
+      }
+
+      const forwardHeaders = new Headers();
+      if (headers && typeof headers === 'object') {
+        for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
+          const lower = k.toLowerCase();
+          if (['content-type', 'authorization', 'x-cashiergold-key'].includes(lower) && typeof v === 'string') {
+            forwardHeaders.set(lower, v);
+          }
+        }
+      }
+
+      const hasBody = safeMethod !== 'GET' && safeMethod !== 'HEAD' && typeof body === 'string';
+      const upstream = await fetch(parsed.toString(), {
+        method: safeMethod,
+        headers: forwardHeaders,
+        body: hasBody ? body : undefined,
+      });
+
+      res.status(upstream.status);
+      const ct = upstream.headers.get('content-type');
+      if (ct) res.setHeader('Content-Type', ct);
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.send(buf);
+    } catch (err) {
+      console.error('[RemoteProxy Error]', err);
+      res.status(502).json({ error: 'تعذّر الاتصال بالخادم الخارجي.' });
+    }
+  });
+
   // Forward /health and /api/* requests directly to the Cashier Gold Worker handler
   app.use(['/health', '/api'], express.raw({ type: '*/*', limit: '5mb' }), async (req, res) => {
     try {

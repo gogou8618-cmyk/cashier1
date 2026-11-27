@@ -78,7 +78,11 @@ if errorlevel 1 (
 )
 
 cd /d "%~dp0"
-set "APK_PATH=%~dp0android\app\build\outputs\apk\debug\app-debug.apk"
+set "RAW_APK=%~dp0android\app\build\outputs\apk\debug\app-debug.apk"
+set "APK_PATH=%~dp0Cashier Gold.apk"
+if exist "%RAW_APK%" (
+  copy /y "%RAW_APK%" "%APK_PATH%" >nul
+)
 echo.
 echo ==========================================
 echo   SUCCESS! APK built at:

@@ -19,7 +19,7 @@ export default defineConfig({
       manifest: {
         id: '/',
         name: 'Cashier Gold',
-        short_name: 'CashierGold',
+        short_name: 'Cashier Gold',
         description:
           'Cashier Gold multi-branch POS owner & admin dashboard with branch sync, inventory, purchases, returns, expenses, shifts, reports, and user management.',
         theme_color: '#0d1219',

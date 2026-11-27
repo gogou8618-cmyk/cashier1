@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, CheckCircle2, Copy, FolderOpen, KeyRound, Plus, RefreshCw, Wifi, WifiOff, XCircle } from 'lucide-react';
+import { BarChart3, Check, CheckCircle2, Copy, FolderOpen, KeyRound, Pencil, Plus, RefreshCw, Wifi, WifiOff, X, XCircle } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, SessionData, StatusResponse } from '../types';
@@ -29,6 +29,8 @@ export const BranchesView: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [keyModal, setKeyModal] = useState<{ title: string; key: string; note?: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [editingCode, setEditingCode] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
 
   const isManager = String(session.role || '').toLowerCase() === 'manager';
 
@@ -77,6 +79,19 @@ export const BranchesView: React.FC<Props> = ({
   const handleToggleActive = async (branch: BranchStatus) => {
     try {
       await client.updateBranch(branch.code, { active: !branch.active });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+    }
+  };
+
+  const handleRename = async (code: string) => {
+    const clean = editName.trim();
+    if (!clean) return;
+    try {
+      await client.updateBranch(code, { name: clean });
+      setEditingCode(null);
+      setEditName('');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
@@ -222,12 +237,44 @@ export const BranchesView: React.FC<Props> = ({
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>{branch.name || branch.code}</h3>
-                        <span className="text-[11px] font-mono px-2 py-0.5 rounded-md" style={{ backgroundColor: 'color-mix(in srgb, var(--cyan) 14%, transparent)', color: 'var(--cyan)' }}>
-                          {branch.code}
-                        </span>
-                      </div>
+                      {editingCode === branch.code ? (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="rounded-lg px-2 py-1 text-xs border outline-none w-36"
+                            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--gold)', color: 'var(--text-primary)' }}
+                            autoFocus
+                          />
+                          <button type="button" onClick={() => handleRename(branch.code)} className="p-1 rounded-lg cursor-pointer" style={{ color: 'var(--status-online)' }}>
+                            <Check className="w-4 h-4" />
+                          </button>
+                          <button type="button" onClick={() => setEditingCode(null)} className="p-1 rounded-lg cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>{branch.name || branch.code}</h3>
+                          <span className="text-[11px] font-mono px-2 py-0.5 rounded-md" style={{ backgroundColor: 'color-mix(in srgb, var(--cyan) 14%, transparent)', color: 'var(--cyan)' }}>
+                            {branch.code}
+                          </span>
+                          {!isManager && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCode(branch.code);
+                                setEditName(branch.name || branch.code);
+                              }}
+                              className="p-1 rounded-lg cursor-pointer opacity-75 hover:opacity-100"
+                              style={{ color: 'var(--gold)' }}
+                              title={tr(english, 'تعديل اسم الفرع', 'Rename branch')}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]">
                         <span className="inline-flex items-center gap-1 font-semibold" style={{ color: isOnline ? 'var(--status-online)' : 'var(--status-error)' }}>
                           {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}

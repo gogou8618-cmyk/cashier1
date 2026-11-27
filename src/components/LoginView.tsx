@@ -10,8 +10,13 @@ const DEFAULT_PUBLIC_SERVER = 'https://cashier-gold-sync.abdulrahman-gold.worker
 
 function getInitialServerUrl(): string {
   const saved = localStorage.getItem('cg_server_url');
-  if (saved) return saved;
-  if (Capacitor.isNativePlatform()) return DEFAULT_PUBLIC_SERVER;
+  const isStaleAiStudio = saved ? /^https:\/\/ais-(dev|pre)-/i.test(saved) : false;
+  if (Capacitor.isNativePlatform()) {
+    return saved && !isStaleAiStudio ? saved : DEFAULT_PUBLIC_SERVER;
+  }
+  if (saved && (!isStaleAiStudio || saved === window.location.origin)) {
+    return saved;
+  }
   return window.location.origin;
 }
 
@@ -92,11 +97,11 @@ export const LoginView: React.FC<Props> = ({
             alt="Cashier Gold"
             className="h-24 w-auto object-contain mb-2"
           />
-          <h1 className="text-2xl font-bold" style={{ color: 'var(--cyan)' }}>
+          <h1 className="text-2xl font-bold" style={{ color: 'var(--gold)' }}>
             Cashier Gold
           </h1>
-          <p className="text-sm mt-1" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'لوحة متابعة صاحب المحل / الأدمن')}
+          <p className="text-sm mt-1 font-medium" style={{ color: 'var(--text-muted)' }}>
+            Design by Abdulrahman
           </p>
         </div>
 

@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type {
   CreateBranchResponse,
   MobileEventsResponse,
@@ -36,6 +37,30 @@ function normalizeServerUrl(url: string): string {
   const trimmed = url.trim().replace(/\/+$/, '');
   if (!trimmed) return window.location.origin;
   return trimmed;
+}
+
+async function transportFetch(base: string, path: string, init: RequestInit = {}): Promise<Response> {
+  const url = `${base}${path}`;
+  const isSameOrigin = typeof window !== 'undefined' && base === window.location.origin;
+
+  if (!Capacitor.isNativePlatform() && typeof window !== 'undefined' && !isSameOrigin) {
+    const reqHeaders: Record<string, string> = {};
+    new Headers(init.headers || {}).forEach((value, key) => {
+      reqHeaders[key] = value;
+    });
+    return fetch('/api/remote-proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetUrl: url,
+        method: init.method || 'GET',
+        headers: reqHeaders,
+        body: typeof init.body === 'string' ? init.body : undefined,
+      }),
+    });
+  }
+
+  return fetch(url, init);
 }
 
 export class ApiError extends Error {
@@ -81,10 +106,10 @@ async function authedFetch<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${base}${path}`, { ...init, headers });
+  const res = await transportFetch(base, path, { ...init, headers });
 
   if (res.status === 401 && retry && session.refreshToken) {
-    const refreshRes = await fetch(`${base}/api/auth/refresh`, {
+    const refreshRes = await transportFetch(base, '/api/auth/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -143,7 +168,7 @@ export async function login(
 
   let res: Response;
   try {
-    res = await fetch(`${base}/api/auth/login`, {
+    res = await transportFetch(base, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -190,7 +215,7 @@ export async function login(
 export async function logout(session: SessionData): Promise<void> {
   const base = normalizeServerUrl(session.serverUrl);
   try {
-    await fetch(`${base}/api/auth/logout`, {
+    await transportFetch(base, '/api/auth/logout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken: session.refreshToken }),
@@ -206,7 +231,7 @@ export function createClient(session: SessionData, onSessionUpdate: (s: SessionD
   return {
     health: async () => {
       const base = normalizeServerUrl(session.serverUrl);
-      const r = await fetch(`${base}/health`);
+      const r = await transportFetch(base, '/health');
       return r.ok;
     },
     status: () => authedFetch<StatusResponse>(session, onSessionUpdate, '/api/admin/status'),

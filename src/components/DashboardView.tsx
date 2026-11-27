@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   Package,
@@ -20,7 +20,7 @@ interface Props {
   session: SessionData;
   english: boolean;
   selectedBranch: string;
-  onSelectBranch: (code: string) => void;
+  onSelectBranch: (code: string, persist?: boolean) => void;
   onSessionUpdate: (s: SessionData | null) => void;
   onOpenReports: () => void;
 }
@@ -41,6 +41,8 @@ export const DashboardView: React.FC<Props> = ({
   const [serverOnline, setServerOnline] = useState<boolean>(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const selectedBranchRef = useRef(selectedBranch);
+  selectedBranchRef.current = selectedBranch;
 
   const greeting = useMemo(() => {
     const h = new Date().getHours();
@@ -72,13 +74,24 @@ export const DashboardView: React.FC<Props> = ({
       const [ok, st] = await Promise.all([client.health().catch(() => false), client.status()]);
       setServerOnline(ok);
       setStatus(st);
-      setBranches(st.branches);
-      const nextCode =
-        selectedBranch && st.branches.some((b) => b.code === selectedBranch)
-          ? selectedBranch
-          : st.branches[0]?.code || '';
-      if (nextCode !== selectedBranch) onSelectBranch(nextCode);
-      if (nextCode) {
+      const listBranches = (Array.isArray(st?.branches) ? st.branches : []).filter((b) => !!b?.code);
+      setBranches(listBranches);
+      const current = selectedBranchRef.current;
+      const currentValid = current && listBranches.some((b) => b.code === current);
+      const isTestBranch = (b: BranchStatus) =>
+        /test/i.test(b.code || '') || /test/i.test(b.name || '');
+      const hasActivity = (b: BranchStatus) =>
+        !!b.online || !!b.lastSyncOk || (b.totalSales ?? 0) > 0 || (b.invoiceCount ?? 0) > 0;
+      const preferredReal =
+        listBranches.find((b) => b.active !== false && !isTestBranch(b) && hasActivity(b)) ||
+        listBranches.find((b) => b.active !== false && !isTestBranch(b)) ||
+        listBranches.find((b) => !isTestBranch(b)) ||
+        listBranches.find((b) => b.active !== false) ||
+        listBranches[0];
+      const nextCode = currentValid ? current : preferredReal?.code || '';
+      if (nextCode !== current) {
+        onSelectBranch(nextCode, false);
+      } else if (nextCode) {
         await loadSummary(nextCode);
       } else {
         setSummary(null);
@@ -89,16 +102,23 @@ export const DashboardView: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [client, selectedBranch, onSelectBranch, loadSummary, english]);
+  }, [client, onSelectBranch, loadSummary, english]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    if (selectedBranch) {
+      loadSummary(selectedBranch);
+    }
+  }, [selectedBranch, loadSummary]);
+
   const activeBranchObj = branches.find((b) => b.code === selectedBranch);
-  const sevenDays = summary?.sevenDays ?? [];
-  const maxDayVal = Math.max(1, ...sevenDays.map((d) => d.total));
-  const latestShift = summary?.latestShift;
+  const sevenDays = Array.isArray(summary?.sevenDays) ? summary.sevenDays : [];
+  const recentSales = Array.isArray(summary?.recentSales) ? summary.recentSales : [];
+  const maxDayVal = Math.max(1, ...sevenDays.map((d) => Number(d?.total) || 0));
+  const latestShift = summary?.latestShift ?? null;
   const shiftOpen = latestShift?.status?.toLowerCase() === 'open';
 
   return (
@@ -134,17 +154,21 @@ export const DashboardView: React.FC<Props> = ({
               <select
                 value={selectedBranch}
                 onChange={(e) => {
-                  onSelectBranch(e.target.value);
-                  loadSummary(e.target.value);
+                  onSelectBranch(e.target.value, true);
                 }}
-                className="appearance-none rounded-full px-4 py-2 pe-9 text-sm font-semibold border cursor-pointer outline-none glass-card"
+                className="appearance-none rounded-full px-4 py-2 pe-9 text-sm font-semibold border cursor-pointer outline-none"
                 style={{
+                  backgroundColor: 'var(--surface)',
                   borderColor: 'var(--border)',
                   color: 'var(--text-primary)',
                 }}
               >
                 {branches.map((b) => (
-                  <option key={b.code} value={b.code}>
+                  <option
+                    key={b.code}
+                    value={b.code}
+                    style={{ backgroundColor: 'var(--surface)', color: 'var(--text-primary)' }}
+                  >
                     {b.name || b.code}
                   </option>
                 ))}
@@ -272,12 +296,13 @@ export const DashboardView: React.FC<Props> = ({
 
         <div className="flex items-end justify-between gap-2 mt-4 h-14">
           <div className="flex items-end gap-1.5 h-12">
-            {sevenDays.slice(-7).map((d) => {
-              const hPct = Math.max(8, Math.round((d.total / maxDayVal) * 100));
+            {sevenDays.slice(-7).map((d, idx) => {
+              const dayTotal = Number(d?.total) || 0;
+              const hPct = Math.max(8, Math.round((dayTotal / maxDayVal) * 100));
               return (
-                <div key={d.day} className="flex flex-col items-center gap-1 h-full justify-end">
+                <div key={d?.day || idx} className="flex flex-col items-center gap-1 h-full justify-end">
                   <div
-                    title={`${d.day}: ${money(d.total)}`}
+                    title={`${d?.day || ''}: ${money(dayTotal)}`}
                     className="w-5 rounded-t"
                     style={{
                       height: `${hPct}%`,
@@ -315,35 +340,35 @@ export const DashboardView: React.FC<Props> = ({
             {[
               {
                 label: tr(english, 'مبيعات اليوم', "Today's sales"),
-                value: `${money(summary.todayGrossSales ?? summary.todaySales)}`,
-                sub: `${summary.todayInvoices} ${tr(english, 'فاتورة', 'invoices')}`,
+                value: `${money(summary.todayGrossSales ?? summary.todaySales ?? 0)}`,
+                sub: `${summary.todayInvoices ?? 0} ${tr(english, 'فاتورة', 'invoices')}`,
                 icon: TrendingUp,
                 accent: 'var(--cyan)',
               },
               {
                 label: tr(english, 'مشتريات اليوم', "Today's purchases"),
                 value: `${money(summary.todayPurchasesTotal ?? 0)}`,
-                sub: `${summary.purchaseInvoices} ${tr(english, 'فواتير استلام', 'invoices')}`,
+                sub: `${summary.purchaseInvoices ?? 0} ${tr(english, 'فواتير استلام', 'invoices')}`,
                 icon: Receipt,
                 accent: 'var(--gold)',
               },
               {
                 label: tr(english, 'إجمالي المصروفات', 'Total expenses'),
-                value: money(summary.todayExpenses),
+                value: money(summary.todayExpenses ?? 0),
                 sub: tr(english, 'مصروفات اليوم', "Today's entries"),
                 icon: Wallet,
                 accent: 'var(--status-error)',
               },
               {
                 label: tr(english, 'المنتجات', 'Products'),
-                value: String(summary.products),
+                value: String(summary.products ?? 0),
                 sub: tr(english, 'منتج نشط', 'active products'),
                 icon: Package,
                 accent: 'var(--cyan)',
               },
               {
                 label: tr(english, 'الفروع', 'Branches'),
-                value: String(status?.branches.length ?? 0),
+                value: String(branches.length),
                 sub: tr(english, `${status?.connected ?? 0} متصل`, `${status?.connected ?? 0} online`),
                 icon: Store,
                 accent: 'var(--status-online)',
@@ -395,15 +420,15 @@ export const DashboardView: React.FC<Props> = ({
             </button>
           </div>
 
-          {summary.recentSales.length === 0 ? (
+          {recentSales.length === 0 ? (
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
               {tr(english, 'لا توجد حركة بعد', 'No activity yet')}
             </p>
           ) : (
             <div className="space-y-2">
-              {summary.recentSales.slice(0, 5).map((sale, idx) => (
+              {recentSales.slice(0, 5).map((sale, idx) => (
                 <div
-                  key={`${sale.invoice}-${idx}`}
+                  key={`${sale?.invoice || 'sale'}-${idx}`}
                   className="flex items-center gap-3 p-3 rounded-[14px] border glass-card"
                   style={{ borderColor: 'var(--border)' }}
                 >
@@ -411,30 +436,30 @@ export const DashboardView: React.FC<Props> = ({
                     className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
                     style={{
                       backgroundColor: `color-mix(in srgb, ${
-                        sale.isReturn ? 'var(--status-error)' : 'var(--status-online)'
+                        sale?.isReturn ? 'var(--status-error)' : 'var(--status-online)'
                       } 18%, transparent)`,
                     }}
                   >
                     <Receipt
                       className="w-4 h-4"
-                      style={{ color: sale.isReturn ? 'var(--status-error)' : 'var(--status-online)' }}
+                      style={{ color: sale?.isReturn ? 'var(--status-error)' : 'var(--status-online)' }}
                     />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-                      {sale.isReturn
+                      {sale?.isReturn
                         ? tr(english, 'مرتجع فاتورة مبيعات', 'Sales return')
                         : tr(english, 'فاتورة مبيعات', 'Sales invoice')}
                     </div>
                     <div className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-                      #{sale.invoice} · {sale.time}
+                      #{sale?.invoice || '—'} · {sale?.time || '—'}
                     </div>
                   </div>
                   <div
                     className="text-sm font-bold shrink-0"
-                    style={{ color: sale.isReturn ? 'var(--status-error)' : 'var(--gold)' }}
+                    style={{ color: sale?.isReturn ? 'var(--status-error)' : 'var(--gold)' }}
                   >
-                    {sale.isReturn ? '-' : '+'} {money(Math.abs(sale.total))} {tr(english, 'ج.م', 'EGP')}
+                    {sale?.isReturn ? '-' : '+'} {money(Math.abs(Number(sale?.total) || 0))} {tr(english, 'ج.م', 'EGP')}
                   </div>
                 </div>
               ))}
