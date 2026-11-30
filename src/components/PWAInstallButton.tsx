@@ -26,12 +26,11 @@ export const PWAInstallButton: React.FC<Props> = ({ english, compact = false }) 
       <button
         type="button"
         onClick={handleClick}
-        className={`inline-flex items-center justify-center gap-2 rounded-xl font-bold border cursor-pointer transition-opacity hover:opacity-90 ${
-          compact ? 'w-full py-2 px-3 text-xs' : 'w-full py-3 px-4 text-sm glass-card'
+        className={`inline-flex items-center justify-center gap-2 rounded-2xl font-extrabold cursor-pointer btn-glass ${
+          compact ? 'w-full py-2 px-3 text-xs' : 'w-full py-3.5 px-4 text-sm'
         }`}
         style={{
-          borderColor: 'color-mix(in srgb, var(--gold) 50%, transparent)',
-          backgroundColor: compact ? 'color-mix(in srgb, var(--gold) 12%, transparent)' : undefined,
+          borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))',
           color: 'var(--gold)',
         }}
       >
@@ -43,26 +42,25 @@ export const PWAInstallButton: React.FC<Props> = ({ english, compact = false }) 
 
       {showGuide && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4"
           onClick={() => setShowGuide(false)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl p-5 border glass-card space-y-3"
+            className="w-full max-w-sm rounded-3xl p-6 border glass-modal space-y-4"
             style={{
-              borderColor: 'color-mix(in srgb, var(--gold) 50%, transparent)',
-              backgroundColor: 'var(--surface)',
+              borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))',
               color: 'var(--text-primary)',
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b pb-2.5" style={{ borderColor: 'var(--border)' }}>
-              <h3 className="text-sm font-bold" style={{ color: 'var(--gold)' }}>
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>
                 {english ? 'Install Cashier Gold on Phone' : 'تثبيت Cashier Gold على الهاتف'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="p-1 rounded-lg cursor-pointer"
+                className="p-1.5 rounded-xl btn-glass cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
               >
                 <X className="w-4 h-4" />
@@ -70,13 +68,13 @@ export const PWAInstallButton: React.FC<Props> = ({ english, compact = false }) 
             </div>
 
             {isIOS ? (
-              <ol className="text-xs space-y-2 list-decimal list-inside leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              <ol className="text-xs space-y-2 list-decimal list-inside leading-relaxed p-3.5 rounded-2xl glass-inset" style={{ color: 'var(--text-muted)' }}>
                 <li>{english ? 'Open this link in Safari on iPhone/iPad.' : 'افتح الرابط في متصفح Safari على iPhone / iPad.'}</li>
                 <li>{english ? 'Tap the Share button at the bottom.' : 'اضغط على زر المشاركة (Share) أسفل الشاشة.'}</li>
                 <li>{english ? 'Tap "Add to Home Screen".' : 'اختر "إضافة إلى الشاشة الرئيسية" (Add to Home Screen).'}</li>
               </ol>
             ) : (
-              <ol className="text-xs space-y-2 list-decimal list-inside leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              <ol className="text-xs space-y-2 list-decimal list-inside leading-relaxed p-3.5 rounded-2xl glass-inset" style={{ color: 'var(--text-muted)' }}>
                 <li>{english ? 'Open this link in Google Chrome on Android.' : 'افتح رابط التطبيق في متصفح Google Chrome على هاتفك.'}</li>
                 <li>{english ? 'Tap the ⋮ menu in the top corner of Chrome.' : 'اضغط على قائمة الثلاث نقاط ⋮ أعلى متصفح Chrome.'}</li>
                 <li>{english ? 'Tap "Add to Home screen" or "Install app".' : 'اختر "تثبيت التطبيق" (Install app) أو "الإضافة إلى الشاشة الرئيسية".'}</li>
@@ -86,8 +84,7 @@ export const PWAInstallButton: React.FC<Props> = ({ english, compact = false }) 
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="w-full py-2 rounded-xl text-xs font-bold cursor-pointer"
-              style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}
+              className="w-full py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
             >
               {english ? 'Got it' : 'حسنًا'}
             </button>

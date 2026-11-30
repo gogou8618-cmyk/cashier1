@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Eye, RefreshCw, Search, X } from 'lucide-react';
+import { BarChart3, Clock, Eye, RefreshCw, Search, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { formatDateTime, money, parseSaleEvent, type ParsedSale } from '../utils/events';
+import { asRec, formatDateTime, formatDateTime12, getNum, getStr, money, parseSaleEvent, type ParsedSale } from '../utils/events';
+import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 
 interface Props {
   session: SessionData;
@@ -12,6 +13,21 @@ interface Props {
   onSelectBranch: (code: string) => void;
   onSessionUpdate: (s: SessionData | null) => void;
   onOpenReports: () => void;
+}
+
+interface ParsedShift {
+  key: string;
+  eventId: string;
+  branchCode: string;
+  userName: string;
+  displayName: string;
+  startedAt: string;
+  closedAt: string;
+  status: string;
+  cashSales: number;
+  cardSales: number;
+  traderPayments: number;
+  shopPurchases: number;
 }
 
 export const SalesView: React.FC<Props> = ({
@@ -26,14 +42,17 @@ export const SalesView: React.FC<Props> = ({
 
   const [branches, setBranches] = useState<BranchStatus[]>([]);
   const [branchFilter, setBranchFilter] = useState<string>(selectedBranch || 'ALL');
+  const [subTab, setSubTab] = useState<'shifts' | 'invoices'>('shifts');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [payFilter, setPayFilter] = useState<'ALL' | 'Cash' | 'Card'>('ALL');
   const [search, setSearch] = useState('');
   const [events, setEvents] = useState<MobileEvent[]>([]);
+  const [shiftEvents, setShiftEvents] = useState<MobileEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detailSale, setDetailSale] = useState<ParsedSale | null>(null);
+  const [detailShift, setDetailShift] = useState<ParsedShift | null>(null);
 
   useEffect(() => {
     if (selectedBranch) setBranchFilter(selectedBranch);
@@ -44,14 +63,23 @@ export const SalesView: React.FC<Props> = ({
     setError(null);
     try {
       const st = await client.status();
-      setBranches(st.branches);
+      const validBranches = filterRealBranches(st.branches);
+      setBranches(validBranches);
       const target = branchFilter || 'ALL';
-      const res = await client.mobileOperations(target, 'Sale', {
-        fromDate: fromDate || undefined,
-        toDate: toDate || undefined,
-        limit: 500,
-      });
-      setEvents(res.events);
+      const [saleRes, shRes] = await Promise.all([
+        fetchMobileOperationsCompat(client, validBranches, target, 'Sale', {
+          fromDate: fromDate || undefined,
+          toDate: toDate || undefined,
+          limit: 500,
+        }),
+        fetchMobileOperationsCompat(client, validBranches, target, 'Shift', {
+          fromDate: fromDate || undefined,
+          toDate: toDate || undefined,
+          limit: 500,
+        }),
+      ]);
+      setEvents(saleRes.events);
+      setShiftEvents(shRes.events);
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل المبيعات', 'Failed to load sales'));
     } finally {
@@ -68,6 +96,50 @@ export const SalesView: React.FC<Props> = ({
     for (const b of branches) m.set(b.code.toUpperCase(), b.name || b.code);
     return m;
   }, [branches]);
+
+  const parsedShifts = useMemo(() => {
+    // Merge Start + Close shift events per (branch + user + startedAt prefix) keeping latest state
+    const map = new Map<string, ParsedShift>();
+    const orderedAsc = [...shiftEvents].reverse();
+    for (const ev of orderedAsc) {
+      const p = ev.payload;
+      const sh = asRec(p.Shift) || asRec(p.shift) || p;
+      const userName = getStr(p, 'UserName', 'userName') || getStr(sh, 'UserName', 'userName') || '—';
+      const displayName = getStr(p, 'DisplayName', 'displayName') || userName;
+      const startedAt = getStr(sh, 'StartedAt', 'startedAt') || ev.createdAt;
+      const closedAt = getStr(sh, 'ClosedAt', 'closedAt');
+      const status = getStr(sh, 'Status', 'status') || (ev.operation === 'Close' ? 'Closed' : 'Open');
+      const shiftId = getStr(sh, 'Id', 'id');
+      const dedupKey = shiftId
+        ? `${ev.branchCode.toUpperCase()}:${shiftId}`
+        : `${ev.branchCode.toUpperCase()}:${userName.toLowerCase()}:${startedAt.slice(0, 19)}`;
+
+      const existing = map.get(dedupKey);
+      const cashSales = getNum(sh, 'CashSales', 'cashSales') || existing?.cashSales || 0;
+      const cardSales = getNum(sh, 'CardSales', 'cardSales') || existing?.cardSales || 0;
+      const traderPayments = getNum(sh, 'TraderPayments', 'traderPayments') || existing?.traderPayments || 0;
+      const shopPurchases = getNum(sh, 'ShopPurchases', 'shopPurchases') || existing?.shopPurchases || 0;
+
+      map.set(dedupKey, {
+        key: dedupKey,
+        eventId: ev.eventId,
+        branchCode: ev.branchCode,
+        userName,
+        displayName,
+        startedAt: existing?.startedAt || startedAt,
+        closedAt: closedAt || existing?.closedAt || '',
+        status,
+        cashSales,
+        cardSales,
+        traderPayments,
+        shopPurchases,
+      });
+    }
+    const q = search.trim().toLowerCase();
+    return [...map.values()]
+      .filter((s) => !q || s.userName.toLowerCase().includes(q) || s.displayName.toLowerCase().includes(q))
+      .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+  }, [shiftEvents, search]);
 
   const parsedSales = useMemo(() => {
     return events
@@ -105,35 +177,87 @@ export const SalesView: React.FC<Props> = ({
     return english ? 'Cash' : 'نقدي';
   };
 
+  // Previous shift lookup matching desktop SalesPage.xaml.cs
+  const shiftComparison = useMemo(() => {
+    if (!detailShift) return null;
+    const actualCash = Math.max(0, detailShift.cashSales - detailShift.traderPayments - detailShift.shopPurchases);
+    const prev = parsedShifts
+      .filter(
+        (x) =>
+          x.userName.toLowerCase() === detailShift.userName.toLowerCase() &&
+          x.branchCode.toUpperCase() === detailShift.branchCode.toUpperCase() &&
+          x.startedAt < detailShift.startedAt
+      )
+      .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0];
+    const previousActualCash = prev
+      ? Math.max(0, prev.cashSales - prev.traderPayments - prev.shopPurchases)
+      : 0;
+    const change =
+      previousActualCash === 0
+        ? actualCash > 0
+          ? 100
+          : 0
+        : ((actualCash - previousActualCash) / previousActualCash) * 100;
+    return { actualCash, previousActualCash, change, up: change >= 0 };
+  }, [detailShift, parsedShifts]);
+
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
+    <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            {tr(english, 'فواتير المبيعات', 'Sales Invoices')}
+          <h2 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {subTab === 'shifts'
+              ? tr(english, 'تقارير الشفتات', 'Shift Reports')
+              : tr(english, 'فواتير المبيعات', 'Sales Invoices')}
           </h2>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'سجل الفواتير التفصيلي من الفروع مع الأصناف والخصومات وطرق الدفع', 'Detailed branch invoices with line items, discounts & payment methods')}
+          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            {subTab === 'shifts'
+              ? tr(english, 'مطابق لتقارير الشفتات في الكمبيوتر: النقدية الفعلية بعد خصم التجار ومشتريات المحل ونسبة التغير', 'Matches desktop Shifts report: Actual cash after expenses & shift comparison')
+              : tr(english, 'سجل الفواتير التفصيلي من الفروع مع الأصناف والخصومات وطرق الدفع', 'Detailed branch invoices with line items, discounts & payment methods')}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border p-1 glass-card">
+            <button
+              type="button"
+              onClick={() => setSubTab('shifts')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap transition-all ${
+                subTab === 'shifts' ? 'btn-gold-gloss' : 'hover:opacity-90'
+              }`}
+              style={subTab === 'shifts' ? undefined : { color: 'var(--text-muted)' }}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              {tr(english, 'تقارير الشفتات', 'Shift Reports')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('invoices')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap transition-all ${
+                subTab === 'invoices' ? 'btn-gold-gloss' : 'hover:opacity-90'
+              }`}
+              style={subTab === 'invoices' ? undefined : { color: 'var(--text-muted)' }}
+            >
+              {tr(english, 'فواتير المبيعات', 'Sales Invoices')}
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={onOpenReports}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer glass-card hover:opacity-90"
-            style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, transparent)', color: 'var(--gold)' }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass whitespace-nowrap"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))', color: 'var(--gold)' }}
           >
             <BarChart3 className="w-4 h-4" />
-            {tr(english, 'فتح تقرير المبيعات', 'Open sales report')}
+            {tr(english, 'فتح التقارير', 'Open reports')}
           </button>
 
           <button
             type="button"
             onClick={load}
             disabled={loading}
-            className="p-2 rounded-xl border cursor-pointer glass-card"
-            style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+            className="p-2.5 rounded-xl cursor-pointer btn-glass"
+            style={{ color: 'var(--cyan)' }}
             title={tr(english, 'تحديث')}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -142,9 +266,9 @@ export const SalesView: React.FC<Props> = ({
       </div>
 
       {/* Filters */}
-      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" style={{ borderColor: 'var(--border)' }}>
+      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
             {tr(english, 'الفرع', 'Branch')}
           </label>
           <select
@@ -153,8 +277,7 @@ export const SalesView: React.FC<Props> = ({
               setBranchFilter(e.target.value);
               if (e.target.value !== 'ALL') onSelectBranch(e.target.value);
             }}
-            className="w-full rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            className="w-full rounded-xl px-3 py-2 text-xs font-semibold outline-none glass-input"
           >
             <option value="ALL">{tr(english, 'كل الفروع', 'All branches')}</option>
             {branches.map((b) => (
@@ -166,40 +289,38 @@ export const SalesView: React.FC<Props> = ({
         </div>
 
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
             {tr(english, 'من تاريخ', 'From date')}
           </label>
           <input
             type="date"
             value={fromDate}
             onChange={(e) => setFromDate(e.target.value)}
-            className="w-full rounded-xl px-3 py-2 text-xs border outline-none"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            className="w-full rounded-xl px-3 py-2 text-xs outline-none glass-input"
           />
         </div>
 
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
             {tr(english, 'إلى تاريخ', 'To date')}
           </label>
           <input
             type="date"
             value={toDate}
             onChange={(e) => setToDate(e.target.value)}
-            className="w-full rounded-xl px-3 py-2 text-xs border outline-none"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            className="w-full rounded-xl px-3 py-2 text-xs outline-none glass-input"
           />
         </div>
 
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
             {tr(english, 'طريقة الدفع', 'Payment method')}
           </label>
           <select
             value={payFilter}
             onChange={(e) => setPayFilter(e.target.value as 'ALL' | 'Cash' | 'Card')}
-            className="w-full rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            disabled={subTab === 'shifts'}
+            className="w-full rounded-xl px-3 py-2 text-xs font-semibold outline-none glass-input disabled:opacity-45"
           >
             <option value="ALL">{tr(english, 'الكل (نقدي + بطاقة)', 'All methods')}</option>
             <option value="Cash">{tr(english, 'نقدي', 'Cash')}</option>
@@ -208,8 +329,10 @@ export const SalesView: React.FC<Props> = ({
         </div>
 
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'بحث برقم الفاتورة / الكاشير / الصنف', 'Search invoice / cashier / item')}
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
+            {subTab === 'shifts'
+              ? tr(english, 'بحث باسم المستخدم', 'Search username')
+              : tr(english, 'بحث برقم الفاتورة / الكاشير / الصنف', 'Search invoice / cashier / item')}
           </label>
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3" style={{ color: 'var(--text-muted)' }} />
@@ -218,165 +341,297 @@ export const SalesView: React.FC<Props> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={tr(english, 'ابحث...', 'Search...')}
-              className="w-full rounded-xl ps-8 pe-3 py-2 text-xs border outline-none"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              className="w-full rounded-xl ps-8 pe-3 py-2 text-xs outline-none glass-input"
             />
           </div>
         </div>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        {[
-          { label: tr(english, 'عدد الفواتير', 'Invoices'), val: String(totals.count), color: 'var(--cyan)' },
-          { label: tr(english, 'إجمالي المبيعات', 'Gross Total'), val: `${money(totals.gross)}`, color: 'var(--gold)' },
-          { label: tr(english, 'إجمالي الخصومات', 'Discounts'), val: `${money(totals.discount)}`, color: 'var(--status-error)' },
-          { label: tr(english, 'مبيعات نقدي', 'Cash Sales'), val: `${money(totals.cash)}`, color: 'var(--status-online)' },
-          { label: tr(english, 'مبيعات بطاقة', 'Card Sales'), val: `${money(totals.card)}`, color: 'var(--cyan)' },
-        ].map((k) => (
-          <div key={k.label} className="rounded-2xl p-3.5 border glass-card" style={{ borderColor: 'var(--border)' }}>
-            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{k.label}</div>
-            <div className="text-lg font-bold mt-1" style={{ color: k.color }}>{k.val}</div>
-          </div>
-        ))}
-      </div>
-
       {error && (
-        <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>
+        <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
           {error}
         </div>
       )}
 
-      {/* Invoices Table */}
-      <div className="rounded-2xl border glass-card overflow-hidden" style={{ borderColor: 'var(--border)' }}>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-start">
-            <thead>
-              <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                <th className="py-3 px-3 text-start">{tr(english, 'رقم الفاتورة', 'Invoice #')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'التاريخ والوقت', 'Date & Time')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الكاشير', 'Cashier')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الأصناف', 'Items')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الخصم', 'Discount')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الدفع', 'Payment')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الإجمالي النهائي', 'Final Total')}</th>
-                <th className="py-3 px-3 text-center">{tr(english, 'التفاصيل', 'Details')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {parsedSales.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
-                    {loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد فواتير مطابقة', 'No matching invoices')}
-                  </td>
+      {subTab === 'shifts' ? (
+        <div className="rounded-2xl border glass-card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-start glass-table">
+              <thead>
+                <tr style={{ color: 'var(--text-muted)' }}>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'المستخدم', 'User')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الحالة', 'Status')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'وقت الفتح', 'Started')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'وقت الإغلاق', 'Closed')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'البيع النقدي', 'Cash')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'البطاقة', 'Card')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'النقدية الفعلية', 'Actual Cash')}</th>
+                  <th className="py-3.5 px-3 text-center font-bold">{tr(english, 'تقرير الشفت', 'Report')}</th>
                 </tr>
-              ) : (
-                parsedSales.map((s) => (
-                  <tr
-                    key={s.eventId}
-                    onClick={() => setDetailSale(s)}
-                    className="border-b cursor-pointer hover:bg-white/5 transition-colors"
-                    style={{ borderColor: 'color-mix(in srgb, var(--border) 50%, transparent)' }}
-                  >
-                    <td className="py-3 px-3 font-bold font-mono" style={{ color: 'var(--gold)' }}>
-                      {s.invoiceNo}
-                    </td>
-                    <td className="py-3 px-3" style={{ color: 'var(--text-primary)' }}>
-                      {branchNameMap.get(s.branchCode.toUpperCase()) || s.branchCode}
-                    </td>
-                    <td className="py-3 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>
-                      {formatDateTime(s.createdAt)}
-                    </td>
-                    <td className="py-3 px-3" style={{ color: 'var(--text-primary)' }}>
-                      {s.cashier}
-                    </td>
-                    <td className="py-3 px-3" style={{ color: 'var(--text-muted)' }}>
-                      {s.items.length} ({s.items.reduce((a, b) => a + b.quantity, 0)})
-                    </td>
-                    <td className="py-3 px-3" style={{ color: s.discount > 0 ? 'var(--status-error)' : 'var(--text-muted)' }}>
-                      {s.discount > 0 ? money(s.discount) : '0'}
-                    </td>
-                    <td className="py-3 px-3">
-                      <span
-                        className="px-2 py-0.5 rounded-full text-[11px] font-semibold"
-                        style={{
-                          backgroundColor:
-                            s.paymentMethod.toLowerCase().includes('card')
-                              ? 'color-mix(in srgb, var(--cyan) 18%, transparent)'
-                              : 'color-mix(in srgb, var(--status-online) 18%, transparent)',
-                          color: s.paymentMethod.toLowerCase().includes('card') ? 'var(--cyan)' : 'var(--status-online)',
-                        }}
-                      >
-                        {payLabel(s.paymentMethod)}
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>
-                      {money(s.total)} {tr(english, 'ج.م', 'EGP')}
-                    </td>
-                    <td className="py-3 px-3 text-center">
-                      <button
-                        type="button"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          setDetailSale(s);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border cursor-pointer"
-                        style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        {tr(english, 'فتح', 'Open')}
-                      </button>
+              </thead>
+              <tbody>
+                {parsedShifts.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                      {loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد شفتات مسجلة', 'No shifts recorded')}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  parsedShifts.map((sh) => {
+                    const isOpen = sh.status.toLowerCase() === 'open';
+                    const actualCash = Math.max(0, sh.cashSales - sh.traderPayments - sh.shopPurchases);
+                    return (
+                      <tr key={sh.key} onClick={() => setDetailShift(sh)} className="cursor-pointer">
+                        <td className="py-3 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>{sh.userName}</td>
+                        <td className="py-3 px-3">{branchNameMap.get(sh.branchCode.toUpperCase()) || sh.branchCode}</td>
+                        <td className="py-3 px-3 font-bold" style={{ color: isOpen ? 'var(--status-online)' : 'var(--text-muted)' }}>
+                          {isOpen ? tr(english, 'مفتوح', 'Open') : tr(english, 'مغلق', 'Closed')}
+                        </td>
+                        <td className="py-3 px-3 font-mono whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(sh.startedAt, english)}</td>
+                        <td className="py-3 px-3 font-mono whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+                          {sh.closedAt ? formatDateTime12(sh.closedAt, english) : tr(english, 'مفتوح', 'Open')}
+                        </td>
+                        <td className="py-3 px-3 font-semibold" style={{ color: 'var(--status-online)' }}>{money(sh.cashSales)}</td>
+                        <td className="py-3 px-3 font-semibold" style={{ color: 'var(--cyan)' }}>{money(sh.cardSales)}</td>
+                        <td className="py-3 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{money(actualCash)} {tr(english, 'ج.م', 'EGP')}</td>
+                        <td className="py-3 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setDetailShift(sh);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer btn-glass"
+                            style={{ color: 'var(--gold)' }}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            {tr(english, 'عرض', 'Open')}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      ) : (
+        <>
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
+            {[
+              { label: tr(english, 'عدد الفواتير', 'Invoices'), val: String(totals.count), color: 'var(--cyan)' },
+              { label: tr(english, 'إجمالي المبيعات', 'Gross Total'), val: `${money(totals.gross)}`, color: 'var(--gold)' },
+              { label: tr(english, 'إجمالي الخصومات', 'Discounts'), val: `${money(totals.discount)}`, color: 'var(--status-error)' },
+              { label: tr(english, 'مبيعات نقدي', 'Cash Sales'), val: `${money(totals.cash)}`, color: 'var(--status-online)' },
+              { label: tr(english, 'مبيعات بطاقة', 'Card Sales'), val: `${money(totals.card)}`, color: 'var(--cyan)' },
+            ].map((k) => (
+              <div key={k.label} className="rounded-2xl p-4 border glass-card">
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>{k.label}</div>
+                <div className="text-xl font-extrabold mt-1 tabular-nums" style={{ color: k.color }}>{k.val}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Invoices Table */}
+          <div className="rounded-2xl border glass-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-start glass-table">
+                <thead>
+                  <tr style={{ color: 'var(--text-muted)' }}>
+                    <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'رقم الفاتورة', 'Invoice #')}</th>
+                    <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                    <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'التاريخ والوقت', 'Date & Time')}</th>
+                    <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الكاشير', 'Cashier')}</th>
+                    <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الأصناف', 'Items')}</th>
+                    <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الخصم', 'Discount')}</th>
+                    <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الدفع', 'Payment')}</th>
+                    <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الإجمالي النهائي', 'Final Total')}</th>
+                    <th className="py-3.5 px-3 text-center font-bold">{tr(english, 'التفاصيل', 'Details')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {parsedSales.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                        {loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد فواتير مطابقة', 'No matching invoices')}
+                      </td>
+                    </tr>
+                  ) : (
+                    parsedSales.map((s) => (
+                      <tr key={s.eventId} onClick={() => setDetailSale(s)} className="cursor-pointer">
+                        <td className="py-3 px-3 font-bold font-mono" style={{ color: 'var(--gold)' }}>{s.invoiceNo}</td>
+                        <td className="py-3 px-3" style={{ color: 'var(--text-primary)' }}>
+                          {branchNameMap.get(s.branchCode.toUpperCase()) || s.branchCode}
+                        </td>
+                        <td className="py-3 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>
+                          {formatDateTime(s.createdAt)}
+                        </td>
+                        <td className="py-3 px-3" style={{ color: 'var(--text-primary)' }}>{s.cashier}</td>
+                        <td className="py-3 px-3" style={{ color: 'var(--text-muted)' }}>
+                          {s.items.length} ({s.items.reduce((a, b) => a + b.quantity, 0)})
+                        </td>
+                        <td className="py-3 px-3" style={{ color: s.discount > 0 ? 'var(--status-error)' : 'var(--text-muted)' }}>
+                          {s.discount > 0 ? money(s.discount) : '0'}
+                        </td>
+                        <td className="py-3 px-3 font-bold" style={{ color: s.paymentMethod.toLowerCase().includes('card') ? 'var(--cyan)' : 'var(--status-online)' }}>
+                          {payLabel(s.paymentMethod)}
+                        </td>
+                        <td className="py-3 px-3 font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                          {money(s.total)} {tr(english, 'ج.م', 'EGP')}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setDetailSale(s);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer btn-glass"
+                            style={{ color: 'var(--cyan)' }}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            {tr(english, 'فتح', 'Open')}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Desktop Shift Report Modal */}
+      {detailShift && shiftComparison && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setDetailShift(null)}>
+          <div
+            className="w-full max-w-xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
+              <div>
+                <h3 className="text-lg font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                  {tr(english, `تقرير شفت ${detailShift.userName}`, `Shift Report: ${detailShift.userName}`)}
+                </h3>
+                <p className="text-xs font-mono mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {branchNameMap.get(detailShift.branchCode.toUpperCase()) || detailShift.branchCode} · {formatDateTime12(detailShift.startedAt, english)} —{' '}
+                  {detailShift.closedAt ? formatDateTime12(detailShift.closedAt, english) : tr(english, 'مفتوح', 'Open')}
+                </p>
+              </div>
+              <button type="button" onClick={() => setDetailShift(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              {[
+                { label: tr(english, 'إجمالي البيع النقدي', 'Total Cash Sales'), value: detailShift.cashSales, strong: false },
+                { label: tr(english, 'إجمالي البيع بالبطاقة', 'Total Card Sales'), value: detailShift.cardSales, strong: false },
+                { label: tr(english, 'دفع فاتورة لتاجر', 'Trader Payments'), value: detailShift.traderPayments, strong: false },
+                { label: tr(english, 'شراء منتج للمحل', 'Shop Purchases'), value: detailShift.shopPurchases, strong: false },
+                {
+                  label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual Cash After Expenses'),
+                  value: shiftComparison.actualCash,
+                  strong: true,
+                },
+              ].map((row) => (
+                <div
+                  key={row.label}
+                  className={`p-3.5 rounded-2xl flex items-center justify-between ${row.strong ? 'glass-card-gold border' : 'glass-inset'}`}
+                >
+                  <span style={{ color: row.strong ? 'var(--text-primary)' : 'var(--text-muted)', fontWeight: row.strong ? 700 : 500 }}>
+                    {row.label}
+                  </span>
+                  <span className="text-sm font-extrabold tabular-nums" style={{ color: row.strong ? 'var(--gold)' : 'var(--text-primary)' }}>
+                    {money(row.value)} {tr(english, 'ج.م', 'EGP')}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Shift-to-shift comparison */}
+            <div className="p-4 rounded-2xl glass-inset space-y-2.5">
+              <div className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                {tr(english, 'مقارنة المبيعات مع آخر يوم بيع لنفس المستخدم', "Comparison with User's Previous Shift")}
+              </div>
+              <div className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                {tr(
+                  english,
+                  `النقدية الفعلية اليوم: ${money(shiftComparison.actualCash)} ج.م  ·  في الشفت السابق: ${money(shiftComparison.previousActualCash)} ج.م`,
+                  `Actual cash today: ${money(shiftComparison.actualCash)} EGP  ·  Previous shift: ${money(shiftComparison.previousActualCash)} EGP`
+                )}
+              </div>
+              <div className="flex items-center justify-center gap-2 py-1">
+                {shiftComparison.up ? (
+                  <TrendingUp className="w-6 h-6" style={{ color: 'var(--status-online)' }} />
+                ) : (
+                  <TrendingDown className="w-6 h-6" style={{ color: 'var(--status-error)' }} />
+                )}
+                <span className="text-2xl font-extrabold tabular-nums" style={{ color: shiftComparison.up ? 'var(--status-online)' : 'var(--status-error)' }}>
+                  {Math.abs(shiftComparison.change).toFixed(1)}%
+                </span>
+              </div>
+              <div className="h-2.5 rounded-full overflow-hidden glass-inset">
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${Math.min(100, Math.round((shiftComparison.actualCash / Math.max(1, Math.max(shiftComparison.previousActualCash, shiftComparison.actualCash))) * 100))}%`,
+                    backgroundColor: shiftComparison.up ? 'var(--status-online)' : 'var(--status-error)',
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Invoice Detail Modal */}
       {detailSale && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setDetailSale(null)}>
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setDetailSale(null)}>
           <div
-            className="w-full max-w-2xl rounded-2xl p-5 border glass-card space-y-4 max-h-[90vh] overflow-y-auto"
-            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)', backgroundColor: 'var(--surface)' }}
+            className="w-full max-w-2xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
               <div>
-                <h3 className="text-lg font-bold" style={{ color: 'var(--gold)' }}>
+                <h3 className="text-lg font-extrabold" style={{ color: 'var(--gold)' }}>
                   {tr(english, 'تفاصيل الفاتورة', 'Invoice Details')} #{detailSale.invoiceNo}
                 </h3>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
                   {branchNameMap.get(detailSale.branchCode.toUpperCase()) || detailSale.branchCode} · {formatDateTime(detailSale.createdAt)}
                 </p>
               </div>
-              <button type="button" onClick={() => setDetailSale(null)} className="p-1.5 rounded-lg cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-                <X className="w-5 h-5" />
+              <button type="button" onClick={() => setDetailSale(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+              <div className="p-3 rounded-2xl glass-inset">
                 <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'الكاشير', 'Cashier')}</div>
                 <div className="font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>{detailSale.cashier}</div>
               </div>
-              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+              <div className="p-3 rounded-2xl glass-inset">
                 <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'طريقة الدفع', 'Payment')}</div>
                 <div className="font-bold mt-0.5" style={{ color: 'var(--cyan)' }}>{payLabel(detailSale.paymentMethod)}</div>
               </div>
-              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+              <div className="p-3 rounded-2xl glass-inset">
                 <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'تاريخ الفاتورة', 'Timestamp')}</div>
                 <div className="font-bold font-mono mt-0.5" style={{ color: 'var(--text-primary)' }}>{formatDateTime(detailSale.createdAt)}</div>
               </div>
             </div>
 
-            <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
-              <table className="w-full text-xs">
+            <div className="rounded-2xl glass-inset overflow-hidden">
+              <table className="w-full text-xs glass-table">
                 <thead>
-                  <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                  <tr style={{ color: 'var(--text-muted)' }}>
                     <th className="py-2.5 px-3 text-start">{tr(english, 'الباركود', 'Barcode')}</th>
                     <th className="py-2.5 px-3 text-start">{tr(english, 'الصنف', 'Item')}</th>
                     <th className="py-2.5 px-3 text-start">{tr(english, 'الكمية', 'Qty')}</th>
@@ -386,24 +641,24 @@ export const SalesView: React.FC<Props> = ({
                 </thead>
                 <tbody>
                   {detailSale.items.map((item, idx) => (
-                    <tr key={`${item.barcode}-${idx}`} className="border-b" style={{ borderColor: 'color-mix(in srgb, var(--border) 45%, transparent)' }}>
-                      <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{item.barcode}</td>
-                      <td className="py-2 px-3 font-medium" style={{ color: 'var(--text-primary)' }}>{item.name}</td>
-                      <td className="py-2 px-3">{item.quantity}</td>
-                      <td className="py-2 px-3">{money(item.unitPrice)}</td>
-                      <td className="py-2 px-3 font-bold" style={{ color: 'var(--gold)' }}>{money(item.total)}</td>
+                    <tr key={`${item.barcode}-${idx}`}>
+                      <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{item.barcode}</td>
+                      <td className="py-2.5 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>{item.name}</td>
+                      <td className="py-2.5 px-3">{item.quantity}</td>
+                      <td className="py-2.5 px-3">{money(item.unitPrice)}</td>
+                      <td className="py-2.5 px-3 font-bold" style={{ color: 'var(--gold)' }}>{money(item.total)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
 
-            <div className="flex flex-wrap justify-between items-center gap-3 pt-2 border-t text-sm" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex flex-wrap justify-between items-center gap-3 pt-3 border-t text-sm" style={{ borderColor: 'var(--hairline)' }}>
               <div className="space-y-1 text-xs" style={{ color: 'var(--text-muted)' }}>
                 <div>{tr(english, 'الإجمالي قبل الخصم:', 'Subtotal:')} <strong style={{ color: 'var(--text-primary)' }}>{money(detailSale.subtotal)}</strong></div>
                 <div>{tr(english, 'الخصم:', 'Discount:')} <strong style={{ color: 'var(--status-error)' }}>{money(detailSale.discount)}</strong></div>
               </div>
-              <div className="text-lg font-bold" style={{ color: 'var(--gold)' }}>
+              <div className="text-lg font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>
                 {tr(english, 'الإجمالي النهائي:', 'Final Total:')} {money(detailSale.total)} {tr(english, 'ج.م', 'EGP')}
               </div>
             </div>
@@ -413,3 +668,4 @@ export const SalesView: React.FC<Props> = ({
     </div>
   );
 };
+

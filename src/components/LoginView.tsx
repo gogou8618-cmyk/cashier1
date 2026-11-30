@@ -64,98 +64,100 @@ export const LoginView: React.FC<Props> = ({
 
   return (
     <div
-      className="min-h-screen flex flex-col items-center justify-center p-6 relative"
+      className="min-h-screen flex flex-col items-center justify-center p-6 relative overflow-hidden"
       style={{ color: 'var(--text-primary)' }}
     >
-      <div className="absolute top-4 end-4 flex items-center gap-2">
+      {/* Ambient crystal glow orbs for glass refraction */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-28 -start-24 w-96 h-96 rounded-full blur-3xl opacity-35"
+        style={{ background: 'radial-gradient(circle, color-mix(in srgb, var(--cyan) 55%, transparent), transparent 70%)' }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-28 -end-24 w-[28rem] h-[28rem] rounded-full blur-3xl opacity-35"
+        style={{ background: 'radial-gradient(circle, color-mix(in srgb, var(--gold) 55%, transparent), transparent 70%)' }}
+      />
+
+      <div className="absolute top-4 end-4 flex items-center gap-2 z-10">
         <button
           type="button"
           onClick={onToggleLanguage}
-          className="px-3 py-1.5 rounded-lg text-sm font-semibold border cursor-pointer transition-opacity hover:opacity-85 glass-card"
-          style={{ borderColor: 'var(--border)', color: 'var(--gold)' }}
+          className="px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer btn-glass"
+          style={{ color: 'var(--gold)' }}
         >
           {english ? 'عربي' : 'EN'}
         </button>
         <button
           type="button"
           onClick={onToggleTheme}
-          className="p-2 rounded-lg border cursor-pointer transition-opacity hover:opacity-85 glass-card"
-          style={{ borderColor: 'var(--border)', color: 'var(--gold)' }}
+          className="p-2 rounded-xl border cursor-pointer btn-glass"
+          style={{ color: 'var(--gold)' }}
           aria-label={darkTheme ? tr(english, 'الوضع الفاتح') : tr(english, 'الوضع الداكن')}
         >
           {darkTheme ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
       </div>
 
-      <div
-        className="w-full max-w-[430px] rounded-[20px] p-7 border glass-card"
-        style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, transparent)' }}
-      >
+      <div className="relative z-10 w-full max-w-[440px] rounded-3xl p-7 sm:p-8 border glass-card-gold">
         <div className="flex flex-col items-center text-center mb-6">
-          <img
-            src="/cashier-gold-logo.png"
-            alt="Cashier Gold"
-            className="h-24 w-auto object-contain mb-2"
-          />
-          <h1 className="text-2xl font-bold" style={{ color: 'var(--gold)' }}>
+          <div className="w-24 h-24 rounded-3xl p-2.5 glass-inset flex items-center justify-center mb-3">
+            <img
+              src="/cashier-gold-logo.png"
+              alt="Cashier Gold"
+              className="w-full h-full object-contain drop-shadow-[0_4px_18px_rgba(234,185,73,0.35)]"
+            />
+          </div>
+          <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--gold)' }}>
             Cashier Gold
           </h1>
-          <p className="text-sm mt-1 font-medium" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-sm mt-1.5 font-bold tracking-wide" style={{ color: 'var(--text-muted)' }}>
             Design by Abdulrahman
           </p>
         </div>
 
-        <form onSubmit={submit} className="space-y-3.5">
+        <form onSubmit={submit} className="space-y-4">
           <div>
-            <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>
+            <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
               {tr(english, 'رابط السيرفر (Server URL)')}
             </label>
-            <div
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl border"
-              style={{ borderColor: 'var(--border)', backgroundColor: 'rgba(13, 18, 25, 0.55)' }}
-            >
-              <Globe className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl glass-input">
+              <Globe className="w-4 h-4 shrink-0" style={{ color: 'var(--cyan)' }} />
               <input
                 type="text"
                 value={serverUrl}
                 onChange={(e) => setServerUrl(e.target.value)}
                 dir="ltr"
                 placeholder="https://cashier-gold-sync.abdulrahman-gold.workers.dev"
-                className="w-full bg-transparent outline-none text-sm"
+                className="w-full bg-transparent outline-none text-sm font-mono"
                 style={{ color: 'var(--text-primary)' }}
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>
+            <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
               {tr(english, 'كود الشركة')}
             </label>
-            <div
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl border"
-              style={{ borderColor: 'var(--border)', backgroundColor: 'rgba(13, 18, 25, 0.55)' }}
-            >
-              <Building2 className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl glass-input">
+              <Building2 className="w-4 h-4 shrink-0" style={{ color: 'var(--gold)' }} />
               <input
                 type="text"
                 value={companyCode}
                 onChange={(e) => setCompanyCode(e.target.value)}
                 dir="ltr"
                 placeholder="MAIN"
-                className="w-full bg-transparent outline-none text-sm uppercase"
+                className="w-full bg-transparent outline-none text-sm font-mono uppercase"
                 style={{ color: 'var(--text-primary)' }}
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>
+            <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
               {tr(english, 'اسم المستخدم')}
             </label>
-            <div
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl border"
-              style={{ borderColor: 'var(--border)', backgroundColor: 'rgba(13, 18, 25, 0.55)' }}
-            >
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl glass-input">
               <User className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
               <input
                 type="text"
@@ -171,13 +173,10 @@ export const LoginView: React.FC<Props> = ({
           </div>
 
           <div>
-            <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>
+            <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
               {tr(english, 'كلمة المرور')}
             </label>
-            <div
-              className="flex items-center gap-2 px-3 py-2.5 rounded-xl border"
-              style={{ borderColor: 'var(--border)', backgroundColor: 'rgba(13, 18, 25, 0.55)' }}
-            >
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl glass-input">
               <Lock className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
               <input
                 type={showPassword ? 'text' : 'password'}
@@ -203,11 +202,11 @@ export const LoginView: React.FC<Props> = ({
 
           {error && (
             <div
-              className="text-xs px-3 py-2 rounded-lg border"
+              className="text-xs px-3.5 py-2.5 rounded-xl border"
               style={{
                 color: 'var(--status-error)',
                 borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)',
-                backgroundColor: 'color-mix(in srgb, var(--status-error) 10%, transparent)',
+                backgroundColor: 'color-mix(in srgb, var(--status-error) 12%, transparent)',
               }}
             >
               {error}
@@ -217,14 +216,13 @@ export const LoginView: React.FC<Props> = ({
           <button
             type="submit"
             disabled={busy}
-            className="w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-60"
-            style={{ backgroundColor: 'var(--cyan)', color: 'var(--on-cyan)' }}
+            className="w-full py-3 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer btn-gold-gloss disabled:opacity-60"
           >
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : tr(english, 'تسجيل الدخول')}
           </button>
         </form>
 
-        <p className="text-[11px] text-center mt-4 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+        <p className="text-[11px] text-center mt-5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
           {tr(
             english,
             'الدخول متاح فقط لصاحب المحل أو الأدمن، بنفس بيانات الدخول المستخدمة في برنامج الكاشير.'

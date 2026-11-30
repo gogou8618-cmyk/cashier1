@@ -10,6 +10,11 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: true,
   },
+  ios: {
+    contentInset: 'automatic',
+    backgroundColor: '#06090f',
+    allowsLinkPreview: false,
+  },
   plugins: {
     CapacitorHttp: {
       enabled: true,

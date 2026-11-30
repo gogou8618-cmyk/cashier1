@@ -3,7 +3,19 @@ import { RefreshCw } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { asRec, formatDateTime, getNum, getStr, money, parsePurchaseEvent, parseSaleEvent } from '../utils/events';
+import {
+  asRec,
+  extractItems,
+  formatDateTime,
+  formatDateTime12,
+  formatQty,
+  getNum,
+  getStr,
+  money,
+  parsePurchaseEvent,
+  parseSaleEvent,
+} from '../utils/events';
+import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 
 interface Props {
   session: SessionData;
@@ -13,7 +25,16 @@ interface Props {
   onSessionUpdate: (s: SessionData | null) => void;
 }
 
-type ReportTab = 'sales' | 'purchases' | 'expenses' | 'shifts' | 'branches';
+type ReportTab = 'sales' | 'inventory' | 'purchases' | 'expenses' | 'shifts' | 'branches';
+
+interface MovementEntry {
+  barcode: string;
+  name: string;
+  branchCode: string;
+  kind: 'Sale' | 'Return' | 'Purchase' | 'TransferIn' | 'TransferOut' | 'Adjustment';
+  delta: number;
+  createdAt: string;
+}
 
 export const AnalyticsView: React.FC<Props> = ({
   session,
@@ -30,6 +51,8 @@ export const AnalyticsView: React.FC<Props> = ({
   const [toDate, setToDate] = useState('');
   const [tab, setTab] = useState<ReportTab>('sales');
   const [events, setEvents] = useState<MobileEvent[]>([]);
+  const [allMovementEvents, setAllMovementEvents] = useState<MobileEvent[]>([]);
+  const [productEvents, setProductEvents] = useState<MobileEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,13 +65,23 @@ export const AnalyticsView: React.FC<Props> = ({
     setError(null);
     try {
       const st = await client.status();
-      setBranches(st.branches);
-      const res = await client.mobileOperations(branchFilter || 'ALL', undefined, {
-        fromDate: fromDate || undefined,
-        toDate: toDate || undefined,
-        limit: 1000,
-      });
+      const validBranches = filterRealBranches(st.branches);
+      setBranches(validBranches);
+      const target = branchFilter || 'ALL';
+      const [res, fullRes, prodRes] = await Promise.all([
+        fetchMobileOperationsCompat(client, validBranches, target, undefined, {
+          fromDate: fromDate || undefined,
+          toDate: toDate || undefined,
+          limit: 1000,
+        }),
+        fromDate || toDate
+          ? fetchMobileOperationsCompat(client, validBranches, target, undefined, { limit: 1000 })
+          : Promise.resolve(null),
+        fetchMobileOperationsCompat(client, validBranches, target, 'Product', { limit: 1000 }),
+      ]);
       setEvents(res.events);
+      setAllMovementEvents(fullRes ? fullRes.events : res.events);
+      setProductEvents(prodRes.events);
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل التقارير', 'Failed to load reports'));
     } finally {
@@ -66,8 +99,23 @@ export const AnalyticsView: React.FC<Props> = ({
     return m;
   }, [branches]);
 
+  const productMetaMap = useMemo(() => {
+    const m = new Map<string, { name: string; isWeighed: boolean }>();
+    for (const ev of productEvents) {
+      const p = ev.payload;
+      const bc = getStr(p, 'Barcode', 'barcode');
+      if (bc && !m.has(bc)) {
+        m.set(bc, {
+          name: getStr(p, 'Name', 'name') || bc,
+          isWeighed: Boolean(p.IsWeighed ?? p.isWeighed),
+        });
+      }
+    }
+    return m;
+  }, [productEvents]);
+
   const reportData = useMemo(() => {
-    const sales = events.filter((e) => e.entityType === 'Sale').map(parseSaleEvent);
+    const sales = events.filter((e) => e.entityType === 'Sale').map(parseSaleEvent).filter((s) => !s.isReturn);
     const returns = events.filter((e) => e.entityType === 'Return').map(parseSaleEvent);
     const purchases = events.filter((e) => e.entityType === 'Purchase').map(parsePurchaseEvent);
     const expenses = events.filter((e) => ['Expense', 'ShopPurchase', 'TraderPayment'].includes(e.entityType));
@@ -76,6 +124,7 @@ export const AnalyticsView: React.FC<Props> = ({
     const grossSales = sales.reduce((a, b) => a + Math.abs(b.total), 0);
     const totalReturns = returns.reduce((a, b) => a + Math.abs(b.total), 0);
     const netSales = grossSales - totalReturns;
+    const avgInvoice = sales.length === 0 ? 0 : netSales / sales.length;
     const totalPurchases = purchases.reduce((a, b) => a + b.total, 0);
     const totalExpenses = expenses.reduce((a, ev) => {
       const p = ev.payload;
@@ -83,20 +132,127 @@ export const AnalyticsView: React.FC<Props> = ({
       return a + (getNum(p, 'Total', 'total', 'Amount', 'amount') || getNum(exp, 'Amount', 'amount'));
     }, 0);
 
-    return { sales, returns, purchases, expenses, shifts, grossSales, totalReturns, netSales, totalPurchases, totalExpenses };
+    return {
+      sales,
+      returns,
+      purchases,
+      expenses,
+      shifts,
+      grossSales,
+      totalReturns,
+      netSales,
+      avgInvoice,
+      totalPurchases,
+      totalExpenses,
+    };
   }, [events]);
+
+  // Desktop InventoryReportDialog calculation (Opening / Sold / Returned / Purchased / TransferIn / TransferOut / Closing)
+  const inventoryRows = useMemo(() => {
+    const scopeUpper = branchFilter && branchFilter !== 'ALL' ? branchFilter.toUpperCase() : null;
+    const moves: MovementEntry[] = [];
+    const prodNames = new Map<string, string>();
+
+    for (const [bc, meta] of productMetaMap.entries()) prodNames.set(bc, meta.name);
+
+    for (const ev of allMovementEvents) {
+      const p = ev.payload;
+      const bc = ev.branchCode.toUpperCase();
+      if (ev.entityType === 'Sale') {
+        const sale = asRec(p.Sale) || asRec(p.sale) || p;
+        const dt = getStr(sale, 'CreatedAt', 'createdAt') || ev.createdAt;
+        for (const it of extractItems(p)) {
+          if (!prodNames.has(it.barcode)) prodNames.set(it.barcode, it.name);
+          moves.push({ barcode: it.barcode, name: it.name, branchCode: bc, kind: 'Sale', delta: -Math.abs(it.quantity), createdAt: dt });
+        }
+      } else if (ev.entityType === 'Return') {
+        const sale = asRec(p.Sale) || asRec(p.sale) || p;
+        const dt = getStr(sale, 'CreatedAt', 'createdAt') || ev.createdAt;
+        for (const it of extractItems(p)) {
+          if (!prodNames.has(it.barcode)) prodNames.set(it.barcode, it.name);
+          moves.push({ barcode: it.barcode, name: it.name, branchCode: bc, kind: 'Return', delta: Math.abs(it.quantity), createdAt: dt });
+        }
+      } else if (ev.entityType === 'Purchase') {
+        const pur = asRec(p.Purchase) || asRec(p.purchase) || p;
+        const dt = getStr(pur, 'CreatedAt', 'createdAt') || ev.createdAt;
+        for (const it of extractItems(p)) {
+          if (!prodNames.has(it.barcode)) prodNames.set(it.barcode, it.name);
+          moves.push({ barcode: it.barcode, name: it.name, branchCode: bc, kind: 'Purchase', delta: it.quantity, createdAt: dt });
+        }
+      } else if (ev.entityType === 'Transfer') {
+        const fromBc = (getStr(p, 'FromBranchCode', 'fromBranchCode') || bc).toUpperCase();
+        const toBc = getStr(p, 'ToBranchCode', 'toBranchCode', 'DestinationBranchCode').toUpperCase();
+        const dt = getStr(p, 'CreatedAt', 'createdAt') || ev.createdAt;
+        for (const it of extractItems(p)) {
+          if (!prodNames.has(it.barcode)) prodNames.set(it.barcode, it.name);
+          moves.push({ barcode: it.barcode, name: it.name, branchCode: fromBc, kind: 'TransferOut', delta: -Math.abs(it.quantity), createdAt: dt });
+          if (toBc) {
+            moves.push({ barcode: it.barcode, name: it.name, branchCode: toBc, kind: 'TransferIn', delta: Math.abs(it.quantity), createdAt: dt });
+          }
+        }
+      } else if (ev.entityType === 'StockAdjustment') {
+        const barcode = getStr(p, 'Barcode', 'barcode');
+        const delta = getNum(p, 'delta', 'Delta');
+        moves.push({ barcode, name: prodNames.get(barcode) || barcode, branchCode: bc, kind: 'Adjustment', delta, createdAt: ev.createdAt });
+      }
+    }
+
+    const fromBound = fromDate ? `${fromDate}T00:00:00` : '';
+    const toExclusive = toDate ? `${toDate}T23:59:59.999` : '';
+
+    const byBarcode = new Map<string, MovementEntry[]>();
+    for (const mv of moves) {
+      if (scopeUpper && mv.branchCode !== scopeUpper) continue;
+      const arr = byBarcode.get(mv.barcode) || [];
+      arr.push(mv);
+      byBarcode.set(mv.barcode, arr);
+    }
+
+    const rows = [];
+    for (const [barcode, meta] of productMetaMap.entries()) {
+      const mine = byBarcode.get(barcode) || [];
+      const currentQty = mine.reduce((a, b) => a + b.delta, 0);
+      const afterPeriod = toExclusive
+        ? mine.filter((m) => m.createdAt > toExclusive).reduce((a, b) => a + b.delta, 0)
+        : 0;
+      const withinPeriod = mine.filter((m) => {
+        if (fromBound && m.createdAt < fromBound) return false;
+        if (toExclusive && m.createdAt > toExclusive) return false;
+        return true;
+      });
+      const closing = currentQty - afterPeriod;
+      const opening = closing - withinPeriod.reduce((a, b) => a + b.delta, 0);
+      const sumKind = (kind: MovementEntry['kind']) =>
+        withinPeriod.filter((m) => m.kind === kind).reduce((a, b) => a + b.delta, 0);
+
+      rows.push({
+        barcode,
+        name: meta.name,
+        isWeighed: meta.isWeighed,
+        opening,
+        sold: -sumKind('Sale'),
+        returned: sumKind('Return'),
+        purchased: sumKind('Purchase'),
+        transferredIn: sumKind('TransferIn'),
+        transferredOut: -sumKind('TransferOut'),
+        closing,
+      });
+    }
+
+    return rows.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  }, [allMovementEvents, productMetaMap, branchFilter, fromDate, toDate]);
 
   const maxBranchSales = Math.max(1, ...branches.map((b) => Math.max(0, b.totalSales ?? 0)));
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-5">
+    <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+          <h2 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             {tr(english, 'التقارير التفصيلية', 'Comprehensive Reports')}
           </h2>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'تقارير المبيعات والمشتريات والمصروفات والمرتجعات والشيفتات ومقارنة الفروع', 'Sales, purchases, expenses, net after returns, shifts & branch comparisons')}
+          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'تقارير المبيعات والجرد والمشتريات والمصروفات والشيفتات ومقارنة الفروع', 'Sales, inventory report, purchases, expenses, shifts & branch comparisons')}
           </p>
         </div>
 
@@ -104,64 +260,65 @@ export const AnalyticsView: React.FC<Props> = ({
           type="button"
           onClick={load}
           disabled={loading}
-          className="p-2.5 rounded-xl border cursor-pointer glass-card"
-          style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+          className="p-2.5 rounded-xl cursor-pointer btn-glass"
+          style={{ color: 'var(--cyan)' }}
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
 
       {/* Filters */}
-      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-3 gap-3" style={{ borderColor: 'var(--border)' }}>
+      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
           <select
             value={branchFilter}
             onChange={(e) => {
               setBranchFilter(e.target.value);
               if (e.target.value !== 'ALL') onSelectBranch(e.target.value);
             }}
-            className="w-full rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            className="w-full rounded-xl px-3 py-2 text-xs font-semibold outline-none glass-input"
           >
             <option value="ALL">{tr(english, 'كل الفروع', 'All branches')}</option>
             {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
           </select>
         </div>
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'من تاريخ', 'From date')}</label>
-          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-full rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'من تاريخ', 'From date')}</label>
+          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-full rounded-xl px-3 py-2 text-xs outline-none glass-input" />
         </div>
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلى تاريخ', 'To date')}</label>
-          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-full rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلى تاريخ', 'To date')}</label>
+          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-full rounded-xl px-3 py-2 text-xs outline-none glass-input" />
         </div>
       </div>
 
       {/* Financial Totals */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3.5">
         {[
           { label: tr(english, 'إجمالي المبيعات', 'Gross Sales'), val: money(reportData.grossSales), sub: `${reportData.sales.length} ${tr(english, 'فاتورة', 'inv')}`, color: 'var(--cyan)' },
           { label: tr(english, 'المرتجعات', 'Returns'), val: `- ${money(reportData.totalReturns)}`, sub: `${reportData.returns.length} ${tr(english, 'مرتجع', 'ret')}`, color: 'var(--status-error)' },
-          { label: tr(english, 'صافي المبيعات بعد المرتجعات', 'Net Sales'), val: money(reportData.netSales), sub: tr(english, 'ج.م', 'EGP'), color: 'var(--gold)' },
+          { label: tr(english, 'صافي المبيعات', 'Net Sales'), val: money(reportData.netSales), sub: tr(english, 'ج.م', 'EGP'), color: 'var(--gold)', gold: true },
+          { label: tr(english, 'متوسط الفاتورة', 'Average Invoice'), val: money(reportData.avgInvoice), sub: tr(english, 'ج.م', 'EGP'), color: 'var(--status-online)' },
           { label: tr(english, 'إجمالي المشتريات', 'Total Purchases'), val: money(reportData.totalPurchases), sub: `${reportData.purchases.length} ${tr(english, 'فاتورة', 'inv')}`, color: 'var(--text-primary)' },
           { label: tr(english, 'إجمالي المصروفات', 'Total Expenses'), val: money(reportData.totalExpenses), sub: `${reportData.expenses.length} ${tr(english, 'عملية', 'ops')}`, color: 'var(--status-error)' },
         ].map((card) => (
-          <div key={card.label} className="rounded-2xl p-4 border glass-card" style={{ borderColor: 'var(--border)' }}>
-            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{card.label}</div>
-            <div className="text-lg font-bold mt-1" style={{ color: card.color }}>{card.val}</div>
-            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{card.sub}</div>
+          <div key={card.label} className={`rounded-2xl p-4 border ${card.gold ? 'glass-card-gold' : 'glass-card'}`}>
+            <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>{card.label}</div>
+            <div className="text-lg font-extrabold mt-1 tabular-nums" style={{ color: card.color }}>{card.val}</div>
+            <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>{card.sub}</div>
           </div>
         ))}
       </div>
 
-      {error && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>{error}</div>}
+      {error && <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
 
       {/* Report Tabs */}
       <div className="flex flex-wrap gap-2">
         {(
           [
             { id: 'sales', ar: 'تقارير المبيعات والمرتجعات', en: 'Sales & Returns' },
+            { id: 'inventory', ar: 'تقرير الجرد', en: 'Inventory Report' },
             { id: 'purchases', ar: 'تقارير المشتريات', en: 'Purchases' },
             { id: 'expenses', ar: 'تقارير المصروفات', en: 'Expenses' },
             { id: 'shifts', ar: 'تقارير الشيفتات', en: 'Shifts' },
@@ -172,12 +329,10 @@ export const AnalyticsView: React.FC<Props> = ({
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className="px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors"
-            style={{
-              backgroundColor: tab === t.id ? 'color-mix(in srgb, var(--gold) 20%, transparent)' : 'transparent',
-              borderColor: tab === t.id ? 'var(--gold)' : 'var(--border)',
-              color: tab === t.id ? 'var(--gold)' : 'var(--text-muted)',
-            }}
+            className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap ${
+              tab === t.id ? 'btn-gold-gloss' : 'btn-glass'
+            }`}
+            style={tab === t.id ? undefined : { color: 'var(--text-muted)' }}
           >
             {english ? t.en : t.ar}
           </button>
@@ -185,32 +340,32 @@ export const AnalyticsView: React.FC<Props> = ({
       </div>
 
       {/* Tab Content */}
-      <div className="rounded-2xl border glass-card overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+      <div className="rounded-2xl border glass-card overflow-hidden">
         {tab === 'sales' && (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="w-full text-xs glass-table">
               <thead>
-                <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                  <th className="py-3 px-3 text-start">{tr(english, 'النوع', 'Type')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'رقم الفاتورة', 'Invoice #')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الموظف', 'Staff')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الدفع', 'Method')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الصافي', 'Amount')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'التاريخ', 'Date')}</th>
+                <tr style={{ color: 'var(--text-muted)' }}>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'النوع', 'Type')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'رقم الفاتورة', 'Invoice #')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الموظف', 'Staff')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الدفع', 'Method')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الصافي', 'Amount')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'التاريخ', 'Date')}</th>
                 </tr>
               </thead>
               <tbody>
                 {[...reportData.sales, ...reportData.returns].map((s) => (
-                  <tr key={s.eventId} className="border-b" style={{ borderColor: 'color-mix(in srgb, var(--border) 45%, transparent)' }}>
-                    <td className="py-2.5 px-3 font-semibold" style={{ color: s.isReturn ? 'var(--status-error)' : 'var(--status-online)' }}>
+                  <tr key={s.eventId}>
+                    <td className="py-2.5 px-3 font-bold" style={{ color: s.isReturn ? 'var(--status-error)' : 'var(--status-online)' }}>
                       {s.isReturn ? tr(english, 'مرتجع', 'Return') : tr(english, 'بيع', 'Sale')}
                     </td>
                     <td className="py-2.5 px-3 font-mono font-bold">{s.invoiceNo}</td>
                     <td className="py-2.5 px-3">{branchNameMap.get(s.branchCode.toUpperCase()) || s.branchCode}</td>
                     <td className="py-2.5 px-3">{s.cashier}</td>
                     <td className="py-2.5 px-3">{s.paymentMethod}</td>
-                    <td className="py-2.5 px-3 font-bold" style={{ color: s.isReturn ? 'var(--status-error)' : 'var(--gold)' }}>
+                    <td className="py-2.5 px-3 font-extrabold" style={{ color: s.isReturn ? 'var(--status-error)' : 'var(--gold)' }}>
                       {s.isReturn ? `- ${money(Math.abs(s.total))}` : money(s.total)}
                     </td>
                     <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(s.createdAt)}</td>
@@ -221,27 +376,69 @@ export const AnalyticsView: React.FC<Props> = ({
           </div>
         )}
 
+        {tab === 'inventory' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs glass-table">
+              <thead>
+                <tr style={{ color: 'var(--text-muted)' }}>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'المنتج', 'Product')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'أول المدة', 'Opening')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'مبيعات', 'Sold')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'مرتجع', 'Returned')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'مشتريات', 'Purchased')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'تحويل وارد', 'Transfer in')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'تحويل صادر', 'Transfer out')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'آخر المدة', 'Closing')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {inventoryRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                      {loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد بيانات جرد', 'No inventory movements')}
+                    </td>
+                  </tr>
+                ) : (
+                  inventoryRows.map((r) => (
+                    <tr key={r.barcode}>
+                      <td className="py-2.5 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>
+                        {r.name}
+                        <div className="text-[10px] font-mono font-normal" style={{ color: 'var(--text-muted)' }}>{r.barcode}</div>
+                      </td>
+                      <td className="py-2.5 px-3">{formatQty(r.opening, r.isWeighed)}</td>
+                      <td className="py-2.5 px-3" style={{ color: 'var(--status-error)' }}>{formatQty(r.sold, r.isWeighed)}</td>
+                      <td className="py-2.5 px-3" style={{ color: 'var(--cyan)' }}>{formatQty(r.returned, r.isWeighed)}</td>
+                      <td className="py-2.5 px-3" style={{ color: 'var(--status-online)' }}>{formatQty(r.purchased, r.isWeighed)}</td>
+                      <td className="py-2.5 px-3">{formatQty(r.transferredIn, r.isWeighed)}</td>
+                      <td className="py-2.5 px-3">{formatQty(r.transferredOut, r.isWeighed)}</td>
+                      <td className="py-2.5 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{formatQty(r.closing, r.isWeighed)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
         {tab === 'purchases' && (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="w-full text-xs glass-table">
               <thead>
-                <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                  <th className="py-3 px-3 text-start">{tr(english, 'رقم الفاتورة', 'Invoice #')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'المورد', 'Supplier')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'عدد الأصناف', 'Items')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الإجمالي', 'Total')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'التاريخ', 'Date')}</th>
+                <tr style={{ color: 'var(--text-muted)' }}>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'رقم الفاتورة', 'Invoice #')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'عدد الأصناف', 'Items')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'إجمالي الكمية', 'Total Qty')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'التاريخ', 'Date')}</th>
                 </tr>
               </thead>
               <tbody>
                 {reportData.purchases.map((p) => (
-                  <tr key={p.eventId} className="border-b" style={{ borderColor: 'color-mix(in srgb, var(--border) 45%, transparent)' }}>
+                  <tr key={p.eventId}>
                     <td className="py-2.5 px-3 font-mono font-bold" style={{ color: 'var(--cyan)' }}>{p.invoiceNo}</td>
-                    <td className="py-2.5 px-3">{p.supplierName}</td>
                     <td className="py-2.5 px-3">{branchNameMap.get(p.branchCode.toUpperCase()) || p.branchCode}</td>
                     <td className="py-2.5 px-3">{p.items.length}</td>
-                    <td className="py-2.5 px-3 font-bold" style={{ color: 'var(--gold)' }}>{money(p.total)}</td>
+                    <td className="py-2.5 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{formatQty(p.totalQty)}</td>
                     <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(p.createdAt)}</td>
                   </tr>
                 ))}
@@ -252,14 +449,14 @@ export const AnalyticsView: React.FC<Props> = ({
 
         {tab === 'expenses' && (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="w-full text-xs glass-table">
               <thead>
-                <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                  <th className="py-3 px-3 text-start">{tr(english, 'النوع', 'Type')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'البيان', 'Description')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'المبلغ', 'Amount')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'التاريخ', 'Date')}</th>
+                <tr style={{ color: 'var(--text-muted)' }}>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'النوع', 'Type')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'البيان', 'Description')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'المبلغ', 'Amount')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'التاريخ', 'Date')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -267,16 +464,23 @@ export const AnalyticsView: React.FC<Props> = ({
                   const p = ev.payload;
                   const exp = asRec(p.Expense) || asRec(p.expense);
                   const desc =
-                    getStr(p, 'ProductName', 'TraderName') ||
                     getStr(exp, 'Description', 'description') ||
+                    getStr(p, 'ProductName', 'TraderName', 'Description', 'description') ||
                     ev.entityType;
-                  const amt = getNum(p, 'Total', 'Amount') || getNum(exp, 'Amount', 'amount');
+                  const cat = getStr(p, 'Category', 'category');
+                  const typeLabel =
+                    cat === 'ShopPurchase' || desc.startsWith('شراء منتج للمحل')
+                      ? tr(english, 'شراء للمحل', 'Shop Purchase')
+                      : cat === 'TraderPayment' || desc.startsWith('دفع فاتورة لتاجر')
+                        ? tr(english, 'دفع لتاجر', 'Trader Payment')
+                        : tr(english, 'مصروف', 'Expense');
+                  const amt = getNum(exp, 'Amount', 'amount') || getNum(p, 'Total', 'Amount');
                   return (
-                    <tr key={ev.eventId} className="border-b" style={{ borderColor: 'color-mix(in srgb, var(--border) 45%, transparent)' }}>
-                      <td className="py-2.5 px-3 font-semibold" style={{ color: 'var(--cyan)' }}>{ev.entityType}</td>
+                    <tr key={ev.eventId}>
+                      <td className="py-2.5 px-3 font-bold" style={{ color: 'var(--cyan)' }}>{typeLabel}</td>
                       <td className="py-2.5 px-3">{desc}</td>
                       <td className="py-2.5 px-3">{branchNameMap.get(ev.branchCode.toUpperCase()) || ev.branchCode}</td>
-                      <td className="py-2.5 px-3 font-bold" style={{ color: 'var(--status-error)' }}>{money(amt)}</td>
+                      <td className="py-2.5 px-3 font-extrabold" style={{ color: 'var(--status-error)' }}>{money(amt)}</td>
                       <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(ev.createdAt)}</td>
                     </tr>
                   );
@@ -288,16 +492,17 @@ export const AnalyticsView: React.FC<Props> = ({
 
         {tab === 'shifts' && (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="w-full text-xs glass-table">
               <thead>
-                <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الموظف', 'User')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الحالة', 'Status')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'البداية', 'Started')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'الإغلاق', 'Closed')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'نقدي', 'Cash')}</th>
-                  <th className="py-3 px-3 text-start">{tr(english, 'بطاقة', 'Card')}</th>
+                <tr style={{ color: 'var(--text-muted)' }}>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الموظف', 'User')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الحالة', 'Status')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'البداية', 'Started')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الإغلاق', 'Closed')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'نقدي', 'Cash')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'بطاقة', 'Card')}</th>
+                  <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'النقدية الفعلية', 'Actual Cash')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -306,17 +511,23 @@ export const AnalyticsView: React.FC<Props> = ({
                   const sh = asRec(p.Shift) || asRec(p.shift) || p;
                   const st = getStr(sh, 'Status', 'status') || (ev.operation === 'Close' ? 'Closed' : 'Open');
                   const isOpen = st.toLowerCase() === 'open';
+                  const cash = getNum(sh, 'CashSales', 'cashSales');
+                  const card = getNum(sh, 'CardSales', 'cardSales');
+                  const trader = getNum(sh, 'TraderPayments', 'traderPayments');
+                  const shop = getNum(sh, 'ShopPurchases', 'shopPurchases');
+                  const actualCash = Math.max(0, cash - trader - shop);
                   return (
-                    <tr key={ev.eventId} className="border-b" style={{ borderColor: 'color-mix(in srgb, var(--border) 45%, transparent)' }}>
+                    <tr key={ev.eventId}>
                       <td className="py-2.5 px-3 font-semibold">{getStr(p, 'UserName', 'userName') || '—'}</td>
                       <td className="py-2.5 px-3">{branchNameMap.get(ev.branchCode.toUpperCase()) || ev.branchCode}</td>
                       <td className="py-2.5 px-3 font-bold" style={{ color: isOpen ? 'var(--status-online)' : 'var(--text-muted)' }}>
                         {isOpen ? tr(english, 'مفتوح', 'Open') : tr(english, 'مغلق', 'Closed')}
                       </td>
-                      <td className="py-2.5 px-3 font-mono">{formatDateTime(getStr(sh, 'StartedAt', 'startedAt') || ev.createdAt)}</td>
-                      <td className="py-2.5 px-3 font-mono">{getStr(sh, 'ClosedAt', 'closedAt') ? formatDateTime(getStr(sh, 'ClosedAt', 'closedAt')) : '—'}</td>
-                      <td className="py-2.5 px-3 font-bold" style={{ color: 'var(--status-online)' }}>{money(getNum(sh, 'CashSales', 'cashSales'))}</td>
-                      <td className="py-2.5 px-3 font-bold" style={{ color: 'var(--cyan)' }}>{money(getNum(sh, 'CardSales', 'cardSales'))}</td>
+                      <td className="py-2.5 px-3 font-mono whitespace-nowrap">{formatDateTime12(getStr(sh, 'StartedAt', 'startedAt') || ev.createdAt, english)}</td>
+                      <td className="py-2.5 px-3 font-mono whitespace-nowrap">{getStr(sh, 'ClosedAt', 'closedAt') ? formatDateTime12(getStr(sh, 'ClosedAt', 'closedAt'), english) : '—'}</td>
+                      <td className="py-2.5 px-3 font-bold" style={{ color: 'var(--status-online)' }}>{money(cash)}</td>
+                      <td className="py-2.5 px-3 font-bold" style={{ color: 'var(--cyan)' }}>{money(card)}</td>
+                      <td className="py-2.5 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{money(actualCash)}</td>
                     </tr>
                   );
                 })}
@@ -326,19 +537,19 @@ export const AnalyticsView: React.FC<Props> = ({
         )}
 
         {tab === 'branches' && (
-          <div className="p-4 space-y-3">
+          <div className="p-5 space-y-4">
             {branches.map((b) => {
               const tot = Math.max(0, b.totalSales ?? 0);
               const pct = Math.max(4, Math.round((tot / maxBranchSales) * 100));
               return (
-                <div key={b.code} className="space-y-1">
+                <div key={b.code} className="space-y-1.5">
                   <div className="flex justify-between text-xs">
                     <span className="font-bold">{b.name || b.code} ({b.code})</span>
-                    <span className="font-bold" style={{ color: 'var(--gold)' }}>
+                    <span className="font-bold tabular-nums" style={{ color: 'var(--gold)' }}>
                       {tr(english, 'اليوم:', 'Today:')} {money(b.todaySales ?? 0)} · {tr(english, 'الإجمالي:', 'Total:')} {money(tot)} {tr(english, 'ج.م', 'EGP')}
                     </span>
                   </div>
-                  <div className="h-3 rounded-full overflow-hidden" style={{ backgroundColor: 'color-mix(in srgb, var(--border) 60%, transparent)' }}>
+                  <div className="h-3 rounded-full overflow-hidden glass-inset">
                     <div className="h-full rounded-full" style={{ width: `${pct}%`, background: 'linear-gradient(90deg, var(--cyan), var(--gold))' }} />
                   </div>
                 </div>
@@ -350,3 +561,4 @@ export const AnalyticsView: React.FC<Props> = ({
     </div>
   );
 };
+

@@ -14,7 +14,7 @@ import {
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileSummary, SessionData, StatusResponse } from '../types';
-import { formatDateTime, money, timeOnly } from '../utils/events';
+import { formatDateTime, formatDateTime12, money } from '../utils/events';
 
 interface Props {
   session: SessionData;
@@ -122,32 +122,30 @@ export const DashboardView: React.FC<Props> = ({
   const shiftOpen = latestShift?.status?.toLowerCase() === 'open';
 
   return (
-    <div className="max-w-5xl mx-auto p-4 md:p-6 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-xs sm:text-sm font-medium" style={{ color: 'var(--text-muted)' }}>
             {greeting}، {session.displayName || (english ? 'Owner' : 'صاحب المحل')} ·{' '}
-            <span style={{ color: 'var(--gold)' }}>{status?.companyName || session.companyCode}</span>
+            <span className="font-bold" style={{ color: 'var(--gold)' }}>
+              {status?.companyName || session.companyCode}
+            </span>
           </p>
-          <h2 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
+          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight mt-0.5" style={{ color: 'var(--text-primary)' }}>
             {tr(english, 'ملخص النشاط', 'Activity summary')}
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Connection badge */}
-          <span
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border glass-card"
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold glass-card border whitespace-nowrap"
             style={{
-              borderColor: serverOnline
-                ? 'color-mix(in srgb, var(--status-online) 45%, transparent)'
-                : 'color-mix(in srgb, var(--status-error) 45%, transparent)',
               color: serverOnline ? 'var(--status-online)' : 'var(--status-error)',
             }}
           >
             {serverOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
             {serverOnline ? 'Online' : 'Offline'}
-          </span>
+          </div>
 
           {branches.length > 0 && (
             <div className="relative">
@@ -156,26 +154,17 @@ export const DashboardView: React.FC<Props> = ({
                 onChange={(e) => {
                   onSelectBranch(e.target.value, true);
                 }}
-                className="appearance-none rounded-full px-4 py-2 pe-9 text-sm font-semibold border cursor-pointer outline-none"
-                style={{
-                  backgroundColor: 'var(--surface)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--text-primary)',
-                }}
+                className="appearance-none rounded-xl px-4 py-2 pe-9 text-xs sm:text-sm font-bold cursor-pointer outline-none glass-input"
               >
                 {branches.map((b) => (
-                  <option
-                    key={b.code}
-                    value={b.code}
-                    style={{ backgroundColor: 'var(--surface)', color: 'var(--text-primary)' }}
-                  >
+                  <option key={b.code} value={b.code}>
                     {b.name || b.code}
                   </option>
                 ))}
               </select>
               <ChevronDown
                 className="w-4 h-4 pointer-events-none absolute top-1/2 -translate-y-1/2 end-3"
-                style={{ color: 'var(--text-muted)' }}
+                style={{ color: 'var(--gold)' }}
               />
             </div>
           )}
@@ -184,8 +173,8 @@ export const DashboardView: React.FC<Props> = ({
             type="button"
             onClick={refresh}
             disabled={loading}
-            className="p-2.5 rounded-full border cursor-pointer transition-opacity hover:opacity-80 disabled:opacity-50 glass-card"
-            style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+            className="p-2.5 rounded-xl border cursor-pointer btn-glass disabled:opacity-50"
+            style={{ color: 'var(--cyan)' }}
             title={tr(english, 'تحديث')}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -193,76 +182,71 @@ export const DashboardView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Current branch + Shift status + Sync status strip */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div
-          className="flex items-center gap-3 px-4 py-3 rounded-2xl border glass-card text-xs"
-          style={{ borderColor: 'var(--border)' }}
-        >
-          <Clock
-            className="w-4 h-4 shrink-0"
+      {/* Shift & Sync strip */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="flex items-center gap-3.5 px-4 py-3.5 rounded-2xl border glass-card text-xs">
+          <div
+            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 glass-inset"
             style={{ color: shiftOpen ? 'var(--status-online)' : 'var(--text-muted)' }}
-          />
+          >
+            <Clock className="w-4 h-4" />
+          </div>
           <div className="flex-1 min-w-0">
-            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+            <div className="font-bold leading-relaxed tabular-nums" style={{ color: 'var(--text-primary)' }}>
               {latestShift
                 ? shiftOpen
                   ? english
-                    ? `Shift Open · Started ${timeOnly(latestShift.startedAt)}`
-                    : `حالة الشيفت: مفتوح · بدأ الساعة ${timeOnly(latestShift.startedAt)}`
+                    ? `Shift Status: Open · Started ${formatDateTime12(latestShift.startedAt, true)}`
+                    : `حالة الشيفت: مفتوح · بدأ ${formatDateTime12(latestShift.startedAt, false)}`
                   : english
-                    ? `Shift Closed · Started ${timeOnly(latestShift.startedAt)} · Closed ${timeOnly(
-                        latestShift.closedAt || latestShift.startedAt
+                    ? `Shift Status: Closed · Started ${formatDateTime12(latestShift.startedAt, true)} · Closed ${formatDateTime12(
+                        latestShift.closedAt || latestShift.startedAt,
+                        true
                       )}`
-                    : `حالة الشيفت: مغلق · بدأ ${timeOnly(latestShift.startedAt)} · أُغلق ${timeOnly(
-                        latestShift.closedAt || latestShift.startedAt
+                    : `حالة الشيفت: مغلق · بدأ ${formatDateTime12(latestShift.startedAt, false)} · أُغلق ${formatDateTime12(
+                        latestShift.closedAt || latestShift.startedAt,
+                        false
                       )}`
                 : english
                   ? 'No shift recorded yet'
                   : 'لا يوجد شيفت مسجل للفرع'}
             </div>
             {latestShift?.userName && (
-              <div style={{ color: 'var(--text-muted)' }}>
+              <div className="mt-0.5" style={{ color: 'var(--text-muted)' }}>
                 {english ? 'Cashier / User:' : 'الموظف:'} {latestShift.userName}
               </div>
             )}
           </div>
         </div>
 
-        <div
-          className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border glass-card text-xs"
-          style={{ borderColor: 'var(--border)' }}
-        >
-          <div>
-            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl border glass-card text-xs">
+          <div className="min-w-0">
+            <div className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>
               {english ? 'Branch:' : 'الفرع الحالي:'} {activeBranchObj?.name || selectedBranch || '—'}
             </div>
-            <div style={{ color: 'var(--text-muted)' }}>
-              {english ? 'Last sync:' : 'حالة مزامنة البيانات:'}{' '}
+            <div className="mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {english ? 'Last sync:' : 'آخر مزامنة:'}{' '}
               {summary?.lastSync ? formatDateTime(summary.lastSync) : english ? 'Synced' : 'متزامن'}
             </div>
           </div>
           <span
-            className="px-2.5 py-1 rounded-full text-[11px] font-semibold"
-            style={{
-              backgroundColor: 'color-mix(in srgb, var(--status-online) 16%, transparent)',
-              color: 'var(--status-online)',
-            }}
+            className="text-xs font-bold whitespace-nowrap shrink-0"
+            style={{ color: 'var(--status-online)' }}
           >
             {activeBranchObj?.online
               ? english
                 ? 'Branch Online'
-                : 'متصل'
+                : 'الفرع متصل'
               : english
                 ? 'Synced'
-                : 'مزامن'}
+                : 'متزامن'}
           </span>
         </div>
       </div>
 
       {error && (
         <div
-          className="p-4 rounded-xl border text-sm glass-card"
+          className="p-4 rounded-2xl border text-xs glass-card"
           style={{
             borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)',
             color: 'var(--status-error)',
@@ -272,63 +256,59 @@ export const DashboardView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* NetSalesCard */}
-      <div
-        className="rounded-[20px] p-5 border glass-card"
-        style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)' }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--status-online)' }} />
-            <span>{tr(english, 'محدّث الآن', 'Updated now')}</span>
-          </div>
-          <span className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
-            {selectedBranch}
+      {/* Dominant Focal Hero: Net Sales Glossy Gold Crystal Card */}
+      <div className="rounded-3xl p-6 border glass-card-gold">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'صافي مبيعات اليوم (بعد المرتجعات)', "Today's net sales (after returns)")}
           </span>
+          <div className="flex items-center gap-2 text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
+            <span>{selectedBranch || '—'}</span>
+            <span aria-hidden="true">·</span>
+            <span>{summary?.todayInvoices ?? 0} {tr(english, 'فاتورة', 'invoices')}</span>
+          </div>
         </div>
 
-        <p className="text-xs mt-2.5" style={{ color: 'var(--text-muted)' }}>
-          {tr(english, 'صافي مبيعات اليوم (بعد المرتجعات)', "Today's net sales (after returns)")}
-        </p>
-        <div className="text-3xl font-bold mt-0.5" style={{ color: 'var(--gold)' }}>
-          {money(summary?.todaySales ?? 0)} {tr(english, 'ج.م', 'EGP')}
-        </div>
+        <div className="mt-2 flex flex-wrap items-end justify-between gap-6">
+          <div className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums" style={{ color: 'var(--gold)' }}>
+            {money(summary?.todaySales ?? 0)}{' '}
+            <span className="text-lg font-bold" style={{ color: 'var(--text-muted)' }}>
+              {tr(english, 'ج.م', 'EGP')}
+            </span>
+          </div>
 
-        <div className="flex items-end justify-between gap-2 mt-4 h-14">
-          <div className="flex items-end gap-1.5 h-12">
+          <div className="flex items-end gap-2 h-16 px-3 py-2 rounded-2xl glass-inset">
             {sevenDays.slice(-7).map((d, idx) => {
               const dayTotal = Number(d?.total) || 0;
-              const hPct = Math.max(8, Math.round((dayTotal / maxDayVal) * 100));
+              const hPct = Math.max(12, Math.round((dayTotal / maxDayVal) * 100));
               return (
                 <div key={d?.day || idx} className="flex flex-col items-center gap-1 h-full justify-end">
                   <div
                     title={`${d?.day || ''}: ${money(dayTotal)}`}
-                    className="w-5 rounded-t"
+                    className="w-5 sm:w-6 rounded-t-md transition-all"
                     style={{
                       height: `${hPct}%`,
-                      backgroundColor: 'color-mix(in srgb, var(--gold) 80%, transparent)',
+                      background: 'linear-gradient(180deg, var(--gold-bright) 0%, color-mix(in srgb, var(--gold) 65%, transparent) 100%)',
+                      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.45)',
                     }}
                   />
                 </div>
               );
             })}
           </div>
-          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {summary?.todayInvoices ?? 0} {tr(english, 'فاتورة', 'invoices')}
-          </span>
         </div>
       </div>
 
-      {/* Quick overview matching all Home requirements */}
+      {/* Quick overview KPI Grid */}
       <div>
-        <div className="flex items-center justify-between mb-2">
-          <h3 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
             {tr(english, 'نظرة سريعة', 'Quick overview')}
           </h3>
           <button
             type="button"
             onClick={onOpenReports}
-            className="text-sm font-medium cursor-pointer hover:underline"
+            className="text-xs sm:text-sm font-bold cursor-pointer hover:underline whitespace-nowrap"
             style={{ color: 'var(--gold)' }}
           >
             {tr(english, 'عرض التقارير', 'View reports')}
@@ -336,7 +316,7 @@ export const DashboardView: React.FC<Props> = ({
         </div>
 
         {summary && (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
             {[
               {
                 label: tr(english, 'مبيعات اليوم', "Today's sales"),
@@ -378,22 +358,24 @@ export const DashboardView: React.FC<Props> = ({
               return (
                 <div
                   key={tile.label}
-                  className="rounded-2xl p-4 border space-y-1 glass-card"
-                  style={{ borderColor: 'var(--border)' }}
+                  className="rounded-2xl p-4 border space-y-1.5 glass-card"
                 >
                   <div
-                    className="w-8 h-8 rounded-full flex items-center justify-center mb-2"
-                    style={{ backgroundColor: `color-mix(in srgb, ${tile.accent} 16%, transparent)` }}
+                    className="w-9 h-9 rounded-xl flex items-center justify-center mb-2.5 glass-inset"
+                    style={{
+                      color: tile.accent,
+                      borderColor: `color-mix(in srgb, ${tile.accent} 28%, transparent)`,
+                    }}
                   >
-                    <Icon className="w-4 h-4" style={{ color: tile.accent }} />
+                    <Icon className="w-4 h-4" />
                   </div>
-                  <div className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+                  <div className="text-xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
                     {tile.value}
                   </div>
-                  <div className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                  <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
                     {tile.label}
                   </div>
-                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     {tile.sub}
                   </div>
                 </div>
@@ -406,14 +388,14 @@ export const DashboardView: React.FC<Props> = ({
       {/* Latest activity */}
       {summary && (
         <div>
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
               {tr(english, 'أحدث حركة', 'Latest activity')}
             </h3>
             <button
               type="button"
               onClick={onOpenReports}
-              className="text-sm font-medium cursor-pointer hover:underline"
+              className="text-xs sm:text-sm font-bold cursor-pointer hover:underline whitespace-nowrap"
               style={{ color: 'var(--gold)' }}
             >
               {tr(english, 'السجل الكامل', 'Full log')}
@@ -421,42 +403,37 @@ export const DashboardView: React.FC<Props> = ({
           </div>
 
           {recentSales.length === 0 ? (
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            <div className="rounded-2xl p-6 text-center border glass-card text-xs" style={{ color: 'var(--text-muted)' }}>
               {tr(english, 'لا توجد حركة بعد', 'No activity yet')}
-            </p>
+            </div>
           ) : (
-            <div className="space-y-2">
+            <div className="rounded-2xl border glass-card divide-y overflow-hidden" style={{ borderColor: 'var(--border)' }}>
               {recentSales.slice(0, 5).map((sale, idx) => (
                 <div
                   key={`${sale?.invoice || 'sale'}-${idx}`}
-                  className="flex items-center gap-3 p-3 rounded-[14px] border glass-card"
-                  style={{ borderColor: 'var(--border)' }}
+                  className="flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-white/5"
+                  style={{ borderColor: 'var(--hairline)' }}
                 >
                   <div
-                    className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
+                    className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 glass-inset"
                     style={{
-                      backgroundColor: `color-mix(in srgb, ${
-                        sale?.isReturn ? 'var(--status-error)' : 'var(--status-online)'
-                      } 18%, transparent)`,
+                      color: sale?.isReturn ? 'var(--status-error)' : 'var(--status-online)',
                     }}
                   >
-                    <Receipt
-                      className="w-4 h-4"
-                      style={{ color: sale?.isReturn ? 'var(--status-error)' : 'var(--status-online)' }}
-                    />
+                    <Receipt className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                    <div className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                       {sale?.isReturn
                         ? tr(english, 'مرتجع فاتورة مبيعات', 'Sales return')
                         : tr(english, 'فاتورة مبيعات', 'Sales invoice')}
                     </div>
-                    <div className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
+                    <div className="text-xs truncate font-mono" style={{ color: 'var(--text-muted)' }}>
                       #{sale?.invoice || '—'} · {sale?.time || '—'}
                     </div>
                   </div>
                   <div
-                    className="text-sm font-bold shrink-0"
+                    className="text-sm font-extrabold shrink-0 tabular-nums"
                     style={{ color: sale?.isReturn ? 'var(--status-error)' : 'var(--gold)' }}
                   >
                     {sale?.isReturn ? '-' : '+'} {money(Math.abs(Number(sale?.total) || 0))} {tr(english, 'ج.م', 'EGP')}

@@ -1,0 +1,57 @@
+name: Build Cashier Gold iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies and sync Capacitor iOS
+        run: |
+          npm install
+          npm run ios:sync
+
+      - name: Resolve Swift packages and build unsigned iOS IPA
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -resolvePackageDependencies
+
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+          APP_PATH="ios/build/Build/Products/Release-iphoneos/App.app"
+          mkdir -p ios/ipa/Payload
+          cp -R "$APP_PATH" ios/ipa/Payload/App.app
+          cd ios/ipa
+          zip -qry "../../Cashier Gold.ipa" Payload
+
+      - name: Upload Cashier Gold IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cashier Gold iOS
+          path: Cashier Gold.ipa
+          if-no-files-found: error

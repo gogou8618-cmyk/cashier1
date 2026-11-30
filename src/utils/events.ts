@@ -35,11 +35,55 @@ export function formatDateTime(iso: unknown): string {
   return iso.slice(0, 16).replace('T', ' ');
 }
 
+export function formatDateTime12(iso: unknown, english = false): string {
+  if (typeof iso !== 'string' || !iso.trim()) return '—';
+  const raw = iso.trim();
+  let year: number;
+  let month: number;
+  let day: number;
+  let hour24: number;
+  let minute: number;
+
+  const naiveMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?)?$/);
+  if (naiveMatch) {
+    year = Number(naiveMatch[1]);
+    month = Number(naiveMatch[2]);
+    day = Number(naiveMatch[3]);
+    hour24 = naiveMatch[4] !== undefined ? Number(naiveMatch[4]) : 0;
+    minute = naiveMatch[5] !== undefined ? Number(naiveMatch[5]) : 0;
+  } else {
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw.slice(0, 16).replace('T', ' ');
+    year = d.getFullYear();
+    month = d.getMonth() + 1;
+    day = d.getDate();
+    hour24 = d.getHours();
+    minute = d.getMinutes();
+  }
+
+  const p2 = (n: number) => String(n).padStart(2, '0');
+  const isPm = hour24 >= 12;
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  const period = english ? (isPm ? 'PM' : 'AM') : isPm ? 'مساءً' : 'صباحًا';
+  const datePart = `${year}-${p2(month)}-${p2(day)}`;
+  const timePart = `${p2(hour12)}:${p2(minute)}`;
+  return `${datePart} ${timePart} ${period}`;
+}
+
 export function timeOnly(iso: unknown): string {
   if (typeof iso !== 'string' || !iso) return '—';
   const idx = iso.indexOf('T');
   const part = idx >= 0 ? iso.slice(idx + 1, idx + 6) : iso.slice(0, 5);
   return /^\d{2}:\d{2}$/.test(part) ? part : iso.slice(0, 16);
+}
+
+export function formatQty(qty: number, isWeighed?: boolean): string {
+  const safe = Number.isFinite(qty) ? qty : 0;
+  const formatted = safe.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: isWeighed ? 3 : 2,
+  });
+  return isWeighed ? `${formatted} كجم` : formatted;
 }
 
 export interface InvoiceItemLine {
@@ -52,18 +96,38 @@ export interface InvoiceItemLine {
 
 export function extractItems(payload: Record<string, unknown>): InvoiceItemLine[] {
   const raw = payload.Items ?? payload.items;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((x) => asRec(x))
-    .filter((x): x is Record<string, unknown> => !!x)
-    .map((item) => {
-      const barcode = getStr(item, 'Barcode', 'barcode');
-      const name = getStr(item, 'Name', 'name') || barcode;
-      const quantity = getNum(item, 'Quantity', 'quantity');
-      const unitPrice = getNum(item, 'UnitPrice', 'unitPrice', 'Price', 'price');
-      const total = getNum(item, 'Total', 'total') || quantity * unitPrice;
-      return { barcode, name, quantity, unitPrice, total };
-    });
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw
+      .map((x) => asRec(x))
+      .filter((x): x is Record<string, unknown> => !!x)
+      .map((item) => {
+        const barcode = getStr(item, 'Barcode', 'barcode');
+        const name = getStr(item, 'Name', 'name') || barcode;
+        const quantity = getNum(item, 'Quantity', 'quantity');
+        const unitPrice = getNum(item, 'UnitPrice', 'unitPrice', 'Price', 'price', 'SalePrice', 'salePrice');
+        const total = getNum(item, 'Total', 'total') || quantity * unitPrice;
+        return { barcode, name, quantity, unitPrice, total };
+      });
+  }
+
+  // Desktop TransfersPage sends Barcode, Name, Quantity, SalePrice at payload root
+  const rootBarcode = getStr(payload, 'Barcode', 'barcode');
+  const rootQty = getNum(payload, 'Quantity', 'quantity');
+  if (rootBarcode && rootQty > 0) {
+    const rootName = getStr(payload, 'Name', 'name') || rootBarcode;
+    const unitPrice = getNum(payload, 'SalePrice', 'salePrice', 'UnitPrice', 'unitPrice');
+    return [
+      {
+        barcode: rootBarcode,
+        name: rootName,
+        quantity: rootQty,
+        unitPrice,
+        total: rootQty * unitPrice,
+      },
+    ];
+  }
+
+  return [];
 }
 
 export interface ParsedSale {
@@ -120,6 +184,7 @@ export interface ParsedPurchase {
   supplierName: string;
   createdAt: string;
   total: number;
+  totalQty: number;
   items: InvoiceItemLine[];
 }
 
@@ -129,6 +194,7 @@ export function parsePurchaseEvent(e: MobileEvent): ParsedPurchase {
   const items = extractItems(p);
   const total =
     getNum(pur, 'Total', 'total') || items.reduce((sum, i) => sum + i.total, 0);
+  const totalQty = items.reduce((sum, i) => sum + i.quantity, 0);
   return {
     eventId: e.eventId,
     branchCode: e.branchCode,
@@ -136,6 +202,7 @@ export function parsePurchaseEvent(e: MobileEvent): ParsedPurchase {
     supplierName: getStr(pur, 'SupplierName', 'supplierName') || '—',
     createdAt: getStr(pur, 'CreatedAt', 'createdAt') || e.createdAt,
     total,
+    totalQty,
     items,
   };
 }

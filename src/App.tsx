@@ -117,46 +117,58 @@ export function App() {
   return (
     <div
       className="min-h-screen flex flex-col"
-      style={{ backgroundColor: 'var(--bg)', color: 'var(--text-primary)' }}
+      style={{ color: 'var(--text-primary)' }}
     >
       {/* Collapsible Drawer (hidden by default on all viewports, opens on ☰ click, auto-closes on page selection) */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
-            className="relative z-10 h-full w-72 flex flex-col p-4 border-e glass-card"
+            className="relative z-10 h-full w-72 sm:w-80 flex flex-col p-5 border-e glass-modal"
             style={{
               backgroundColor: 'var(--sidebar)',
-              borderColor: 'color-mix(in srgb, var(--gold) 28%, transparent)',
+              borderColor: 'color-mix(in srgb, var(--gold) 34%, var(--border))',
             }}
           >
-            <div className="flex items-center justify-between gap-2 px-2 py-2">
+            <div className="flex items-center justify-between gap-2 px-1 py-1.5">
               <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src="/cashier-gold-logo.png"
-                  alt="Cashier Gold"
-                  className="w-10 h-10 object-contain shrink-0"
-                />
-                <div className="text-xs font-semibold truncate" style={{ color: 'var(--gold)' }}>
-                  Design by Abdulrahman
+                <div
+                  className="w-11 h-11 rounded-2xl flex items-center justify-center p-1.5 glass-inset shrink-0"
+                  style={{ borderColor: 'color-mix(in srgb, var(--gold) 30%, transparent)' }}
+                >
+                  <img
+                    src="/cashier-gold-logo.png"
+                    alt="Cashier Gold"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate tracking-wide" style={{ color: 'var(--gold)' }}>
+                    Design by Abdulrahman
+                  </div>
+                  <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                    {session.displayName || session.username} · {session.companyCode}
+                  </div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                className="p-1.5 rounded-lg cursor-pointer hover:bg-white/5"
+                className="p-2 rounded-xl cursor-pointer btn-glass shrink-0"
                 style={{ color: 'var(--text-muted)' }}
                 aria-label="Close menu"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <div
-              className="my-3 h-px"
-              style={{ backgroundColor: 'color-mix(in srgb, var(--gold) 25%, transparent)' }}
+              className="my-4 h-px"
+              style={{
+                background: 'linear-gradient(90deg, transparent, color-mix(in srgb, var(--gold) 45%, transparent), transparent)',
+              }}
             />
 
-            <nav className="flex-1 overflow-y-auto space-y-1 pe-1">
+            <nav className="flex-1 overflow-y-auto space-y-1.5 pe-1">
               {MAIN_PAGES.map((page) => {
                 const selected = page.route === currentPage.route;
                 return (
@@ -164,68 +176,67 @@ export function App() {
                     key={page.route}
                     type="button"
                     onClick={() => navigate(page.route)}
-                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium cursor-pointer transition-colors border"
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer transition-all border ${
+                      selected ? 'glass-card-gold' : 'hover:bg-white/5 border-transparent'
+                    }`}
                     style={{
-                      backgroundColor: selected ? 'color-mix(in srgb, var(--cyan) 14%, transparent)' : 'transparent',
-                      borderColor: selected ? 'color-mix(in srgb, var(--gold) 55%, transparent)' : 'transparent',
                       color: selected ? 'var(--gold)' : 'var(--text-primary)',
                     }}
                   >
                     <DesktopIcon name={page.iconName} size={22} />
-                    <span className="truncate">{english ? page.english : page.arabic}</span>
+                    <span className="truncate whitespace-nowrap">{english ? page.english : page.arabic}</span>
                   </button>
                 );
               })}
             </nav>
 
             <div
-              className="my-2 h-px"
-              style={{ backgroundColor: 'color-mix(in srgb, var(--gold) 22%, transparent)' }}
+              className="my-3 h-px"
+              style={{
+                background: 'linear-gradient(90deg, transparent, color-mix(in srgb, var(--border-strong) 80%, transparent), transparent)',
+              }}
             />
 
             <button
               type="button"
               onClick={handleSignOut}
-              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium cursor-pointer hover:opacity-85"
-              style={{ color: 'var(--status-error)' }}
+              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer btn-glass"
+              style={{
+                color: 'var(--status-error)',
+                borderColor: 'color-mix(in srgb, var(--status-error) 35%, transparent)',
+              }}
             >
               <DesktopIcon name="logout" size={22} />
               <span>{tr(english, 'تسجيل الخروج')}</span>
             </button>
           </div>
-          <div className="flex-1 bg-black/55 backdrop-blur-xs" onClick={() => setDrawerOpen(false)} />
+          <div className="flex-1 bg-black/60 backdrop-blur-sm" onClick={() => setDrawerOpen(false)} />
         </div>
       )}
 
-      {/* Top Header with gold line, logo + Design by Abdulrahman only; ☰ button sits right below the gold line on start side (right in AR, left in EN) */}
-      <header
-        className="sticky top-0 z-30 border-b backdrop-blur-md"
-        style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg) 88%, transparent)',
-          borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)',
-        }}
-      >
-        <div className="max-w-6xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-2.5">
+      {/* Top Header with luminous gold hairline, logo + Design by Abdulrahman; ☰ button sits right below the gold line on start side */}
+      <header className="sticky top-0 z-30 glass-header">
+        <div className="max-w-7xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 md:px-6 py-2.5">
           <div className="justify-self-start flex items-center">
             <img
               src="/cashier-gold-logo.png"
               alt="Cashier Gold"
-              className="w-10 h-10 object-contain shrink-0"
+              className="w-10 h-10 object-contain shrink-0 drop-shadow-[0_2px_10px_rgba(234,185,73,0.28)]"
             />
           </div>
 
           <div
-            className="justify-self-center text-center text-sm sm:text-base font-bold whitespace-nowrap tracking-wide"
+            className="justify-self-center text-center text-sm sm:text-base font-extrabold whitespace-nowrap tracking-wide"
             style={{ color: 'var(--gold)' }}
           >
             Design by Abdulrahman
           </div>
 
-          <div className="justify-self-end flex items-center gap-1 shrink-0">
+          <div className="justify-self-end flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setEnglish((v) => !v)}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer hover:opacity-80"
+              className="px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass whitespace-nowrap"
               style={{ color: 'var(--gold)' }}
             >
               {english ? 'عربي' : 'EN'}
@@ -234,34 +245,34 @@ export function App() {
             <button
               type="button"
               onClick={() => setDarkTheme((v) => !v)}
-              className="p-2 rounded-lg cursor-pointer hover:opacity-80"
+              className="p-2 rounded-xl cursor-pointer btn-glass"
               style={{ color: 'var(--gold)' }}
               aria-label={darkTheme ? tr(english, 'الوضع الفاتح') : tr(english, 'الوضع الداكن')}
             >
-              {darkTheme ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+              {darkTheme ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
         </div>
       </header>
 
       {/* Sidebar menu toggle directly below the gold line at start of screen (right in Arabic, left in English) */}
-      <div className="max-w-6xl mx-auto w-full px-4 pt-2.5 flex justify-start">
+      <div className="max-w-7xl mx-auto w-full px-4 md:px-6 pt-3 flex justify-start">
         <button
           type="button"
           onClick={() => setDrawerOpen((v) => !v)}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border cursor-pointer hover:opacity-85 glass-card"
-          style={{ borderColor: 'color-mix(in srgb, var(--gold) 40%, transparent)' }}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border cursor-pointer btn-glass whitespace-nowrap"
+          style={{ borderColor: 'color-mix(in srgb, var(--gold) 38%, var(--border))' }}
           aria-label={tr(english, 'فتح القائمة')}
           title={tr(english, 'القائمة', 'Menu')}
         >
           <DesktopIcon name="menu" size={20} />
-          <span className="text-xs font-semibold" style={{ color: 'var(--gold)' }}>
+          <span className="text-xs font-bold" style={{ color: 'var(--gold)' }}>
             {tr(english, 'القائمة', 'Menu')}
           </span>
         </button>
       </div>
 
-      <main className="flex-1 overflow-y-auto">
+      <main className="flex-1 overflow-y-auto pb-8">
         {currentPage.route === 'dashboard' && (
           <DashboardView
             session={session}

@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Eye, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Eye, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { formatDateTime, money, parsePurchaseEvent, type ParsedPurchase } from '../utils/events';
+import { formatDateTime, formatQty, getNum, getStr, parsePurchaseEvent, type ParsedPurchase } from '../utils/events';
+import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 
 interface Props {
   session: SessionData;
@@ -11,6 +12,28 @@ interface Props {
   selectedBranch: string;
   onSelectBranch: (code: string) => void;
   onSessionUpdate: (s: SessionData | null) => void;
+}
+
+interface CatalogProduct {
+  barcode: string;
+  sku: string;
+  name: string;
+  purchasePrice: number;
+  salePrice: number;
+  isWeighed: boolean;
+}
+
+interface DraftRow {
+  barcode: string;
+  name: string;
+  quantity: number;
+  isWeighed: boolean;
+}
+
+function makePurchaseInvoiceNo(): string {
+  const d = new Date();
+  const p = (n: number, l = 2) => String(n).padStart(l, '0');
+  return `P-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${p(d.getMilliseconds(), 3)}`;
 }
 
 export const PurchasesView: React.FC<Props> = ({
@@ -28,21 +51,30 @@ export const PurchasesView: React.FC<Props> = ({
   const [toDate, setToDate] = useState('');
   const [search, setSearch] = useState('');
   const [events, setEvents] = useState<MobileEvent[]>([]);
+  const [productEvents, setProductEvents] = useState<MobileEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [detailPurchase, setDetailPurchase] = useState<ParsedPurchase | null>(null);
+  const [detailPurchase, setDetailPurchase] = useState<(ParsedPurchase & { user: string }) | null>(null);
 
-  // Create purchase form
-  const [showForm, setShowForm] = useState(false);
+  // Desktop PurchasesPage multi-line invoice builder
+  const [showForm, setShowForm] = useState(true);
   const [formBranch, setFormBranch] = useState(selectedBranch || '');
-  const [invoiceNo, setInvoiceNo] = useState('');
-  const [supplier, setSupplier] = useState('');
-  const [barcode, setBarcode] = useState('');
-  const [itemName, setItemName] = useState('');
-  const [qty, setQty] = useState('1');
-  const [unitPrice, setUnitPrice] = useState('');
+  const [barcodeInput, setBarcodeInput] = useState('');
+  const [qtyInput, setQtyInput] = useState('');
+  const [draftRows, setDraftRows] = useState<DraftRow[]>([]);
   const [submitting, setSubmitting] = useState(false);
+
+  // Quick Add Product modal ("إضافة منتج جديد")
+  const [showAddProd, setShowAddProd] = useState(false);
+  const [npName, setNpName] = useState('');
+  const [npBarcode, setNpBarcode] = useState('');
+  const [npSku, setNpSku] = useState('');
+  const [npBuy, setNpBuy] = useState('');
+  const [npSell, setNpSell] = useState('');
+  const [npWeighed, setNpWeighed] = useState(false);
+
+  const isManager = String(session.role || '').toLowerCase() === 'manager';
 
   useEffect(() => {
     if (selectedBranch) {
@@ -56,14 +88,20 @@ export const PurchasesView: React.FC<Props> = ({
     setError(null);
     try {
       const st = await client.status();
-      setBranches(st.branches);
-      if (!formBranch && st.branches[0]?.code) setFormBranch(st.branches[0].code);
-      const res = await client.mobileOperations(branchFilter || 'ALL', 'Purchase', {
-        fromDate: fromDate || undefined,
-        toDate: toDate || undefined,
-        limit: 500,
-      });
+      const validBranches = filterRealBranches(st.branches);
+      setBranches(validBranches);
+      if (!formBranch && validBranches[0]?.code) setFormBranch(validBranches[0].code);
+      const target = branchFilter || 'ALL';
+      const [res, prodRes] = await Promise.all([
+        fetchMobileOperationsCompat(client, validBranches, target, 'Purchase', {
+          fromDate: fromDate || undefined,
+          toDate: toDate || undefined,
+          limit: 500,
+        }),
+        fetchMobileOperationsCompat(client, validBranches, target, 'Product', { limit: 1000 }),
+      ]);
       setEvents(res.events);
+      setProductEvents(prodRes.events);
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل المشتريات', 'Failed to load purchases'));
     } finally {
@@ -81,31 +119,103 @@ export const PurchasesView: React.FC<Props> = ({
     return m;
   }, [branches]);
 
+  const catalog = useMemo(() => {
+    const map = new Map<string, CatalogProduct>();
+    for (const ev of productEvents) {
+      const p = ev.payload;
+      const bc = getStr(p, 'Barcode', 'barcode');
+      if (!bc || map.has(bc)) continue;
+      map.set(bc, {
+        barcode: bc,
+        sku: getStr(p, 'Sku', 'sku'),
+        name: getStr(p, 'Name', 'name') || bc,
+        purchasePrice: getNum(p, 'PurchasePrice', 'purchasePrice'),
+        salePrice: getNum(p, 'SalePrice', 'salePrice'),
+        isWeighed: Boolean(p.IsWeighed ?? p.isWeighed),
+      });
+    }
+    return map;
+  }, [productEvents]);
+
+  const findProduct = (code: string): CatalogProduct | undefined => {
+    const trimmed = code.trim();
+    if (!trimmed) return undefined;
+    if (catalog.has(trimmed)) return catalog.get(trimmed);
+    for (const p of catalog.values()) {
+      if (p.sku && p.sku.toLowerCase() === trimmed.toLowerCase()) return p;
+    }
+    return undefined;
+  };
+
   const parsedPurchases = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return events.map(parsePurchaseEvent).filter((p) => {
-      if (!q) return true;
-      return (
-        p.invoiceNo.toLowerCase().includes(q) ||
-        p.supplierName.toLowerCase().includes(q) ||
-        p.items.some((i) => i.name.toLowerCase().includes(q) || i.barcode.toLowerCase().includes(q))
-      );
-    });
+    return events
+      .map((ev) => {
+        const parsed = parsePurchaseEvent(ev);
+        const p = ev.payload;
+        const user =
+          getStr(p, 'EmployeeName', 'employeeName', 'UserName', 'userName', 'CashierName', 'cashierName') ||
+          '—';
+        return { ...parsed, user };
+      })
+      .filter((p) => {
+        if (!q) return true;
+        return (
+          p.invoiceNo.toLowerCase().includes(q) ||
+          p.user.toLowerCase().includes(q) ||
+          p.supplierName.toLowerCase().includes(q) ||
+          p.items.some((i) => i.name.toLowerCase().includes(q) || i.barcode.toLowerCase().includes(q))
+        );
+      });
   }, [events, search]);
 
-  const totalSpent = useMemo(() => parsedPurchases.reduce((a, b) => a + b.total, 0), [parsedPurchases]);
+  const totalItemsQty = useMemo(() => parsedPurchases.reduce((a, b) => a + b.totalQty, 0), [parsedPurchases]);
 
-  const submitPurchase = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const addDraftRow = () => {
+    setError(null);
+    const code = barcodeInput.trim();
+    const qNum = Number(qtyInput);
+    if (!code || !Number.isFinite(qNum) || qNum <= 0) {
+      setError(tr(english, 'أدخل الباركود والكمية.', 'Enter barcode and quantity.'));
+      return;
+    }
+    const prod = findProduct(code);
+    if (!prod) {
+      setError(tr(english, 'المنتج غير موجود. استخدم إضافة منتج جديد أولاً.', 'Product not found. Use Add new product first.'));
+      return;
+    }
+    setDraftRows((prev) => {
+      const idx = prev.findIndex((r) => r.barcode === prod.barcode);
+      if (idx >= 0) {
+        return prev.map((r, i) => (i === idx ? { ...r, quantity: r.quantity + qNum } : r));
+      }
+      return [...prev, { barcode: prod.barcode, name: prod.name, quantity: qNum, isWeighed: prod.isWeighed }];
+    });
+    setBarcodeInput('');
+    setQtyInput('');
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addDraftRow();
+    }
+  };
+
+  const saveInvoice = async () => {
     if (!formBranch) return;
+    if (draftRows.length === 0) {
+      setError(tr(english, 'أضف منتجات إلى الفاتورة أولاً.', 'Add products to the invoice first.'));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setMessage(null);
     try {
-      const qNum = Number(qty) || 1;
-      const uNum = Number(unitPrice) || 0;
-      const total = qNum * uNum;
-      const inv = invoiceNo.trim() || `PUR-${Date.now().toString().slice(-6)}`;
+      const invNo = makePurchaseInvoiceNo();
+      const nowIso = new Date().toISOString();
+      const whName = branchNameMap.get(formBranch.toUpperCase()) || formBranch;
+      const staff = session.displayName || session.username;
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),
         branchCode: formBranch,
@@ -113,166 +223,299 @@ export const PurchasesView: React.FC<Props> = ({
         operation: 'Create',
         payload: {
           Purchase: {
-            InvoiceNo: inv,
-            SupplierName: supplier.trim() || 'مورد',
-            Total: total,
-            CreatedAt: new Date().toISOString(),
+            InvoiceNo: invNo,
+            Total: 0,
+            CreatedAt: nowIso,
           },
-          Items: [
-            {
-              Barcode: barcode.trim(),
-              Name: itemName.trim() || barcode.trim(),
-              Quantity: qNum,
-              UnitPrice: uNum,
-              Total: total,
-            },
-          ],
           BranchCode: formBranch,
+          WarehouseName: whName,
+          UserName: staff,
+          EmployeeName: staff,
+          Items: draftRows.map((r) => ({
+            Barcode: r.barcode,
+            Name: r.name,
+            Quantity: r.quantity,
+            UnitPrice: 0,
+            Total: 0,
+          })),
         },
       });
-      setMessage(tr(english, `تم تسجيل فاتورة المشتريات #${inv} وتحديث رصيد المخزن.`, `Purchase #${inv} recorded.`));
-      setShowForm(false);
-      setInvoiceNo('');
-      setSupplier('');
-      setBarcode('');
-      setItemName('');
-      setQty('1');
-      setUnitPrice('');
+      setMessage(tr(english, `تم حفظ الفاتورة (${invNo}) وتحديث كميات المخزن.`, `Invoice ${invNo} saved and stock updated.`));
+      setDraftRows([]);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تسجيل الفاتورة', 'Failed to record purchase'));
+      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ الفاتورة', 'Failed to save purchase'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const saveNewProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = npName.trim();
+    const cleanBarcode = npBarcode.trim();
+    const buy = Number(npBuy);
+    const sell = Number(npSell);
+    if (!cleanName || !cleanBarcode) {
+      setError(tr(english, 'اسم المنتج والباركود مطلوبان.', 'Product name and barcode are required.'));
+      return;
+    }
+    if (!Number.isFinite(buy) || buy < 0 || !Number.isFinite(sell) || sell < 0) {
+      setError(tr(english, 'أدخل سعر الشراء وسعر البيع بشكل صحيح.', 'Enter valid purchase and sale prices.'));
+      return;
+    }
+    if (catalog.has(cleanBarcode)) {
+      setError(tr(english, 'هذا الباركود مستخدم بالفعل.', 'This barcode already exists.'));
+      return;
+    }
+    const targetBranch = formBranch || (branchFilter !== 'ALL' ? branchFilter : branches[0]?.code) || 'MAIN';
+    setSubmitting(true);
+    setError(null);
+    try {
+      await client.createMobileOperation({
+        requestId: crypto.randomUUID(),
+        branchCode: targetBranch,
+        entityType: 'Product',
+        operation: 'Upsert',
+        payload: {
+          Barcode: cleanBarcode,
+          Name: cleanName,
+          Sku: npSku.trim(),
+          PurchasePrice: buy,
+          SalePrice: sell,
+          IsWeighed: npWeighed,
+          IsActive: true,
+          OwnerEdit: !isManager,
+        },
+      });
+      setMessage(tr(english, 'تمت إضافة المنتج بنجاح.', 'Product added successfully.'));
+      setBarcodeInput(cleanBarcode);
+      setShowAddProd(false);
+      setNpName('');
+      setNpBarcode('');
+      setNpSku('');
+      setNpBuy('');
+      setNpSell('');
+      setNpWeighed(false);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ المنتج.', 'Failed to save product.'));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
+    <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            {tr(english, 'فواتير المشتريات', 'Purchase Invoices')}
+          <h2 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {tr(english, 'فواتير المشتريات', 'Purchases')}
           </h2>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'مشتريات البضائع من الموردين وتفاصيل الأصناف وتكلفة كل صنف', 'Supplier purchase invoices, item quantities, unit costs & totals')}
+          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'إضافة أصناف الفاتورة بالباركود والكمية وتحديث رصيد المخزن وسجل فواتير المشتريات', 'Build purchase invoices by barcode & qty matching desktop Purchases & History')}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAddProd(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass whitespace-nowrap"
+            style={{ color: 'var(--cyan)' }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {tr(english, 'إضافة منتج جديد', 'Add new product')}
+          </button>
           <button
             type="button"
             onClick={() => setShowForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
-            style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            {tr(english, 'تسجيل فاتورة مشتريات', 'New purchase invoice')}
+            {showForm ? tr(english, 'إخفاء الفاتورة الجديدة', 'Hide builder') : tr(english, 'فاتورة مشتريات جديدة', 'New purchase invoice')}
           </button>
           <button
             type="button"
             onClick={load}
             disabled={loading}
-            className="p-2 rounded-xl border cursor-pointer glass-card"
-            style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+            className="p-2.5 rounded-xl cursor-pointer btn-glass"
+            style={{ color: 'var(--cyan)' }}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" style={{ borderColor: 'var(--border)' }}>
+      {/* Desktop PurchasesPage Invoice Builder */}
+      {showForm && (
+        <div className="rounded-2xl p-5 border glass-card-gold space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'إدخال أصناف فاتورة المشتريات', 'Purchase Invoice Items')}</h3>
+            <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {tr(english, 'اضغط Enter أو "إضافة" لإدراج الصنف ثم اضغط "حفظ الفاتورة"', 'Press Enter or Add to append line, then Save Invoice')}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع المستلم', 'Branch')}</label>
+              <select value={formBranch} onChange={(e) => setFormBranch(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
+                {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الباركود / SKU', 'Barcode / SKU')}</label>
+              <input
+                list="purchases-catalog-list"
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                onKeyDown={handleInputKeyDown}
+                placeholder={tr(english, 'امسح أو اكتب الباركود', 'Scan or type barcode')}
+                className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input font-mono"
+              />
+              <datalist id="purchases-catalog-list">
+                {[...catalog.values()].map((p) => (
+                  <option key={p.barcode} value={p.barcode}>{p.name}</option>
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الكمية', 'Quantity')}</label>
+              <input
+                type="number"
+                min="0.001"
+                step="any"
+                value={qtyInput}
+                onChange={(e) => setQtyInput(e.target.value)}
+                onKeyDown={handleInputKeyDown}
+                placeholder="1"
+                className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={addDraftRow}
+                className="flex-1 px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer btn-glass whitespace-nowrap"
+                style={{ borderColor: 'color-mix(in srgb, var(--cyan) 45%, var(--border))', color: 'var(--cyan)' }}
+              >
+                {tr(english, 'إضافة صنف', 'Add item')}
+              </button>
+              <button
+                type="button"
+                disabled={submitting || draftRows.length === 0}
+                onClick={saveInvoice}
+                className="flex-1 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss disabled:opacity-45 whitespace-nowrap"
+              >
+                {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ الفاتورة', 'Save invoice')}
+              </button>
+            </div>
+          </div>
+
+          {draftRows.length > 0 && (
+            <div className="rounded-xl overflow-hidden glass-inset">
+              <table className="w-full text-xs glass-table">
+                <thead>
+                  <tr style={{ color: 'var(--text-muted)' }}>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الباركود', 'Barcode')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المنتج', 'Product')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكمية', 'Quantity')}</th>
+                    <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'حذف', 'Remove')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {draftRows.map((row) => (
+                    <tr key={row.barcode}>
+                      <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--cyan)' }}>{row.barcode}</td>
+                      <td className="py-2.5 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>{row.name}</td>
+                      <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>{formatQty(row.quantity, row.isWeighed)}</td>
+                      <td className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setDraftRows((prev) => prev.filter((x) => x.barcode !== row.barcode))}
+                          className="p-1.5 rounded-lg btn-glass cursor-pointer"
+                          style={{ color: 'var(--status-error)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
+      {error && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
+
+      {/* History Filters */}
+      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
           <select
             value={branchFilter}
             onChange={(e) => {
               setBranchFilter(e.target.value);
               if (e.target.value !== 'ALL') onSelectBranch(e.target.value);
             }}
-            className="w-full rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            className="w-full rounded-xl px-3.5 py-2 text-xs font-semibold outline-none glass-input"
           >
             <option value="ALL">{tr(english, 'كل الفروع', 'All branches')}</option>
             {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
           </select>
         </div>
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'من تاريخ', 'From')}</label>
-          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-full rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'من تاريخ', 'From')}</label>
+          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-full rounded-xl px-3.5 py-2 text-xs outline-none glass-input" />
         </div>
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلى تاريخ', 'To')}</label>
-          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-full rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلى تاريخ', 'To')}</label>
+          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-full rounded-xl px-3.5 py-2 text-xs outline-none glass-input" />
         </div>
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'بحث برقم الفاتورة أو المورد', 'Search invoice # or supplier')}</label>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'بحث برقم الفاتورة أو المستخدم أو الصنف', 'Search invoice #, user or item')}</label>
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3" style={{ color: 'var(--text-muted)' }} />
-            <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr(english, 'ابحث...', 'Search...')} className="w-full rounded-xl ps-8 pe-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+            <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
+            <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr(english, 'ابحث...', 'Search...')} className="w-full rounded-xl ps-9 pe-3.5 py-2 text-xs outline-none glass-input" />
           </div>
         </div>
       </div>
 
       {/* Totals strip */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-2xl p-4 border glass-card" style={{ borderColor: 'var(--border)' }}>
-          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{tr(english, 'عدد فواتير المشتريات', 'Purchase Invoices')}</div>
-          <div className="text-xl font-bold mt-1" style={{ color: 'var(--cyan)' }}>{parsedPurchases.length}</div>
+      <div className="grid grid-cols-2 gap-3.5">
+        <div className="rounded-2xl p-4 border glass-card">
+          <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>{tr(english, 'سجل فواتير المشتريات', 'Purchase invoices log')}</div>
+          <div className="text-2xl font-black mt-1 tabular-nums" style={{ color: 'var(--cyan)' }}>{parsedPurchases.length}</div>
         </div>
-        <div className="rounded-2xl p-4 border glass-card" style={{ borderColor: 'color-mix(in srgb, var(--gold) 40%, transparent)' }}>
-          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إجمالي المشتريات', 'Total Purchases')}</div>
-          <div className="text-xl font-bold mt-1" style={{ color: 'var(--gold)' }}>{money(totalSpent)} {tr(english, 'ج.م', 'EGP')}</div>
+        <div className="rounded-2xl p-4 border glass-card-gold">
+          <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إجمالي الكمية المضافة', 'Total Qty Added')}</div>
+          <div className="text-2xl font-black mt-1 tabular-nums" style={{ color: 'var(--gold)' }}>{formatQty(totalItemsQty)}</div>
         </div>
       </div>
 
-      {showForm && (
-        <form onSubmit={submitPurchase} className="rounded-2xl p-4 border glass-card space-y-3" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)' }}>
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold" style={{ color: 'var(--gold)' }}>{tr(english, 'تسجيل فاتورة مشتريات جديدة', 'Record Purchase Invoice')}</h3>
-            <button type="button" onClick={() => setShowForm(false)} className="text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إغلاق', 'Close')}</button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            <select value={formBranch} onChange={(e) => setFormBranch(e.target.value)} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
-              {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
-            </select>
-            <input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} placeholder={tr(english, 'رقم الفاتورة', 'Invoice #')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <input required value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder={tr(english, 'اسم المورد', 'Supplier name')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <input required value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <input value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder={tr(english, 'اسم الصنف', 'Item name')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <div className="grid grid-cols-2 gap-2">
-              <input required type="number" min="1" step="any" value={qty} onChange={(e) => setQty(e.target.value)} placeholder={tr(english, 'الكمية', 'Qty')} className="rounded-xl px-2 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-              <input required type="number" min="0" step="any" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} placeholder={tr(english, 'التكلفة', 'Cost')} className="rounded-xl px-2 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            </div>
-          </div>
-          <button type="submit" disabled={submitting} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}>
-            {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'تسجيل الفاتورة', 'Save Purchase')}
-          </button>
-        </form>
-      )}
-
-      {message && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-online)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>{error}</div>}
-
-      {/* Table */}
-      <div className="rounded-2xl border glass-card overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+      {/* History Table matching desktop PurchasesHistory.cs */}
+      <div className="rounded-2xl border glass-card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-xs text-start">
+          <table className="w-full text-xs text-start glass-table">
             <thead>
-              <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                <th className="py-3 px-3 text-start">{tr(english, 'رقم الفاتورة', 'Invoice #')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'المورد', 'Supplier')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'التاريخ والوقت', 'Date & Time')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الأصناف والكميات', 'Items & Qty')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الإجمالي', 'Total')}</th>
-                <th className="py-3 px-3 text-center">{tr(english, 'التفاصيل', 'Details')}</th>
+              <tr style={{ color: 'var(--text-muted)' }}>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'رقم الفاتورة', 'Invoice no.')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'التاريخ', 'Date')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'المستخدم', 'User')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'عدد الأصناف', 'Items')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'إجمالي الكمية', 'Total qty')}</th>
+                <th className="py-3.5 px-4 text-center font-bold">{tr(english, 'التفاصيل', 'Open')}</th>
               </tr>
             </thead>
             <tbody>
               {parsedPurchases.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                  <td colSpan={7} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
                     {loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد فواتير مشتريات', 'No purchase invoices')}
                   </td>
                 </tr>
@@ -281,26 +524,23 @@ export const PurchasesView: React.FC<Props> = ({
                   <tr
                     key={p.eventId}
                     onClick={() => setDetailPurchase(p)}
-                    className="border-b cursor-pointer hover:bg-white/5"
-                    style={{ borderColor: 'color-mix(in srgb, var(--border) 50%, transparent)' }}
+                    className="cursor-pointer"
                   >
-                    <td className="py-3 px-3 font-bold font-mono" style={{ color: 'var(--cyan)' }}>{p.invoiceNo}</td>
-                    <td className="py-3 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>{p.supplierName}</td>
-                    <td className="py-3 px-3">{branchNameMap.get(p.branchCode.toUpperCase()) || p.branchCode}</td>
-                    <td className="py-3 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(p.createdAt)}</td>
-                    <td className="py-3 px-3" style={{ color: 'var(--text-muted)' }}>
-                      {p.items.length} ({p.items.reduce((a, b) => a + b.quantity, 0)})
-                    </td>
-                    <td className="py-3 px-3 font-bold" style={{ color: 'var(--gold)' }}>{money(p.total)} {tr(english, 'ج.م', 'EGP')}</td>
-                    <td className="py-3 px-3 text-center">
+                    <td className="py-3 px-4 font-bold font-mono" style={{ color: 'var(--cyan)' }}>{p.invoiceNo}</td>
+                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(p.createdAt)}</td>
+                    <td className="py-3 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>{p.user}</td>
+                    <td className="py-3 px-4">{branchNameMap.get(p.branchCode.toUpperCase()) || p.branchCode}</td>
+                    <td className="py-3 px-4 tabular-nums">{p.items.length}</td>
+                    <td className="py-3 px-4 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>{formatQty(p.totalQty)}</td>
+                    <td className="py-3 px-4 text-center">
                       <button
                         type="button"
                         onClick={(ev) => {
                           ev.stopPropagation();
                           setDetailPurchase(p);
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border cursor-pointer"
-                        style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer btn-glass"
+                        style={{ color: 'var(--cyan)' }}
                       >
                         <Eye className="w-3.5 h-3.5" />
                         {tr(english, 'عرض', 'Open')}
@@ -314,57 +554,86 @@ export const PurchasesView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Purchase Detail Modal */}
+      {/* Purchase Detail Modal matching PurchasesHistory.cs */}
       {detailPurchase && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setDetailPurchase(null)}>
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setDetailPurchase(null)}>
           <div
-            className="w-full max-w-2xl rounded-2xl p-5 border glass-card space-y-4 max-h-[90vh] overflow-y-auto"
-            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)', backgroundColor: 'var(--surface)' }}
+            className="w-full max-w-2xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex items-center justify-between border-b pb-3.5" style={{ borderColor: 'var(--hairline)' }}>
               <div>
-                <h3 className="text-lg font-bold" style={{ color: 'var(--cyan)' }}>
-                  {tr(english, 'تفاصيل فاتورة المشتريات', 'Purchase Invoice Details')} #{detailPurchase.invoiceNo}
+                <h3 className="text-lg font-extrabold" style={{ color: 'var(--cyan)' }}>
+                  {tr(english, 'فاتورة رقم:', 'Invoice:')} <span className="font-mono">{detailPurchase.invoiceNo}</span>
                 </h3>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {tr(english, 'المورد:', 'Supplier:')} {detailPurchase.supplierName} · {branchNameMap.get(detailPurchase.branchCode.toUpperCase()) || detailPurchase.branchCode} · {formatDateTime(detailPurchase.createdAt)}
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {formatDateTime(detailPurchase.createdAt)} · {branchNameMap.get(detailPurchase.branchCode.toUpperCase()) || detailPurchase.branchCode} · {detailPurchase.user}
                 </p>
               </div>
-              <button type="button" onClick={() => setDetailPurchase(null)} className="p-1.5 rounded-lg cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+              <button type="button" onClick={() => setDetailPurchase(null)} className="p-1.5 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
-              <table className="w-full text-xs">
+            <div className="rounded-xl overflow-hidden glass-inset">
+              <table className="w-full text-xs glass-table">
                 <thead>
-                  <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                    <th className="py-2.5 px-3 text-start">{tr(english, 'الباركود', 'Barcode')}</th>
-                    <th className="py-2.5 px-3 text-start">{tr(english, 'الصنف', 'Item')}</th>
-                    <th className="py-2.5 px-3 text-start">{tr(english, 'الكمية', 'Qty')}</th>
-                    <th className="py-2.5 px-3 text-start">{tr(english, 'تكلفة الوحدة', 'Unit Cost')}</th>
-                    <th className="py-2.5 px-3 text-start">{tr(english, 'الإجمالي', 'Total')}</th>
+                  <tr style={{ color: 'var(--text-muted)' }}>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الباركود', 'Barcode')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المنتج', 'Product')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكمية', 'Quantity')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {detailPurchase.items.map((item, idx) => (
-                    <tr key={idx} className="border-b" style={{ borderColor: 'color-mix(in srgb, var(--border) 40%, transparent)' }}>
-                      <td className="py-2 px-3 font-mono">{item.barcode}</td>
-                      <td className="py-2 px-3 font-medium">{item.name}</td>
-                      <td className="py-2 px-3">{item.quantity}</td>
-                      <td className="py-2 px-3">{money(item.unitPrice)}</td>
-                      <td className="py-2 px-3 font-bold" style={{ color: 'var(--gold)' }}>{money(item.total)}</td>
+                    <tr key={idx}>
+                      <td className="py-2.5 px-3 font-mono">{item.barcode}</td>
+                      <td className="py-2.5 px-3 font-medium">{item.name}</td>
+                      <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>
+                        {formatQty(item.quantity, catalog.get(item.barcode)?.isWeighed)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <div className="text-end text-lg font-bold" style={{ color: 'var(--gold)' }}>
-              {tr(english, 'إجمالي الفاتورة:', 'Invoice Total:')} {money(detailPurchase.total)} {tr(english, 'ج.م', 'EGP')}
-            </div>
           </div>
+        </div>
+      )}
+
+      {/* Quick Add New Product Modal matching desktop ProductEditor */}
+      {showAddProd && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
+          <form
+            onSubmit={saveNewProduct}
+            className="w-full max-w-md rounded-3xl p-6 border glass-modal space-y-3.5"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3.5" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'إضافة منتج', 'Add Product')}</h3>
+              <button type="button" onClick={() => setShowAddProd(false)} className="p-1.5 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input required value={npName} onChange={(e) => setNpName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
+            <input required value={npBarcode} onChange={(e) => setNpBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input font-mono" />
+            <input value={npSku} onChange={(e) => setNpSku(e.target.value)} placeholder={tr(english, 'SKU / كود المنتج', 'SKU / Product code')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input font-mono" />
+            <div className="grid grid-cols-2 gap-3">
+              <input required type="number" min="0" step="any" value={npBuy} onChange={(e) => setNpBuy(e.target.value)} placeholder={tr(english, 'سعر الشراء', 'Purchase price')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums" />
+              <input required type="number" min="0" step="any" value={npSell} onChange={(e) => setNpSell(e.target.value)} placeholder={tr(english, 'سعر البيع', 'Sale price')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums" />
+            </div>
+            <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold pt-1" style={{ color: 'var(--text-primary)' }}>
+              <input type="checkbox" checked={npWeighed} onChange={(e) => setNpWeighed(e.target.checked)} className="accent-amber-400 w-4 h-4 rounded" />
+              {tr(english, 'وزن (يُباع بالكيلو، والكمية تظهر بـ كجم)', 'Sold by weight (kg)')}
+            </label>
+            <button type="submit" disabled={submitting} className="w-full py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+              {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ', 'Save')}
+            </button>
+          </form>
         </div>
       )}
     </div>
   );
 };
+

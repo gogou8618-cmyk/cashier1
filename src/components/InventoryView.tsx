@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Eye, History, Lock, Plus, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { AlertTriangle, ClipboardList, Edit3, Eye, History, Lock, Plus, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { asRec, extractItems, formatDateTime, getNum, getStr, money } from '../utils/events';
+import { asRec, extractItems, formatDateTime, formatQty, getNum, getStr, money } from '../utils/events';
+import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 
 interface Props {
   session: SessionData;
@@ -24,9 +25,11 @@ interface StockMovement {
 
 interface ProductSummary {
   barcode: string;
+  sku: string;
   name: string;
   purchasePrice: number;
   salePrice: number;
+  isWeighed: boolean;
   minStock: number;
   stockByBranch: Record<string, number>;
   movements: StockMovement[];
@@ -51,14 +54,18 @@ export const InventoryView: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<ProductSummary | null>(null);
+  const [showStockReport, setShowStockReport] = useState(false);
 
-  // Add/Edit Product form (Owner only for unified sale price)
+  // Add/Edit Product form (matching desktop ProductEditor.cs)
   const [showProdForm, setShowProdForm] = useState(false);
+  const [editingBarcode, setEditingBarcode] = useState<string | null>(null);
   const [pBarcode, setPBarcode] = useState('');
+  const [pSku, setPSku] = useState('');
   const [pName, setPName] = useState('');
   const [pBuy, setPBuy] = useState('');
   const [pSell, setPSell] = useState('');
-  const [pMinStock, setPMinStock] = useState('5');
+  const [pWeighed, setPWeighed] = useState(false);
+  const [pMinStock, setPMinStock] = useState('3');
 
   // Stock adjustment form
   const [showAdjForm, setShowAdjForm] = useState(false);
@@ -82,11 +89,13 @@ export const InventoryView: React.FC<Props> = ({
     setError(null);
     try {
       const st = await client.status();
-      setBranches(st.branches);
-      if (!adjBranch && st.branches[0]?.code) setAdjBranch(st.branches[0].code);
+      const validBranches = filterRealBranches(st.branches);
+      setBranches(validBranches);
+      if (!adjBranch && validBranches[0]?.code) setAdjBranch(validBranches[0].code);
+      const targetScope = branchFilter && branchFilter !== 'ALL' ? branchFilter : 'ALL';
       const [prodRes, allOps] = await Promise.all([
-        client.mobileOperations('ALL', 'Product', { limit: 1000 }),
-        client.mobileOperations('ALL', undefined, { limit: 1000 }),
+        fetchMobileOperationsCompat(client, validBranches, targetScope, 'Product', { limit: 1000 }),
+        fetchMobileOperationsCompat(client, validBranches, targetScope, undefined, { limit: 1000 }),
       ]);
       setProductEvents(prodRes.events);
       setEvents(allOps.events);
@@ -95,7 +104,7 @@ export const InventoryView: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [client, adjBranch, english]);
+  }, [client, adjBranch, branchFilter, english]);
 
   useEffect(() => {
     load();
@@ -109,7 +118,6 @@ export const InventoryView: React.FC<Props> = ({
 
   const catalog = useMemo(() => {
     const map = new Map<string, ProductSummary>();
-    // Events are ordered DESC (newest first) -> keep newest product definition per barcode
     for (const ev of productEvents) {
       const p = ev.payload;
       const barcode = getStr(p, 'Barcode', 'barcode');
@@ -117,9 +125,11 @@ export const InventoryView: React.FC<Props> = ({
       if (!map.has(barcode)) {
         map.set(barcode, {
           barcode,
+          sku: getStr(p, 'Sku', 'sku'),
           name: getStr(p, 'Name', 'name') || barcode,
           purchasePrice: getNum(p, 'PurchasePrice', 'purchasePrice'),
           salePrice: getNum(p, 'SalePrice', 'salePrice'),
+          isWeighed: Boolean(p.IsWeighed ?? p.isWeighed),
           minStock: getNum(p, 'MinStock', 'minStock') || 3,
           stockByBranch: {},
           movements: [],
@@ -132,9 +142,11 @@ export const InventoryView: React.FC<Props> = ({
       if (!item) {
         item = {
           barcode,
+          sku: '',
           name: fallbackName || barcode,
           purchasePrice: 0,
           salePrice: 0,
+          isWeighed: false,
           minStock: 3,
           stockByBranch: {},
           movements: [],
@@ -152,7 +164,6 @@ export const InventoryView: React.FC<Props> = ({
       prod.movements.push({ id: `${bc}-${type}-${createdAt}-${prod.movements.length}`, type, branchCode: bc, delta, createdAt, reference });
     };
 
-    // Process movement events chronologically
     const ordered = [...events].reverse();
     for (const ev of ordered) {
       const p = ev.payload;
@@ -207,14 +218,59 @@ export const InventoryView: React.FC<Props> = ({
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return catalog.filter((p) => {
-      if (q && !p.barcode.toLowerCase().includes(q) && !p.name.toLowerCase().includes(q)) return false;
+      if (q && !p.barcode.toLowerCase().includes(q) && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false;
       if (lowStockOnly && getQtyForFilter(p) > p.minStock) return false;
       return true;
     });
   }, [catalog, search, lowStockOnly, getQtyForFilter]);
 
+  // Desktop StockReportDialog: sorted ascending by quantity
+  const stockReportRows = useMemo(() => {
+    return [...catalog]
+      .map((p) => ({ product: p, qty: getQtyForFilter(p) }))
+      .sort((a, b) => a.qty - b.qty);
+  }, [catalog, getQtyForFilter]);
+
+  const openNewProduct = () => {
+    setEditingBarcode(null);
+    setPBarcode('');
+    setPSku('');
+    setPName('');
+    setPBuy('');
+    setPSell('');
+    setPWeighed(false);
+    setPMinStock('3');
+    setShowProdForm(true);
+    setShowAdjForm(false);
+  };
+
+  const openEditProduct = (prod: ProductSummary) => {
+    setEditingBarcode(prod.barcode);
+    setPBarcode(prod.barcode);
+    setPSku(prod.sku);
+    setPName(prod.name);
+    setPBuy(String(prod.purchasePrice));
+    setPSell(String(prod.salePrice));
+    setPWeighed(prod.isWeighed);
+    setPMinStock(String(prod.minStock));
+    setShowProdForm(true);
+    setShowAdjForm(false);
+  };
+
   const saveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanBarcode = pBarcode.trim();
+    const cleanName = pName.trim();
+    const purchasePrice = Number(pBuy);
+    const salePrice = Number(pSell);
+    if (!cleanName || !cleanBarcode) {
+      setError(tr(english, 'اسم المنتج والباركود مطلوبان.', 'Product name and barcode are required.'));
+      return;
+    }
+    if (!Number.isFinite(purchasePrice) || purchasePrice < 0 || !Number.isFinite(salePrice) || salePrice < 0) {
+      setError(tr(english, 'أدخل سعر الشراء وسعر البيع بشكل صحيح.', 'Enter valid purchase and sale prices.'));
+      return;
+    }
     const targetBranch = branchFilter !== 'ALL' ? branchFilter : branches[0]?.code || 'MAIN';
     setSubmitting(true);
     setError(null);
@@ -226,20 +282,30 @@ export const InventoryView: React.FC<Props> = ({
         entityType: 'Product',
         operation: 'Upsert',
         payload: {
-          Barcode: pBarcode.trim(),
-          Name: pName.trim(),
-          PurchasePrice: Number(pBuy) || 0,
-          SalePrice: Number(pSell) || 0,
+          Barcode: cleanBarcode,
+          Name: cleanName,
+          Sku: pSku.trim(),
+          PurchasePrice: purchasePrice,
+          SalePrice: salePrice,
+          IsWeighed: pWeighed,
           MinStock: Number(pMinStock) || 3,
           IsActive: true,
+          OwnerEdit: !isManager,
         },
       });
-      setMessage(tr(english, 'تم حفظ المنتج وتحديث السعر الموحد لجميع فروع الشركة.', 'Product saved and synced across company branches.'));
+      setMessage(
+        editingBarcode
+          ? tr(english, 'تم حفظ تعديل المنتج ومزامنته مع الفروع.', 'Product updated and synced.')
+          : tr(english, 'تمت إضافة المنتج وتعميمه على فروع الشركة.', 'Product added and synced across company branches.')
+      );
       setShowProdForm(false);
+      setEditingBarcode(null);
       setPBarcode('');
+      setPSku('');
       setPName('');
       setPBuy('');
       setPSell('');
+      setPWeighed(false);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ المنتج', 'Failed to save product'));
@@ -280,48 +346,53 @@ export const InventoryView: React.FC<Props> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
+    <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            {tr(english, 'المخزن والمنتجات', 'Inventory & Catalog')}
+          <h2 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {tr(english, 'المخزن', 'Stock & Inventory')}
           </h2>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'كتالوج المنتجات الموحد وأرصدة كل فرع وحركة المخزون وحدود التنبيه', 'Shared catalog, per-branch quantities, low-stock alerts & movement log')}
+          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'كتالوج المنتجات الموحد وأرصدة المخازن وحركة الصنف وتقارير المخزن', 'Catalog, stock balances, weighed items (kg), item log & stock report')}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setShowStockReport(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass whitespace-nowrap"
+            style={{ color: 'var(--gold)' }}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            {tr(english, 'تقارير المخزن', 'Stock reports')}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setShowAdjForm((v) => !v);
               setShowProdForm(false);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer glass-card"
-            style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass whitespace-nowrap"
+            style={{ color: 'var(--cyan)' }}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             {tr(english, 'تسوية مخزون', 'Adjust stock')}
           </button>
           <button
             type="button"
-            onClick={() => {
-              setShowProdForm((v) => !v);
-              setShowAdjForm(false);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
-            style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}
+            onClick={() => (showProdForm && !editingBarcode ? setShowProdForm(false) : openNewProduct())}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            {tr(english, 'إضافة / تعديل منتج', 'Add / edit product')}
+            {tr(english, 'إضافة منتج', 'Add product')}
           </button>
           <button
             type="button"
             onClick={load}
             disabled={loading}
-            className="p-2 rounded-xl border cursor-pointer glass-card"
-            style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+            className="p-2.5 rounded-xl cursor-pointer btn-glass"
+            style={{ color: 'var(--cyan)' }}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -329,17 +400,16 @@ export const InventoryView: React.FC<Props> = ({
       </div>
 
       {/* Filters */}
-      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-3 gap-3 items-end" style={{ borderColor: 'var(--border)' }}>
+      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
           <select
             value={branchFilter}
             onChange={(e) => {
               setBranchFilter(e.target.value);
               if (e.target.value !== 'ALL') onSelectBranch(e.target.value);
             }}
-            className="w-full rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            className="w-full rounded-xl px-3 py-2 text-xs font-semibold outline-none glass-input"
           >
             <option value="ALL">{tr(english, 'جميع فروع الشركة', 'All company branches')}</option>
             {branches.map((b) => (
@@ -349,7 +419,7 @@ export const InventoryView: React.FC<Props> = ({
         </div>
 
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'بحث بالباركود أو اسم المنتج', 'Search barcode or name')}</label>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'بحث بالباركود أو SKU أو اسم المنتج', 'Search barcode, SKU or name')}</label>
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3" style={{ color: 'var(--text-muted)' }} />
             <input
@@ -357,13 +427,12 @@ export const InventoryView: React.FC<Props> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={tr(english, 'ابحث عن منتج...', 'Search products...')}
-              className="w-full rounded-xl ps-8 pe-3 py-2 text-xs border outline-none"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              className="w-full rounded-xl ps-8 pe-3 py-2 text-xs outline-none glass-input"
             />
           </div>
         </div>
 
-        <label className="flex items-center gap-2 cursor-pointer py-2 text-xs font-semibold" style={{ color: lowStockOnly ? 'var(--status-error)' : 'var(--text-primary)' }}>
+        <label className="flex items-center gap-2 cursor-pointer py-2 text-xs font-bold" style={{ color: lowStockOnly ? 'var(--status-error)' : 'var(--text-primary)' }}>
           <input type="checkbox" checked={lowStockOnly} onChange={(e) => setLowStockOnly(e.target.checked)} className="accent-amber-400" />
           <AlertTriangle className="w-4 h-4" style={{ color: 'var(--gold)' }} />
           {tr(english, 'الأصناف التي وصلت لحد التنبيه فقط', 'Low stock alert items only')}
@@ -372,81 +441,86 @@ export const InventoryView: React.FC<Props> = ({
 
       {/* Add/Edit Product Form */}
       {showProdForm && (
-        <form onSubmit={saveProduct} className="rounded-2xl p-4 border glass-card space-y-3" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)' }}>
+        <form onSubmit={saveProduct} className="rounded-2xl p-5 border glass-card-gold space-y-3.5">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold" style={{ color: 'var(--gold)' }}>
-              {tr(english, 'إضافة أو تعديل منتج (سعر البيع الموحد لصاحب الشركة فقط)', 'Add / Update Product (Unified Price — Owner Only)')}
+            <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>
+              {editingBarcode
+                ? tr(english, 'تعديل منتج', 'Edit Product')
+                : tr(english, 'إضافة منتج', 'Add Product')}
             </h3>
-            <button type="button" onClick={() => setShowProdForm(false)} className="text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+            <button type="button" onClick={() => setShowProdForm(false)} className="text-xs font-semibold cursor-pointer" style={{ color: 'var(--text-muted)' }}>
               {tr(english, 'إغلاق', 'Close')}
             </button>
           </div>
-          {isManager ? (
-            <div className="flex items-center gap-2 p-3 rounded-xl border text-xs" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>
+          {editingBarcode && isManager && (
+            <div className="flex items-center gap-2 p-3 rounded-xl glass-inset text-xs" style={{ color: 'var(--gold)' }}>
               <Lock className="w-4 h-4 shrink-0" />
-              {tr(english, 'صاحب الشركة وحده هو الذي يستطيع تعديل كتالوج المنتجات أو تغيير سعر البيع الموحد.', 'Only the company owner can change unified selling prices.')}
+              {tr(english, 'تعديل سعر البيع الموحّد متاح لصاحب الشركة من الفرع الرئيسي فقط.', 'Only the company owner can change the unified sale price of an existing product.')}
             </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-                <input required value={pBarcode} onChange={(e) => setPBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-                <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-                <input required type="number" step="any" value={pBuy} onChange={(e) => setPBuy(e.target.value)} placeholder={tr(english, 'سعر الشراء', 'Purchase price')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-                <input required type="number" step="any" value={pSell} onChange={(e) => setPSell(e.target.value)} placeholder={tr(english, 'سعر البيع الموحد', 'Unified sale price')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-                <input type="number" value={pMinStock} onChange={(e) => setPMinStock(e.target.value)} placeholder={tr(english, 'حد التنبيه', 'Min stock')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-              </div>
-              <button type="submit" disabled={submitting} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}>
-                {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ وتعميم السعر الموحد', 'Save unified price')}
-              </button>
-            </>
           )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+            <input required readOnly={!!editingBarcode} value={pBarcode} onChange={(e) => setPBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input read-only:opacity-65 font-mono" />
+            <input value={pSku} onChange={(e) => setPSku(e.target.value)} placeholder={tr(english, 'SKU / كود المنتج', 'SKU / Product code')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input font-mono" />
+            <input required type="number" min="0" step="any" value={pBuy} onChange={(e) => setPBuy(e.target.value)} placeholder={tr(english, 'سعر الشراء', 'Purchase price')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+            <input required readOnly={!!editingBarcode && isManager} type="number" min="0" step="any" value={pSell} onChange={(e) => setPSell(e.target.value)} placeholder={tr(english, 'سعر البيع', 'Sale price')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input read-only:opacity-65" />
+            <input type="number" min="0" value={pMinStock} onChange={(e) => setPMinStock(e.target.value)} placeholder={tr(english, 'حد التنبيه (اختياري)', 'Min stock (optional)')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+            <input type="checkbox" checked={pWeighed} onChange={(e) => setPWeighed(e.target.checked)} className="accent-amber-400" />
+            {tr(english, 'وزن (يُباع بالكيلو، والكمية في الكاشير تظهر بـ كجم)', 'Sold by weight (kg — quantity shown as kg)')}
+          </label>
+          <div>
+            <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+              {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ', 'Save')}
+            </button>
+          </div>
         </form>
       )}
 
       {/* Stock Adjustment Form */}
       {showAdjForm && (
-        <form onSubmit={saveAdjustment} className="rounded-2xl p-4 border glass-card space-y-3" style={{ borderColor: 'color-mix(in srgb, var(--cyan) 45%, transparent)' }}>
+        <form onSubmit={saveAdjustment} className="rounded-2xl p-5 border glass-card space-y-3.5" style={{ borderColor: 'color-mix(in srgb, var(--cyan) 45%, var(--border))' }}>
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold" style={{ color: 'var(--cyan)' }}>{tr(english, 'تسوية رصيد المخزن للفرع', 'Branch Stock Adjustment')}</h3>
-            <button type="button" onClick={() => setShowAdjForm(false)} className="text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إغلاق', 'Close')}</button>
+            <h3 className="text-sm font-extrabold" style={{ color: 'var(--cyan)' }}>{tr(english, 'تسوية رصيد المخزن للفرع', 'Branch Stock Adjustment')}</h3>
+            <button type="button" onClick={() => setShowAdjForm(false)} className="text-xs font-semibold cursor-pointer" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إغلاق', 'Close')}</button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <select value={adjBranch} onChange={(e) => setAdjBranch(e.target.value)} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+            <select value={adjBranch} onChange={(e) => setAdjBranch(e.target.value)} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input">
               {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
             </select>
-            <input required value={adjBarcode} onChange={(e) => setAdjBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <input required type="number" step="any" value={adjDelta} onChange={(e) => setAdjDelta(e.target.value)} placeholder={tr(english, 'فرق الكمية (+ أو -)', 'Quantity delta')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <input value={adjReason} onChange={(e) => setAdjReason(e.target.value)} placeholder={tr(english, 'سبب التسوية', 'Reason')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+            <input required value={adjBarcode} onChange={(e) => setAdjBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input font-mono" />
+            <input required type="number" step="any" value={adjDelta} onChange={(e) => setAdjDelta(e.target.value)} placeholder={tr(english, 'فرق الكمية (+ أو -)', 'Quantity delta')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+            <input value={adjReason} onChange={(e) => setAdjReason(e.target.value)} placeholder={tr(english, 'سبب التسوية', 'Reason')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
           </div>
-          <button type="submit" disabled={submitting} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ backgroundColor: 'var(--cyan)', color: '#11161C' }}>
+          <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-cyan-gloss">
             {tr(english, 'حفظ التسوية', 'Save adjustment')}
           </button>
         </form>
       )}
 
-      {message && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-online)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>{error}</div>}
+      {message && <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
+      {error && <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
 
       {/* Inventory Table */}
-      <div className="rounded-2xl border glass-card overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+      <div className="rounded-2xl border glass-card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-xs text-start">
+          <table className="w-full text-xs text-start glass-table">
             <thead>
-              <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                <th className="py-3 px-3 text-start">{tr(english, 'الباركود', 'Barcode')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'اسم المنتج', 'Product Name')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الكمية المتاحة', 'Available Qty')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'توزيع الفروع', 'Branches Stock')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'سعر الشراء', 'Purchase Price')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'سعر البيع', 'Sale Price')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'حد التنبيه', 'Min Stock')}</th>
-                <th className="py-3 px-3 text-center">{tr(english, 'التفاصيل والحركة', 'Details & Log')}</th>
+              <tr style={{ color: 'var(--text-muted)' }}>
+                <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الباركود', 'Barcode')}</th>
+                <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'المنتج', 'Product')}</th>
+                <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'الكمية المتاحة', 'Available Qty')}</th>
+                <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'توزيع الفروع', 'Branches Stock')}</th>
+                <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'سعر الشراء', 'Purchase Price')}</th>
+                <th className="py-3.5 px-3 text-start font-bold">{tr(english, 'سعر البيع', 'Sale Price')}</th>
+                <th className="py-3.5 px-3 text-center font-bold">{tr(english, 'الإجراءات', 'Actions')}</th>
               </tr>
             </thead>
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                  <td colSpan={7} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
                     {loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد منتجات مطابقة', 'No matching products')}
                   </td>
                 </tr>
@@ -456,48 +530,56 @@ export const InventoryView: React.FC<Props> = ({
                   const isLow = qty <= p.minStock;
                   const branchStockPairs = Object.entries(p.stockByBranch).filter(([, v]) => v !== 0);
                   return (
-                    <tr
-                      key={p.barcode}
-                      onClick={() => setSelectedProduct(p)}
-                      className="border-b cursor-pointer hover:bg-white/5"
-                      style={{ borderColor: 'color-mix(in srgb, var(--border) 50%, transparent)' }}
-                    >
-                      <td className="py-3 px-3 font-mono font-semibold" style={{ color: 'var(--cyan)' }}>{p.barcode}</td>
-                      <td className="py-3 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>{p.name}</td>
-                      <td className="py-3 px-3">
-                        <span
-                          className="px-2.5 py-0.5 rounded-full font-bold"
-                          style={{
-                            backgroundColor: isLow
-                              ? 'color-mix(in srgb, var(--status-error) 18%, transparent)'
-                              : 'color-mix(in srgb, var(--status-online) 18%, transparent)',
-                            color: isLow ? 'var(--status-error)' : 'var(--status-online)',
-                          }}
-                        >
-                          {qty}
-                        </span>
+                    <tr key={p.barcode} onClick={() => setSelectedProduct(p)} className="cursor-pointer">
+                      <td className="py-3 px-3 font-mono font-semibold" style={{ color: 'var(--cyan)' }}>
+                        <div>{p.barcode}</div>
+                        {p.sku && <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>SKU: {p.sku}</div>}
+                      </td>
+                      <td className="py-3 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>
+                        <span>{p.name}</span>
+                        {p.isWeighed && (
+                          <span className="ms-2 text-[11px] font-semibold" style={{ color: 'var(--gold)' }}>
+                            · {tr(english, 'كجم', 'kg')}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 font-extrabold" style={{ color: isLow ? 'var(--status-error)' : 'var(--status-online)' }}>
+                        {formatQty(qty, p.isWeighed)}
                       </td>
                       <td className="py-3 px-3" style={{ color: 'var(--text-muted)' }}>
                         {branchStockPairs.length > 0
-                          ? branchStockPairs.map(([bc, v]) => `${bc}: ${v}`).join(' · ')
+                          ? branchStockPairs.map(([bc, v]) => `${bc}: ${formatQty(v, p.isWeighed)}`).join(' · ')
                           : '—'}
                       </td>
                       <td className="py-3 px-3">{money(p.purchasePrice)}</td>
-                      <td className="py-3 px-3 font-bold" style={{ color: 'var(--gold)' }}>{money(p.salePrice)}</td>
-                      <td className="py-3 px-3">{p.minStock}</td>
+                      <td className="py-3 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{money(p.salePrice)}</td>
                       <td className="py-3 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            setSelectedProduct(p);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border cursor-pointer"
-                          style={{ borderColor: 'var(--border)', color: 'var(--gold)' }}
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          {tr(english, 'حركة الصنف', 'History')}
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              openEditProduct(p);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer btn-glass"
+                            style={{ color: 'var(--cyan)' }}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            {tr(english, 'تعديل', 'Edit')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setSelectedProduct(p);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer btn-glass"
+                            style={{ color: 'var(--gold)' }}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            {tr(english, 'حركة الصنف', 'History')}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -508,39 +590,92 @@ export const InventoryView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Product Details & Movement History Modal */}
-      {selectedProduct && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setSelectedProduct(null)}>
+      {/* Desktop StockReportDialog Modal */}
+      {showStockReport && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setShowStockReport(false)}>
           <div
-            className="w-full max-w-2xl rounded-2xl p-5 border glass-card space-y-4 max-h-[90vh] overflow-y-auto"
-            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)', backgroundColor: 'var(--surface)' }}
+            className="w-full max-w-3xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
               <div>
-                <h3 className="text-lg font-bold" style={{ color: 'var(--gold)' }}>{selectedProduct.name}</h3>
-                <p className="text-xs font-mono" style={{ color: 'var(--text-muted)' }}>
-                  {tr(english, 'باركود:', 'Barcode:')} {selectedProduct.barcode} · {tr(english, 'حد التنبيه:', 'Min stock:')} {selectedProduct.minStock}
+                <h3 className="text-lg font-extrabold" style={{ color: 'var(--gold)' }}>
+                  {tr(english, 'تقارير المخزن', 'Stock reports')}
+                </h3>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {tr(english, 'مرتّبة من الأقل كمية إلى الأكثر، عشان تلاحظ بسرعة إيه اللي قرب يخلص.', "Sorted from the lowest quantity to the highest, so you can spot what's about to run out.")}
                 </p>
               </div>
-              <button type="button" onClick={() => setSelectedProduct(null)} className="p-1.5 rounded-lg cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-                <X className="w-5 h-5" />
+              <button type="button" onClick={() => setShowStockReport(false)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="rounded-2xl glass-inset overflow-hidden">
+              <table className="w-full text-xs glass-table">
+                <thead>
+                  <tr style={{ color: 'var(--text-muted)' }}>
+                    <th className="py-2.5 px-3 text-start">{tr(english, 'الباركود', 'Barcode')}</th>
+                    <th className="py-2.5 px-3 text-start">{tr(english, 'المنتج', 'Product')}</th>
+                    <th className="py-2.5 px-3 text-start">{tr(english, 'النطاق', 'Scope')}</th>
+                    <th className="py-2.5 px-3 text-start">{tr(english, 'الكمية المتاحة', 'Available qty')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stockReportRows.map(({ product, qty }) => (
+                    <tr key={product.barcode}>
+                      <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--cyan)' }}>{product.barcode}</td>
+                      <td className="py-2.5 px-3 font-semibold">{product.name}</td>
+                      <td className="py-2.5 px-3" style={{ color: 'var(--text-muted)' }}>
+                        {branchFilter === 'ALL' ? tr(english, 'كل الفروع', 'All branches') : branchNameMap.get(branchFilter.toUpperCase()) || branchFilter}
+                      </td>
+                      <td className="py-2.5 px-3 font-extrabold" style={{ color: qty <= product.minStock ? 'var(--status-error)' : 'var(--status-online)' }}>
+                        {formatQty(qty, product.isWeighed)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Product Details & Movement History Modal */}
+      {selectedProduct && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setSelectedProduct(null)}>
+          <div
+            className="w-full max-w-2xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
+              <div>
+                <h3 className="text-lg font-extrabold" style={{ color: 'var(--gold)' }}>{selectedProduct.name}</h3>
+                <p className="text-xs font-mono mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {tr(english, 'باركود:', 'Barcode:')} {selectedProduct.barcode}
+                  {selectedProduct.sku ? ` · SKU: ${selectedProduct.sku}` : ''}
+                  {selectedProduct.isWeighed ? ` · ${tr(english, 'وزن (كجم)', 'Weighed (kg)')}` : ''}
+                </p>
+              </div>
+              <button type="button" onClick={() => setSelectedProduct(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+              <div className="p-3.5 rounded-2xl glass-inset">
                 <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'سعر الشراء', 'Purchase Price')}</div>
-                <div className="text-base font-bold mt-0.5">{money(selectedProduct.purchasePrice)} {tr(english, 'ج.م', 'EGP')}</div>
+                <div className="text-base font-extrabold mt-0.5">{money(selectedProduct.purchasePrice)} {tr(english, 'ج.م', 'EGP')}</div>
               </div>
-              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+              <div className="p-3.5 rounded-2xl glass-inset">
                 <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'سعر البيع الموحد', 'Unified Sale Price')}</div>
-                <div className="text-base font-bold mt-0.5" style={{ color: 'var(--gold)' }}>{money(selectedProduct.salePrice)} {tr(english, 'ج.م', 'EGP')}</div>
+                <div className="text-base font-extrabold mt-0.5" style={{ color: 'var(--gold)' }}>{money(selectedProduct.salePrice)} {tr(english, 'ج.م', 'EGP')}</div>
               </div>
-              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
+              <div className="p-3.5 rounded-2xl glass-inset">
                 <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'إجمالي الكمية بالشركة', 'Total Company Qty')}</div>
-                <div className="text-base font-bold mt-0.5" style={{ color: 'var(--cyan)' }}>
-                  {Object.values(selectedProduct.stockByBranch).reduce((a, b) => a + b, 0)}
+                <div className="text-base font-extrabold mt-0.5" style={{ color: 'var(--cyan)' }}>
+                  {formatQty(Object.values(selectedProduct.stockByBranch).reduce((a, b) => a + b, 0), selectedProduct.isWeighed)}
                 </div>
               </div>
             </div>
@@ -554,10 +689,10 @@ export const InventoryView: React.FC<Props> = ({
                 {branches.map((b) => {
                   const q = selectedProduct.stockByBranch[b.code.toUpperCase()] || 0;
                   return (
-                    <div key={b.code} className="p-2.5 rounded-xl border flex items-center justify-between text-xs" style={{ borderColor: 'var(--border)' }}>
+                    <div key={b.code} className="p-3 rounded-xl glass-inset flex items-center justify-between text-xs">
                       <span className="truncate">{b.name || b.code}</span>
-                      <span className="font-bold" style={{ color: q <= selectedProduct.minStock ? 'var(--status-error)' : 'var(--status-online)' }}>
-                        {q}
+                      <span className="font-extrabold" style={{ color: q <= selectedProduct.minStock ? 'var(--status-error)' : 'var(--status-online)' }}>
+                        {formatQty(q, selectedProduct.isWeighed)}
                       </span>
                     </div>
                   );
@@ -573,27 +708,27 @@ export const InventoryView: React.FC<Props> = ({
                   {tr(english, 'سجل حركة المخزون', 'Stock Movement History')}
                 </h4>
               </div>
-              <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
-                <table className="w-full text-xs">
+              <div className="rounded-2xl glass-inset overflow-hidden">
+                <table className="w-full text-xs glass-table">
                   <thead>
-                    <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                      <th className="py-2 px-3 text-start">{tr(english, 'النوع', 'Type')}</th>
-                      <th className="py-2 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
-                      <th className="py-2 px-3 text-start">{tr(english, 'الكمية', 'Qty')}</th>
-                      <th className="py-2 px-3 text-start">{tr(english, 'المرجع', 'Reference')}</th>
-                      <th className="py-2 px-3 text-start">{tr(english, 'التاريخ', 'Date')}</th>
+                    <tr style={{ color: 'var(--text-muted)' }}>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'النوع', 'Type')}</th>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'الكمية', 'Qty')}</th>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'المرجع', 'Reference')}</th>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'التاريخ', 'Date')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {selectedProduct.movements.length === 0 ? (
-                      <tr><td colSpan={5} className="py-4 text-center" style={{ color: 'var(--text-muted)' }}>{tr(english, 'لا توجد حركات مسجلة', 'No movements')}</td></tr>
+                      <tr><td colSpan={5} className="py-5 text-center" style={{ color: 'var(--text-muted)' }}>{tr(english, 'لا توجد حركات مسجلة', 'No movements')}</td></tr>
                     ) : (
                       selectedProduct.movements.map((mv) => (
-                        <tr key={mv.id} className="border-b" style={{ borderColor: 'color-mix(in srgb, var(--border) 40%, transparent)' }}>
+                        <tr key={mv.id}>
                           <td className="py-2 px-3 font-medium">{mv.type}</td>
                           <td className="py-2 px-3">{branchNameMap.get(mv.branchCode) || mv.branchCode}</td>
                           <td className="py-2 px-3 font-bold" style={{ color: mv.delta >= 0 ? 'var(--status-online)' : 'var(--status-error)' }}>
-                            {mv.delta >= 0 ? `+${mv.delta}` : mv.delta}
+                            {mv.delta >= 0 ? `+${formatQty(mv.delta, selectedProduct.isWeighed)}` : formatQty(mv.delta, selectedProduct.isWeighed)}
                           </td>
                           <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{mv.reference}</td>
                           <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(mv.createdAt)}</td>
@@ -610,3 +745,4 @@ export const InventoryView: React.FC<Props> = ({
     </div>
   );
 };
+

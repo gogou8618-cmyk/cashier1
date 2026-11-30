@@ -4,6 +4,7 @@ import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { asRec, formatDateTime, getNum, getStr, money } from '../utils/events';
+import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 
 interface Props {
   session: SessionData;
@@ -32,9 +33,8 @@ export const ShopPurchasesView: React.FC<Props> = ({
 
   const [showForm, setShowForm] = useState(false);
   const [formBranch, setFormBranch] = useState(selectedBranch || '');
-  const [productName, setProductName] = useState('');
-  const [price, setPrice] = useState('');
-  const [qty, setQty] = useState('1');
+  const [description, setDescription] = useState('');
+  const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -49,9 +49,10 @@ export const ShopPurchasesView: React.FC<Props> = ({
     setError(null);
     try {
       const st = await client.status();
-      setBranches(st.branches);
-      if (!formBranch && st.branches[0]?.code) setFormBranch(st.branches[0].code);
-      const res = await client.mobileOperations(branchFilter || 'ALL', 'ShopPurchase', { limit: 400 });
+      const validBranches = filterRealBranches(st.branches);
+      setBranches(validBranches);
+      if (!formBranch && validBranches[0]?.code) setFormBranch(validBranches[0].code);
+      const res = await fetchMobileOperationsCompat(client, validBranches, branchFilter || 'ALL', 'ShopPurchase', { limit: 400 });
       setEvents(res.events);
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّر التحميل', 'Failed to load'));
@@ -76,50 +77,60 @@ export const ShopPurchasesView: React.FC<Props> = ({
       .map((ev) => {
         const p = ev.payload;
         const exp = asRec(p.Expense) || asRec(p.expense);
-        const name =
-          getStr(p, 'ProductName', 'productName', 'Name', 'name') ||
-          getStr(exp, 'Description', 'description').replace(/^شراء منتج للمحل:\s*/, '') ||
+        const rawDesc =
+          getStr(exp, 'Description', 'description') ||
+          getStr(p, 'Description', 'description', 'ProductName', 'productName', 'Name', 'name') ||
           '—';
-        const quantity = getNum(p, 'Quantity', 'quantity') || 1;
-        const total = getNum(p, 'Total', 'total', 'Amount', 'amount') || getNum(exp, 'Amount', 'amount');
-        const unitPrice = getNum(p, 'Price', 'price') || (quantity > 0 ? total / quantity : total);
-        const employee = getStr(p, 'EmployeeName', 'employeeName', 'UserName', 'userName') || session.displayName;
-        const createdAt = getStr(p, 'CreatedAt', 'createdAt') || getStr(exp, 'CreatedAt', 'createdAt') || ev.createdAt;
-        return { id: ev.eventId, branchCode: ev.branchCode, name, unitPrice, quantity, total: total || unitPrice * quantity, employee, createdAt };
+        const displayDesc = rawDesc.startsWith('شراء منتج للمحل:') ? rawDesc : `شراء منتج للمحل: ${rawDesc}`;
+        const total = getNum(exp, 'Amount', 'amount') || getNum(p, 'Total', 'total', 'Amount', 'amount');
+        const employee = getStr(p, 'EmployeeName', 'employeeName', 'UserName', 'userName') || session.displayName || '—';
+        const createdAt = getStr(exp, 'CreatedAt', 'createdAt') || getStr(p, 'CreatedAt', 'createdAt') || ev.createdAt;
+        return { id: ev.eventId, branchCode: ev.branchCode, description: displayDesc, amount: total, employee, createdAt };
       })
-      .filter((r) => !q || r.name.toLowerCase().includes(q) || r.employee.toLowerCase().includes(q));
+      .filter((r) => !q || r.description.toLowerCase().includes(q) || r.employee.toLowerCase().includes(q));
   }, [events, search, session.displayName]);
 
-  const totalAmount = useMemo(() => rows.reduce((a, b) => a + b.total, 0), [rows]);
+  const totalAmount = useMemo(() => rows.reduce((a, b) => a + b.amount, 0), [rows]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formBranch) return;
+    const d = description.trim();
+    const amt = Number(amount);
+    if (!d) {
+      setError(tr(english, 'اكتب وصف الشراء.', 'Enter purchase description.'));
+      return;
+    }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setError(tr(english, 'أدخل مبلغاً صحيحاً.', 'Enter a valid amount.'));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setMessage(null);
     try {
-      const u = Number(price) || 0;
-      const q = Number(qty) || 1;
+      const nowIso = new Date().toISOString();
+      const staff = session.displayName || session.username;
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),
         branchCode: formBranch,
-        entityType: 'ShopPurchase',
+        entityType: 'Expense',
         operation: 'Create',
         payload: {
-          ProductName: productName.trim(),
-          Price: u,
-          Quantity: q,
-          Total: u * q,
-          EmployeeName: session.displayName || session.username,
-          CreatedAt: new Date().toISOString(),
+          Expense: {
+            Description: `شراء منتج للمحل: ${d}`,
+            Amount: amt,
+            CreatedAt: nowIso,
+          },
+          BranchCode: formBranch,
+          Category: 'ShopPurchase',
+          EmployeeName: staff,
         },
       });
-      setMessage(tr(english, 'تم تسجيل شراء المنتج للمحل بنجاح.', 'Shop purchase recorded.'));
+      setMessage(tr(english, 'تم تسجيل شراء المنتج للمحل.', 'Shop purchase recorded.'));
       setShowForm(false);
-      setProductName('');
-      setPrice('');
-      setQty('1');
+      setDescription('');
+      setAmount('');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّر التسجيل', 'Failed to record'));
@@ -129,14 +140,14 @@ export const ShopPurchasesView: React.FC<Props> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
+    <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+          <h2 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             {tr(english, 'شراء منتج للمحل', 'Shop Purchases')}
           </h2>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'مستلزمات ومشتريات المحل المسجلة من الكمبيوتر والتطبيق مع تفاصيل السعر والكمية والموظف', 'Recorded shop supply purchases with item, price, quantity, staff & timestamp')}
+          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'مصروف دفعه الكاشير لشراء منتج أو احتياج خارجي للمحل، ويظهر عند تقفيل الشفت.', 'Expense paid by cashier for shop needs; deducted at shift closing.')}
           </p>
         </div>
 
@@ -144,94 +155,87 @@ export const ShopPurchasesView: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setShowForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
-            style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             {tr(english, 'تسجيل شراء للمحل', 'Add shop purchase')}
           </button>
-          <button type="button" onClick={load} disabled={loading} className="p-2 rounded-xl border cursor-pointer glass-card" style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}>
+          <button type="button" onClick={load} disabled={loading} className="p-2.5 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--cyan)' }}>
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
 
-      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-3 gap-3 items-end" style={{ borderColor: 'var(--border)' }}>
+      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
           <select
             value={branchFilter}
             onChange={(e) => {
               setBranchFilter(e.target.value);
               if (e.target.value !== 'ALL') onSelectBranch(e.target.value);
             }}
-            className="w-full rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
-            style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            className="w-full rounded-xl px-3.5 py-2 text-xs font-semibold outline-none glass-input"
           >
             <option value="ALL">{tr(english, 'كل الفروع', 'All branches')}</option>
             {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
           </select>
         </div>
         <div>
-          <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'بحث بالمنتج أو الموظف', 'Search product or staff')}</label>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'بحث بالوصف أو المستخدم', 'Search description or staff')}</label>
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3" style={{ color: 'var(--text-muted)' }} />
-            <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr(english, 'ابحث...', 'Search...')} className="w-full rounded-xl ps-8 pe-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+            <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
+            <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr(english, 'ابحث...', 'Search...')} className="w-full rounded-xl ps-9 pe-3.5 py-2 text-xs outline-none glass-input" />
           </div>
         </div>
-        <div className="text-end">
-          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إجمالي مشتريات المحل', 'Total Shop Purchases')}</div>
-          <div className="text-lg font-bold" style={{ color: 'var(--gold)' }}>{money(totalAmount)} {tr(english, 'ج.م', 'EGP')}</div>
+        <div className="rounded-xl p-3 glass-inset text-end">
+          <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إجمالي مشتريات المحل', 'Total Shop Purchases')}</div>
+          <div className="text-xl font-black mt-0.5 tabular-nums" style={{ color: 'var(--gold)' }}>{money(totalAmount)} {tr(english, 'ج.م', 'EGP')}</div>
         </div>
       </div>
 
       {showForm && (
-        <form onSubmit={submit} className="rounded-2xl p-4 border glass-card space-y-3" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)' }}>
-          <h3 className="text-sm font-bold" style={{ color: 'var(--gold)' }}>{tr(english, 'تسجيل شراء منتج للمحل', 'New Shop Purchase')}</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <select value={formBranch} onChange={(e) => setFormBranch(e.target.value)} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+        <form onSubmit={submit} className="rounded-2xl p-5 border glass-card-gold space-y-3.5">
+          <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'بيانات المصروف', 'Expense Details')}</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <select value={formBranch} onChange={(e) => setFormBranch(e.target.value)} className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
               {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
             </select>
-            <input required value={productName} onChange={(e) => setProductName(e.target.value)} placeholder={tr(english, 'اسم المنتج / المستلزم', 'Product description')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <input required type="number" min="0" step="any" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={tr(english, 'السعر', 'Unit price')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <input required type="number" min="1" step="any" value={qty} onChange={(e) => setQty(e.target.value)} placeholder={tr(english, 'الكمية', 'Quantity')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+            <input required value={description} onChange={(e) => setDescription(e.target.value)} placeholder={tr(english, 'وصف الشراء', 'Purchase description')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
+            <input required type="number" min="0.01" step="any" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={tr(english, 'المبلغ', 'Amount')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums" />
           </div>
-          <button type="submit" disabled={submitting} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}>
-            {tr(english, 'حفظ العملية', 'Save')}
+          <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+            {tr(english, 'حفظ عملية شراء المنتج للمحل', 'Save Shop Purchase')}
           </button>
         </form>
       )}
 
-      {message && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-online)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>{error}</div>}
+      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
+      {error && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
 
-      <div className="rounded-2xl border glass-card overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+      <div className="rounded-2xl border glass-card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-xs text-start">
+          <table className="w-full text-xs text-start glass-table">
             <thead>
-              <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                <th className="py-3 px-3 text-start">{tr(english, 'المنتج', 'Product')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'السعر', 'Price')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الكمية', 'Qty')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الإجمالي', 'Total')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الموظف', 'Employee')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'التاريخ والوقت', 'Date & Time')}</th>
+              <tr style={{ color: 'var(--text-muted)' }}>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'الوصف', 'Description')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'المبلغ', 'Amount')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'المستخدم', 'User')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'التاريخ والوقت', 'Date & Time')}</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 ? (
-                <tr><td colSpan={7} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>{loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد عمليات مسجلة', 'No shop purchases')}</td></tr>
+                <tr><td colSpan={5} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>{loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد عمليات مسجلة', 'No shop purchases')}</td></tr>
               ) : (
                 rows.map((r) => (
-                  <tr key={r.id} className="border-b hover:bg-white/5" style={{ borderColor: 'color-mix(in srgb, var(--border) 50%, transparent)' }}>
-                    <td className="py-3 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>{r.name}</td>
-                    <td className="py-3 px-3">{branchNameMap.get(r.branchCode.toUpperCase()) || r.branchCode}</td>
-                    <td className="py-3 px-3">{money(r.unitPrice)}</td>
-                    <td className="py-3 px-3">{r.quantity}</td>
-                    <td className="py-3 px-3 font-bold" style={{ color: 'var(--gold)' }}>{money(r.total)} {tr(english, 'ج.م', 'EGP')}</td>
-                    <td className="py-3 px-3">{r.employee}</td>
-                    <td className="py-3 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(r.createdAt)}</td>
+                  <tr key={r.id}>
+                    <td className="py-3 px-4 font-bold" style={{ color: 'var(--text-primary)' }}>{r.description}</td>
+                    <td className="py-3 px-4">{branchNameMap.get(r.branchCode.toUpperCase()) || r.branchCode}</td>
+                    <td className="py-3 px-4 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.amount)} {tr(english, 'ج.م', 'EGP')}</td>
+                    <td className="py-3 px-4">{r.employee}</td>
+                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(r.createdAt)}</td>
                   </tr>
                 ))
               )}

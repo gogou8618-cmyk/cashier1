@@ -133,13 +133,13 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
   };
 
   return (
-    <div className="max-w-5xl mx-auto p-4 md:p-6 space-y-5">
-      <div className="flex items-center justify-between gap-3">
+    <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+          <h2 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             {tr(english, 'المستخدمون والصلاحيات', 'Users & Permissions')}
           </h2>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
             {tr(english, 'إدارة حسابات الملاك والمديرين والكاشير وتحديد الفرع التابع لكل مستخدم', 'Manage company owners, branch managers & cashiers with branch assignments')}
           </p>
         </div>
@@ -148,18 +148,15 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
           type="button"
           onClick={load}
           disabled={loading}
-          className="p-2.5 rounded-xl border cursor-pointer glass-card"
-          style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+          className="p-2.5 rounded-xl cursor-pointer btn-glass"
+          style={{ color: 'var(--cyan)' }}
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
 
       {/* Gold system admin protection banner */}
-      <div
-        className="rounded-2xl p-3.5 border glass-card flex items-center gap-3 text-xs"
-        style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)' }}
-      >
+      <div className="rounded-2xl p-4 border glass-card-gold flex items-center gap-3 text-xs">
         <Shield className="w-5 h-5 shrink-0" style={{ color: 'var(--gold)' }} />
         <div>
           <strong style={{ color: 'var(--gold)' }}>
@@ -177,12 +174,12 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
 
       {/* Add User Form */}
       {isManager ? (
-        <div className="p-4 rounded-2xl border glass-card text-xs" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+        <div className="p-4 rounded-2xl border glass-card text-xs" style={{ color: 'var(--text-muted)' }}>
           {tr(english, 'إضافة أو تعديل المستخدمين متاحة لصاحب الشركة أو مدير النظام فقط.', 'Only Owners or Admins can add or edit users.')}
         </div>
       ) : (
-        <form onSubmit={handleAdd} className="rounded-2xl p-4 border glass-card space-y-3" style={{ borderColor: 'var(--border)' }}>
-          <h3 className="text-sm font-bold" style={{ color: 'var(--gold)' }}>
+        <form onSubmit={handleAdd} className="rounded-2xl p-5 border glass-card space-y-3.5">
+          <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>
             {tr(english, 'إضافة مستخدم جديد', 'Add New User')}
           </h3>
 
@@ -193,16 +190,14 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder={tr(english, 'اسم المستخدم', 'Username')}
-              className="rounded-xl px-3 py-2 text-xs border outline-none"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input font-mono"
             />
             <input
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder={tr(english, 'الاسم الظاهر', 'Display name')}
-              className="rounded-xl px-3 py-2 text-xs border outline-none"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input"
             />
             <input
               type="password"
@@ -211,14 +206,12 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={tr(english, 'كلمة المرور (8+ أحرف)', 'Password (8+ chars)')}
-              className="rounded-xl px-3 py-2 text-xs border outline-none"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input"
             />
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as 'Owner' | 'Manager' | 'Cashier')}
-              className="rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input"
             >
               <option value="Owner">{tr(english, 'صاحب الشركة (Owner)', 'Owner')}</option>
               <option value="Manager">{tr(english, 'مدير فرع (Manager)', 'Manager')}</option>
@@ -227,8 +220,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
             <select
               value={branchCode}
               onChange={(e) => setBranchCode(e.target.value)}
-              className="rounded-xl px-3 py-2 text-xs font-semibold border outline-none"
-              style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+              className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input"
             >
               <option value="">{tr(english, 'كل الفروع (للمالك)', 'All branches (Owner)')}</option>
               {branches.map((b) => (
@@ -242,8 +234,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
-            style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />
             {tr(english, 'إضافة المستخدم', 'Add User')}
@@ -251,13 +242,13 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
         </form>
       )}
 
-      {message && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-online)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>{error}</div>}
+      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
+      {error && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
 
       {/* Users list */}
-      <div className="space-y-2.5">
+      <div className="space-y-3">
         {users.length === 0 && !loading ? (
-          <div className="p-6 text-center rounded-2xl border glass-card text-xs" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+          <div className="p-8 text-center rounded-2xl border glass-card text-xs" style={{ color: 'var(--text-muted)' }}>
             {tr(english, 'لا يوجد مستخدمون مسجلون', 'No users found')}
           </div>
         ) : (
@@ -267,28 +258,32 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
             return (
               <div
                 key={u.username}
-                className="rounded-2xl p-4 border glass-card flex flex-wrap items-center gap-3"
-                style={{ borderColor: 'var(--border)' }}
+                className="rounded-2xl p-4 border glass-card flex flex-wrap items-center gap-3.5"
               >
-                <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: 'color-mix(in srgb, var(--gold) 18%, transparent)' }}>
-                  <User className="w-5 h-5" style={{ color: 'var(--gold)' }} />
+                <div className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 glass-inset" style={{ borderColor: `color-mix(in srgb, ${b.color} 35%, transparent)` }}>
+                  <User className="w-5 h-5" style={{ color: b.color }} />
                 </div>
 
                 <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-extrabold text-sm" style={{ color: 'var(--text-primary)' }}>
                       {u.display_name || u.username}
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold" style={{ backgroundColor: `color-mix(in srgb, ${b.color} 18%, transparent)`, color: b.color }}>
+                    <span style={{ color: 'var(--text-muted)' }}>·</span>
+                    <span className="font-bold" style={{ color: b.color }}>
                       {b.label}
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px]" style={{ backgroundColor: 'color-mix(in srgb, var(--border) 60%, transparent)', color: 'var(--text-primary)' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>·</span>
+                    <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                       {u.branch_code ? `${tr(english, 'فرع:', 'Branch:')} ${u.branch_code}` : tr(english, 'جميع الفروع', 'All branches')}
                     </span>
                     {!u.active && (
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold" style={{ backgroundColor: 'color-mix(in srgb, var(--status-error) 18%, transparent)', color: 'var(--status-error)' }}>
-                        {tr(english, 'موقوف', 'Disabled')}
-                      </span>
+                      <>
+                        <span style={{ color: 'var(--text-muted)' }}>·</span>
+                        <span className="font-bold" style={{ color: 'var(--status-error)' }}>
+                          {tr(english, 'موقوف', 'Disabled')}
+                        </span>
+                      </>
                     )}
                   </div>
                   <div className="text-xs font-mono mt-0.5" style={{ color: 'var(--text-muted)' }}>
@@ -306,8 +301,8 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
                         setEditRole(u.role);
                         setEditBranch(u.branch_code || '');
                       }}
-                      className="p-2 rounded-xl border cursor-pointer"
-                      style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}
+                      className="p-2 rounded-xl cursor-pointer btn-glass"
+                      style={{ color: 'var(--cyan)' }}
                       title={tr(english, 'تعديل البيانات والصلاحية', 'Edit user')}
                     >
                       <Pencil className="w-4 h-4" />
@@ -317,8 +312,8 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
                       type="button"
                       disabled={isSelf}
                       onClick={() => setDeletingUser(u)}
-                      className="p-2 rounded-xl border cursor-pointer disabled:opacity-35"
-                      style={{ borderColor: 'var(--border)', color: 'var(--status-error)' }}
+                      className="p-2 rounded-xl cursor-pointer btn-glass disabled:opacity-35"
+                      style={{ color: 'var(--status-error)' }}
                       title={tr(english, 'حذف المستخدم', 'Delete user')}
                     >
                       <Trash2 className="w-4 h-4" />
@@ -342,35 +337,35 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
 
       {/* Edit Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleEditSave} className="w-full max-w-md rounded-2xl p-5 border glass-card space-y-4" style={{ borderColor: 'var(--gold)', backgroundColor: 'var(--surface)' }}>
-            <h3 className="text-base font-bold" style={{ color: 'var(--gold)' }}>
-              {tr(english, 'تعديل المستخدم', 'Edit User')} (@{editing.username})
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setEditing(null)}>
+          <form onSubmit={handleEditSave} className="w-full max-w-md rounded-3xl p-6 border glass-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>
+              {tr(english, 'تعديل المستخدم', 'Edit User')} <span className="font-mono">(@{editing.username})</span>
             </h3>
             <div className="space-y-3">
               <div>
-                <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الاسم الظاهر', 'Display name')}</label>
-                <input type="text" required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-sm border outline-none" style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الاسم الظاهر', 'Display name')}</label>
+                <input type="text" required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none glass-input" />
               </div>
               <div>
-                <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الدور والصلاحية', 'Role')}</label>
-                <select value={editRole} onChange={(e) => setEditRole(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-sm border outline-none" style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الدور والصلاحية', 'Role')}</label>
+                <select value={editRole} onChange={(e) => setEditRole(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold outline-none glass-input">
                   <option value="Owner">{tr(english, 'صاحب الشركة (Owner)', 'Owner')}</option>
                   <option value="Manager">{tr(english, 'مدير فرع (Manager)', 'Manager')}</option>
                   <option value="Cashier">{tr(english, 'كاشير (Cashier)', 'Cashier')}</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs mb-1" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع التابع له', 'Assigned Branch')}</label>
-                <select value={editBranch} onChange={(e) => setEditBranch(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-sm border outline-none" style={{ backgroundColor: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع التابع له', 'Assigned Branch')}</label>
+                <select value={editBranch} onChange={(e) => setEditBranch(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold outline-none glass-input">
                   <option value="">{tr(english, 'كل الفروع', 'All branches')}</option>
                   {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code} ({b.code})</option>)}
                 </select>
               </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setEditing(null)} className="px-4 py-2 rounded-xl text-xs border cursor-pointer" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>{tr(english, 'إلغاء', 'Cancel')}</button>
-              <button type="submit" className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}>{tr(english, 'حفظ التعديلات', 'Save')}</button>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setEditing(null)} className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلغاء', 'Cancel')}</button>
+              <button type="submit" className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">{tr(english, 'حفظ التعديلات', 'Save')}</button>
             </div>
           </form>
         </div>
@@ -378,15 +373,15 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
 
       {/* Delete Confirmation Modal */}
       {deletingUser && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-2xl p-5 border glass-card space-y-4" style={{ borderColor: 'var(--status-error)', backgroundColor: 'var(--surface)' }}>
-            <h3 className="text-base font-bold" style={{ color: 'var(--status-error)' }}>{tr(english, 'تأكيد حذف المستخدم', 'Confirm Delete User')}</h3>
-            <p className="text-xs" style={{ color: 'var(--text-primary)' }}>
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setDeletingUser(null)}>
+          <div className="w-full max-w-sm rounded-3xl p-6 border glass-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-extrabold" style={{ color: 'var(--status-error)' }}>{tr(english, 'تأكيد حذف المستخدم', 'Confirm Delete User')}</h3>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--text-primary)' }}>
               {tr(english, `هل تريد حذف الحساب "${deletingUser.username}" نهائيًا؟`, `Delete user "${deletingUser.username}" permanently?`)}
             </p>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setDeletingUser(null)} className="px-4 py-2 rounded-xl text-xs border cursor-pointer" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>{tr(english, 'إلغاء', 'Cancel')}</button>
-              <button type="button" onClick={handleDelete} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ backgroundColor: 'var(--status-error)', color: '#fff' }}>{tr(english, 'تأكيد الحذف', 'Delete')}</button>
+              <button type="button" onClick={() => setDeletingUser(null)} className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلغاء', 'Cancel')}</button>
+              <button type="button" onClick={handleDelete} className="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer" style={{ backgroundColor: 'var(--status-error)', color: '#fff' }}>{tr(english, 'تأكيد الحذف', 'Delete')}</button>
             </div>
           </div>
         </div>

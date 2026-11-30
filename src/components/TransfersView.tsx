@@ -3,7 +3,8 @@ import { ArrowLeftRight, Eye, Plus, RefreshCw, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { extractItems, formatDateTime, getStr, type InvoiceItemLine } from '../utils/events';
+import { extractItems, formatDateTime, formatQty, getNum, getStr, type InvoiceItemLine } from '../utils/events';
+import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 
 interface Props {
   session: SessionData;
@@ -15,11 +16,27 @@ interface Props {
 
 interface ParsedTransfer {
   eventId: string;
+  reference: string;
   fromBranch: string;
+  fromWarehouse: string;
   toBranch: string;
+  toWarehouse: string;
   status: string;
   createdAt: string;
   items: InvoiceItemLine[];
+}
+
+interface CatalogProduct {
+  barcode: string;
+  name: string;
+  salePrice: number;
+  isWeighed: boolean;
+}
+
+function makeTransferRef(): string {
+  const d = new Date();
+  const p = (n: number, l = 2) => String(n).padStart(l, '0');
+  return `TRF-OUT-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${p(d.getMilliseconds(), 3)}`;
 }
 
 export const TransfersView: React.FC<Props> = ({
@@ -34,12 +51,13 @@ export const TransfersView: React.FC<Props> = ({
   const [branches, setBranches] = useState<BranchStatus[]>([]);
   const [branchFilter, setBranchFilter] = useState<string>(selectedBranch || 'ALL');
   const [events, setEvents] = useState<MobileEvent[]>([]);
+  const [productEvents, setProductEvents] = useState<MobileEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [detailTransfer, setDetailTransfer] = useState<ParsedTransfer | null>(null);
 
-  // Create transfer form
+  // Create transfer form matching desktop TransfersPage
   const [showForm, setShowForm] = useState(false);
   const [fromBranch, setFromBranch] = useState(selectedBranch || '');
   const [toBranch, setToBranch] = useState('');
@@ -60,11 +78,17 @@ export const TransfersView: React.FC<Props> = ({
     setError(null);
     try {
       const st = await client.status();
-      setBranches(st.branches);
-      if (!fromBranch && st.branches[0]?.code) setFromBranch(st.branches[0].code);
-      if (!toBranch && st.branches[1]?.code) setToBranch(st.branches[1].code);
-      const res = await client.mobileOperations(branchFilter || 'ALL', 'Transfer', { limit: 300 });
+      const validBranches = filterRealBranches(st.branches);
+      setBranches(validBranches);
+      if (!fromBranch && validBranches[0]?.code) setFromBranch(validBranches[0].code);
+      if (!toBranch && validBranches[1]?.code) setToBranch(validBranches[1].code);
+      const target = branchFilter || 'ALL';
+      const [res, prodRes] = await Promise.all([
+        fetchMobileOperationsCompat(client, validBranches, target, 'Transfer', { limit: 300 }),
+        fetchMobileOperationsCompat(client, validBranches, target, 'Product', { limit: 1000 }),
+      ]);
       setEvents(res.events);
+      setProductEvents(prodRes.events);
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل التحويلات', 'Failed to load transfers'));
     } finally {
@@ -82,19 +106,58 @@ export const TransfersView: React.FC<Props> = ({
     return m;
   }, [branches]);
 
+  const productCatalog = useMemo(() => {
+    const map = new Map<string, CatalogProduct>();
+    for (const ev of productEvents) {
+      const p = ev.payload;
+      const bc = getStr(p, 'Barcode', 'barcode');
+      if (!bc || map.has(bc)) continue;
+      map.set(bc, {
+        barcode: bc,
+        name: getStr(p, 'Name', 'name') || bc,
+        salePrice: getNum(p, 'SalePrice', 'salePrice'),
+        isWeighed: Boolean(p.IsWeighed ?? p.isWeighed),
+      });
+    }
+    return map;
+  }, [productEvents]);
+
   const transfers: ParsedTransfer[] = useMemo(() => {
+    const filterUpper = branchFilter && branchFilter !== 'ALL' ? branchFilter.toUpperCase() : '';
     return events.map((ev) => {
       const p = ev.payload;
+      const fromBc = (getStr(p, 'FromBranchCode', 'fromBranchCode') || ev.branchCode).toUpperCase();
+      const toBc = getStr(p, 'ToBranchCode', 'toBranchCode', 'DestinationBranchCode').toUpperCase() || '—';
+      const rawStatus = getStr(p, 'Status', 'status');
+      let status = rawStatus;
+      if (!status) {
+        if (filterUpper && toBc === filterUpper && fromBc !== filterUpper) {
+          status = tr(english, 'مستلم من فرع آخر', 'Received from another branch');
+        } else {
+          status = tr(english, 'تم التحويل', 'Transferred');
+        }
+      }
       return {
         eventId: ev.eventId,
-        fromBranch: getStr(p, 'FromBranchCode', 'fromBranchCode') || ev.branchCode,
-        toBranch: getStr(p, 'ToBranchCode', 'toBranchCode', 'DestinationBranchCode') || '—',
-        status: getStr(p, 'Status', 'status') || (english ? 'Completed' : 'مكتمل'),
+        reference: getStr(p, 'Reference', 'reference') || ev.eventId,
+        fromBranch: fromBc,
+        fromWarehouse: getStr(p, 'FromWarehouseName', 'fromWarehouseName'),
+        toBranch: toBc,
+        toWarehouse: getStr(p, 'ToWarehouseName', 'toWarehouseName'),
+        status,
         createdAt: getStr(p, 'CreatedAt', 'createdAt') || ev.createdAt,
         items: extractItems(p),
       };
     });
-  }, [events, english]);
+  }, [events, branchFilter, english]);
+
+  const handleBarcodeChange = (val: string) => {
+    setBarcode(val);
+    const match = productCatalog.get(val.trim());
+    if (match) {
+      setItemName(match.name);
+    }
+  };
 
   const submitTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,6 +165,24 @@ export const TransfersView: React.FC<Props> = ({
       setError(tr(english, 'اختر فرعين مختلفين للتحويل', 'Choose two different branches'));
       return;
     }
+    const cleanBarcode = barcode.trim();
+    const numQty = Number(qty);
+    if (!cleanBarcode) {
+      setError(tr(english, 'أدخل باركود المنتج.', 'Enter product barcode.'));
+      return;
+    }
+    if (!Number.isFinite(numQty) || numQty <= 0) {
+      setError(tr(english, 'الكمية غير صحيحة.', 'Invalid quantity.'));
+      return;
+    }
+
+    const matchedProd = productCatalog.get(cleanBarcode);
+    const cleanName = itemName.trim() || matchedProd?.name || cleanBarcode;
+    const salePrice = matchedProd?.salePrice || 0;
+    const fromWhName = branchNameMap.get(fromBranch.toUpperCase()) || fromBranch;
+    const toWhName = branchNameMap.get(toBranch.toUpperCase()) || toBranch;
+    const reference = makeTransferRef();
+
     setSubmitting(true);
     setError(null);
     setMessage(null);
@@ -113,13 +194,33 @@ export const TransfersView: React.FC<Props> = ({
         operation: 'Create',
         payload: {
           FromBranchCode: fromBranch,
+          FromWarehouseName: fromWhName,
           ToBranchCode: toBranch,
-          Status: 'مكتمل',
+          ToWarehouseName: toWhName,
+          Barcode: cleanBarcode,
+          Name: cleanName,
+          SalePrice: salePrice,
+          Quantity: numQty,
+          Reference: reference,
+          Status: 'تم التحويل',
           CreatedAt: new Date().toISOString(),
-          Items: [{ Barcode: barcode.trim(), Name: itemName.trim() || barcode.trim(), Quantity: Number(qty) || 1 }],
+          Items: [
+            {
+              Barcode: cleanBarcode,
+              Name: cleanName,
+              Quantity: numQty,
+              SalePrice: salePrice,
+            },
+          ],
         },
       });
-      setMessage(tr(english, `تم تنفيذ التحويل من ${fromBranch} إلى ${toBranch}.`, `Transfer completed from ${fromBranch} to ${toBranch}.`));
+      setMessage(
+        tr(
+          english,
+          `تم خصم الكمية وإرسال التحويل إلى فرع «${toWhName}». سيظهر في مخزنه عند مزامنته.`,
+          `Quantity deducted and transfer sent to «${toWhName}».`
+        )
+      );
       setShowForm(false);
       setBarcode('');
       setItemName('');
@@ -133,26 +234,25 @@ export const TransfersView: React.FC<Props> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-4">
+    <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            {tr(english, 'التحويلات بين الفروع', 'Branch Transfers')}
+          <h2 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {tr(english, 'التحويلات بين المخازن والفروع', 'Warehouse & Branch Transfers')}
           </h2>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'متابعة تحويلات البضائع بين فروع الشركة والكميات وحالة التحويل', 'Monitor transfers between branches with items, quantities & statuses')}
+          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'تحويل البضائع بين الفروع ومزامنتها تلقائياً مع تطبيقات الكمبيوتر', 'Transfer goods between branches synced cleanly with desktop')}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={branchFilter}
             onChange={(e) => {
               setBranchFilter(e.target.value);
               if (e.target.value !== 'ALL') onSelectBranch(e.target.value);
             }}
-            className="rounded-xl px-3 py-2 text-xs font-semibold border outline-none glass-card"
-            style={{ borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+            className="rounded-xl px-3.5 py-2 text-xs font-semibold outline-none glass-input"
           >
             <option value="ALL">{tr(english, 'كل الفروع', 'All branches')}</option>
             {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
@@ -161,92 +261,102 @@ export const TransfersView: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => setShowForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer"
-            style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             {tr(english, 'تحويل جديد', 'New transfer')}
           </button>
-          <button type="button" onClick={load} disabled={loading} className="p-2 rounded-xl border cursor-pointer glass-card" style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}>
+          <button type="button" onClick={load} disabled={loading} className="p-2.5 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--cyan)' }}>
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
 
       {showForm && (
-        <form onSubmit={submitTransfer} className="rounded-2xl p-4 border glass-card space-y-3" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)' }}>
+        <form onSubmit={submitTransfer} className="rounded-2xl p-5 border glass-card-gold space-y-3.5">
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold" style={{ color: 'var(--gold)' }}>{tr(english, 'تحويل أصناف بين فروع الشركة', 'Transfer Items Between Branches')}</h3>
-            <button type="button" onClick={() => setShowForm(false)} className="text-xs cursor-pointer" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إغلاق', 'Close')}</button>
+            <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'تحويل أصناف بين فروع الشركة', 'Transfer Items Between Branches')}</h3>
+            <button type="button" onClick={() => setShowForm(false)} className="px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إغلاق', 'Close')}</button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-            <select value={fromBranch} onChange={(e) => setFromBranch(e.target.value)} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+            <select value={fromBranch} onChange={(e) => setFromBranch(e.target.value)} className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
               {branches.map((b) => <option key={b.code} value={b.code}>{tr(english, 'من:', 'From:')} {b.name || b.code}</option>)}
             </select>
-            <select value={toBranch} onChange={(e) => setToBranch(e.target.value)} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+            <select value={toBranch} onChange={(e) => setToBranch(e.target.value)} className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
               <option value="">{tr(english, 'إلى فرع...', 'To branch...')}</option>
               {branches.filter((b) => b.code !== fromBranch).map((b) => <option key={b.code} value={b.code}>{tr(english, 'إلى:', 'To:')} {b.name || b.code}</option>)}
             </select>
-            <input required value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <input value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder={tr(english, 'اسم الصنف', 'Item name')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
-            <input required type="number" min="1" step="any" value={qty} onChange={(e) => setQty(e.target.value)} placeholder={tr(english, 'الكمية', 'Quantity')} className="rounded-xl px-3 py-2 text-xs border outline-none" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} />
+            <div>
+              <input
+                required
+                list="transfer-products-datalist"
+                value={barcode}
+                onChange={(e) => handleBarcodeChange(e.target.value)}
+                placeholder={tr(english, 'الباركود', 'Barcode')}
+                className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input font-mono"
+              />
+              <datalist id="transfer-products-datalist">
+                {[...productCatalog.values()].map((p) => (
+                  <option key={p.barcode} value={p.barcode}>{p.name}</option>
+                ))}
+              </datalist>
+            </div>
+            <input value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
+            <input required type="number" min="0.001" step="any" value={qty} onChange={(e) => setQty(e.target.value)} placeholder={tr(english, 'الكمية', 'Quantity')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums" />
           </div>
-          <button type="submit" disabled={submitting} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer" style={{ backgroundColor: 'var(--gold)', color: '#11161C' }}>
-            {submitting ? tr(english, 'جاري التحويل...', 'Transferring...') : tr(english, 'تنفيذ التحويل', 'Submit Transfer')}
+          <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+            {submitting ? tr(english, 'جاري التحويل...', 'Transferring...') : tr(english, 'تنفيذ التحويل', 'Transfer')}
           </button>
         </form>
       )}
 
-      {message && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-online)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3 rounded-xl border text-xs glass-card" style={{ borderColor: 'var(--status-error)', color: 'var(--status-error)' }}>{error}</div>}
+      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
+      {error && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
 
-      <div className="rounded-2xl border glass-card overflow-hidden" style={{ borderColor: 'var(--border)' }}>
+      <div className="rounded-2xl border glass-card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-xs text-start">
+          <table className="w-full text-xs text-start glass-table">
             <thead>
-              <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                <th className="py-3 px-3 text-start">{tr(english, 'الفرع المرسل', 'From Branch')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الفرع المستلم', 'To Branch')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'الأصناف والكميات', 'Items & Quantities')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'حالة التحويل', 'Status')}</th>
-                <th className="py-3 px-3 text-start">{tr(english, 'تاريخ التحويل', 'Date')}</th>
-                <th className="py-3 px-3 text-center">{tr(english, 'التفاصيل', 'Details')}</th>
+              <tr style={{ color: 'var(--text-muted)' }}>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'التاريخ', 'Date')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'المنتج والكمية', 'Product & Qty')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'من', 'From')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'إلى', 'To')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'الحالة', 'Status')}</th>
+                <th className="py-3.5 px-4 text-center font-bold">{tr(english, 'التفاصيل', 'Details')}</th>
               </tr>
             </thead>
             <tbody>
               {transfers.length === 0 ? (
-                <tr><td colSpan={6} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>{loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد تحويلات مسجلة', 'No transfers')}</td></tr>
+                <tr><td colSpan={6} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>{loading ? tr(english, 'جاري التحميل...', 'Loading...') : tr(english, 'لا توجد تحويلات مسجلة', 'No transfers')}</td></tr>
               ) : (
-                transfers.map((t) => (
-                  <tr
-                    key={t.eventId}
-                    onClick={() => setDetailTransfer(t)}
-                    className="border-b cursor-pointer hover:bg-white/5"
-                    style={{ borderColor: 'color-mix(in srgb, var(--border) 50%, transparent)' }}
-                  >
-                    <td className="py-3 px-3 font-semibold" style={{ color: 'var(--cyan)' }}>
-                      {branchNameMap.get(t.fromBranch.toUpperCase()) || t.fromBranch}
-                    </td>
-                    <td className="py-3 px-3 font-semibold" style={{ color: 'var(--gold)' }}>
-                      {branchNameMap.get(t.toBranch.toUpperCase()) || t.toBranch}
-                    </td>
-                    <td className="py-3 px-3" style={{ color: 'var(--text-primary)' }}>
-                      {t.items.map((i) => `${i.name} (×${i.quantity})`).join('، ') || '—'}
-                    </td>
-                    <td className="py-3 px-3">
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold" style={{ backgroundColor: 'color-mix(in srgb, var(--status-online) 16%, transparent)', color: 'var(--status-online)' }}>
+                transfers.map((t) => {
+                  const fromLabel = `${branchNameMap.get(t.fromBranch) || t.fromBranch}${t.fromWarehouse ? ` - ${t.fromWarehouse}` : ''}`;
+                  const toLabel = `${branchNameMap.get(t.toBranch) || t.toBranch}${t.toWarehouse ? ` - ${t.toWarehouse}` : ''}`;
+                  return (
+                    <tr
+                      key={t.eventId}
+                      onClick={() => setDetailTransfer(t)}
+                      className="cursor-pointer"
+                    >
+                      <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(t.createdAt)}</td>
+                      <td className="py-3 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {t.items.map((i) => `${i.name} (${formatQty(i.quantity, productCatalog.get(i.barcode)?.isWeighed)})`).join('، ') || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-semibold" style={{ color: 'var(--cyan)' }}>{fromLabel}</td>
+                      <td className="py-3 px-4 font-semibold" style={{ color: 'var(--gold)' }}>{toLabel}</td>
+                      <td className="py-3 px-4 font-bold" style={{ color: 'var(--status-online)' }}>
                         {t.status}
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(t.createdAt)}</td>
-                    <td className="py-3 px-3 text-center">
-                      <button type="button" onClick={(ev) => { ev.stopPropagation(); setDetailTransfer(t); }} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border cursor-pointer" style={{ borderColor: 'var(--border)', color: 'var(--cyan)' }}>
-                        <Eye className="w-3.5 h-3.5" />
-                        {tr(english, 'عرض', 'View')}
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        <button type="button" onClick={(ev) => { ev.stopPropagation(); setDetailTransfer(t); }} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer btn-glass" style={{ color: 'var(--cyan)' }}>
+                          <Eye className="w-3.5 h-3.5" />
+                          {tr(english, 'عرض', 'View')}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -254,42 +364,53 @@ export const TransfersView: React.FC<Props> = ({
       </div>
 
       {detailTransfer && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setDetailTransfer(null)}>
-          <div className="w-full max-w-xl rounded-2xl p-5 border glass-card space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)', backgroundColor: 'var(--surface)' }} onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border)' }}>
-              <div className="flex items-center gap-2">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setDetailTransfer(null)}>
+          <div className="w-full max-w-xl rounded-3xl p-6 border glass-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b pb-3.5" style={{ borderColor: 'var(--hairline)' }}>
+              <div className="flex items-center gap-2.5">
                 <ArrowLeftRight className="w-4 h-4" style={{ color: 'var(--gold)' }} />
-                <h3 className="text-base font-bold" style={{ color: 'var(--gold)' }}>{tr(english, 'تفاصيل التحويل', 'Transfer Details')}</h3>
+                <div>
+                  <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'تفاصيل التحويل', 'Transfer Details')}</h3>
+                  <p className="text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>{detailTransfer.reference}</p>
+                </div>
               </div>
-              <button type="button" onClick={() => setDetailTransfer(null)} className="p-1.5 rounded-lg cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+              <button type="button" onClick={() => setDetailTransfer(null)} className="p-1.5 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
-                <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع المرسل', 'From Branch')}</div>
-                <div className="font-bold mt-0.5" style={{ color: 'var(--cyan)' }}>{branchNameMap.get(detailTransfer.fromBranch.toUpperCase()) || detailTransfer.fromBranch}</div>
+              <div className="p-3.5 rounded-xl glass-inset">
+                <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'من فرع / مخزن', 'From Branch')}</div>
+                <div className="font-bold mt-1" style={{ color: 'var(--cyan)' }}>
+                  {branchNameMap.get(detailTransfer.fromBranch) || detailTransfer.fromBranch}
+                  {detailTransfer.fromWarehouse ? ` - ${detailTransfer.fromWarehouse}` : ''}
+                </div>
               </div>
-              <div className="p-3 rounded-xl border" style={{ borderColor: 'var(--border)' }}>
-                <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع المستلم', 'To Branch')}</div>
-                <div className="font-bold mt-0.5" style={{ color: 'var(--gold)' }}>{branchNameMap.get(detailTransfer.toBranch.toUpperCase()) || detailTransfer.toBranch}</div>
+              <div className="p-3.5 rounded-xl glass-inset">
+                <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلى فرع / مخزن', 'To Branch')}</div>
+                <div className="font-bold mt-1" style={{ color: 'var(--gold)' }}>
+                  {branchNameMap.get(detailTransfer.toBranch) || detailTransfer.toBranch}
+                  {detailTransfer.toWarehouse ? ` - ${detailTransfer.toWarehouse}` : ''}
+                </div>
               </div>
             </div>
-            <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border)' }}>
-              <table className="w-full text-xs">
+            <div className="rounded-xl overflow-hidden glass-inset">
+              <table className="w-full text-xs glass-table">
                 <thead>
-                  <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                    <th className="py-2 px-3 text-start">{tr(english, 'الباركود', 'Barcode')}</th>
-                    <th className="py-2 px-3 text-start">{tr(english, 'الصنف', 'Item')}</th>
-                    <th className="py-2 px-3 text-start">{tr(english, 'الكمية', 'Quantity')}</th>
+                  <tr style={{ color: 'var(--text-muted)' }}>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الباركود', 'Barcode')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الصنف', 'Item')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكمية', 'Quantity')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {detailTransfer.items.map((item, idx) => (
-                    <tr key={idx} className="border-b" style={{ borderColor: 'color-mix(in srgb, var(--border) 40%, transparent)' }}>
-                      <td className="py-2 px-3 font-mono">{item.barcode}</td>
-                      <td className="py-2 px-3">{item.name}</td>
-                      <td className="py-2 px-3 font-bold" style={{ color: 'var(--gold)' }}>{item.quantity}</td>
+                    <tr key={idx}>
+                      <td className="py-2.5 px-3 font-mono">{item.barcode}</td>
+                      <td className="py-2.5 px-3 font-medium">{item.name}</td>
+                      <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>
+                        {formatQty(item.quantity, productCatalog.get(item.barcode)?.isWeighed)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -301,3 +422,4 @@ export const TransfersView: React.FC<Props> = ({
     </div>
   );
 };
+
