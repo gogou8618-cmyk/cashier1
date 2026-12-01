@@ -1,0 +1,8 @@
+CASHIER GOLD — FIX40 SYNC SERVER HARDENING
+
+1) This is a source archive based on FIX39, not a tested installer.
+2) Extract to a NEW folder; do not overwrite the live application folder.
+3) Back up the existing local database before any installation or migration.
+4) Read SYNC-FIX40-SECURITY-HARDENING.md and SYNC-FIX39-SAFE-PULL.md.
+5) Do not publish the sync server with the example SyncKey or default mobile password.
+6) This is not yet a complete production multi-branch release. The remaining unsupported sync event types are listed in the hardening document.

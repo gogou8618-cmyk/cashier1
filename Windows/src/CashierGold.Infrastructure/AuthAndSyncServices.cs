@@ -1,0 +1,435 @@
+using CashierGold.Core;
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+
+namespace CashierGold.Infrastructure;
+
+public static class Session
+{
+    public static AppUser? CurrentUser { get; set; }
+    public static bool IsLoggedIn => CurrentUser != null;
+    public static bool Is(string role) => CurrentUser?.Role.Equals(role, StringComparison.OrdinalIgnoreCase) == true;
+    public static bool IsOwner => Is("Owner") || Is("Admin");
+    public static bool IsManager => IsOwner || Is("Manager");
+    public static bool Can(string feature) => feature switch
+    {
+        "Home" => IsOwner,
+        "POS" => IsLoggedIn,
+        "Returns" => IsLoggedIn,
+        "Stock" => IsLoggedIn,
+        "Purchases" => IsLoggedIn,
+        "Transfers" => IsLoggedIn,
+        "ShopPurchase" => IsLoggedIn,
+        "TraderPayment" => IsLoggedIn,
+        "Branches" => IsManager,
+        "Sales" => IsManager,
+        "Reports" => IsOwner,
+        "Settings" => IsOwner,
+        "Users" => IsOwner,
+        _ => false
+    };
+}
+
+public static class AppSettingsStore
+{
+    private static string FilePath => Path.Combine(AppDataPaths.Root, "settings.json");
+    public static SyncSettings Load()
+    {
+        try { if (File.Exists(FilePath)) return JsonSerializer.Deserialize<SyncSettings>(File.ReadAllText(FilePath)) ?? new(); }
+        catch { }
+        return new SyncSettings();
+    }
+    public static void Save(SyncSettings settings)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
+    }
+}
+
+public sealed class SyncService
+{
+    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    public const string NoConnectionMessage = "لا يوجد اتصال بالخادم حالياً. سيظل البرنامج يعمل Offline.";
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    /// مزامنة مع إعادة المحاولة (حسب الإعدادات) وتسجيل كل عملية. لا تُوقف الكاشير أبدًا: أي فشل يرجع (false, رسالة).
+    public async Task<(bool ok, string message)> SyncAsync()
+    {
+        if (!await Gate.WaitAsync(0)) return (false, "هناك مزامنة قيد التنفيذ بالفعل.");
+        try
+        {
+            var cfg = AppSettingsStore.Load();
+            var attempts = Math.Clamp(cfg.RetryCount, 0, 10) + 1;
+            (bool ok, string message) r = (false, "");
+            for (var i = 1; i <= attempts; i++)
+            {
+                r = await SyncOnceAsync();
+                if (r.ok || r.message != NoConnectionMessage || i == attempts) break;
+                SyncLog.Add(cfg.BranchCode, "info", "-", 0, "retry", $"إعادة المحاولة {i}/{attempts - 1} بعد فشل الاتصال");
+                await Task.Delay(TimeSpan.FromSeconds(2 * i));
+            }
+            if (r.ok) { var s2 = AppSettingsStore.Load(); s2.LastSuccessfulSync = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"); AppSettingsStore.Save(s2); }
+            else SyncLog.Add(cfg.BranchCode, "error", "-", 0, "fail", r.message);
+            return r;
+        }
+        catch (Exception ex) { SyncLog.Add("", "error", "-", 0, "fail", ex.Message); return (false, ex.Message); }
+        finally { Gate.Release(); }
+    }
+
+    private async Task<(bool ok, string message)> SyncOnceAsync()
+    {
+        var settings = AppSettingsStore.Load();
+        if (string.IsNullOrWhiteSpace(settings.ServerUrl)) return (false, "لم يتم إعداد رابط خادم المزامنة.");
+        settings.ServerUrl = settings.ServerUrl.TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(settings.DeviceId)) { settings.DeviceId = Environment.MachineName + "-" + Guid.NewGuid().ToString("N")[..8]; AppSettingsStore.Save(settings); }
+        using var db = new AppDbContext();
+        if (string.IsNullOrWhiteSpace(settings.BranchCode))
+            return (false, "كود الفرع غير مضبوط. افتح الإعدادات وحدد كود الفرع الصحيح قبل المزامنة.");
+        var wantedCode = (settings.BranchCode ?? "").ToUpper();
+        var branch = db.Branches.FirstOrDefault(b => b.Code.ToUpper() == wantedCode);
+        // جهاز فرع جديد (أول تشغيل بعد الربط): الفرع لسه مش موجود محليًا، لإن قاعدة البيانات فاضية ولسه ماجاش
+        // منها Pull من الخادم. بدل ما نوقف كل حاجة فورًا، نسمح بمحاولة Pull واحدة بس (بدون أي Push) عشان
+        // الخادم يرجعلنا سجل الفرع نفسه (كان اتسجل فيه وقت الإضافة من جهاز صاحب الشركة) فيتسجل محليًا تلقائيًا،
+        // وبعدها لو اتأكد وجوده نكمل عادي، ولو لسه مش موجود فالكود غالبًا غلط فعلاً ونوقف بأمان.
+        var bootstrapping = branch == null;
+        if (bootstrapping)
+            SyncLog.Add(settings.BranchCode, "info", "-", 0, "ok", $"الفرع '{settings.BranchCode}' غير مسجّل محليًا بعد — جارٍ محاولة استقباله من الخادم أولًا قبل إرسال أي بيانات.");
+        var branchCodeForSync = branch?.Code ?? (settings.BranchCode ?? "").ToUpperInvariant();
+
+        var pending = bootstrapping ? new List<SyncQueue>() : db.SyncQueue.Where(x => !x.Synced).OrderBy(x => x.Id).Take(200).ToList();
+        var envelopes = pending.Select(q => new SyncEnvelope
+        {
+            EventId = $"{settings.CompanyCode}:{branchCodeForSync}:{settings.DeviceId}:{q.Id}", CompanyCode = settings.CompanyCode, DeviceId = settings.DeviceId, BranchCode = branchCodeForSync, EntityType = q.EntityType,
+            Operation = q.Operation, Payload = q.Payload, CreatedAt = q.CreatedAt
+        }).ToList();
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 3, 120)));
+            if (envelopes.Any())
+            {
+                using var pushRequest = new HttpRequestMessage(HttpMethod.Post, settings.ServerUrl + "/api/sync/push") { Content = JsonContent.Create(envelopes) };
+                AddHeaders(pushRequest, settings);
+                var push = await Http.SendAsync(pushRequest, cts.Token);
+                if (!push.IsSuccessStatusCode) return (false, $"الخادم رفض المزامنة: {(int)push.StatusCode}");
+
+                // لا نعلّم كل الطابور بأنه متزامن لمجرد أن HTTP رجع بنجاح؛
+                // نعلّم فقط الأحداث التي أكد الخادم حفظها أو وجودها مسبقًا.
+                var pushResult = await push.Content.ReadFromJsonAsync<SyncPushResponse>(cancellationToken: cts.Token);
+                if (pushResult?.AcceptedEventIds == null)
+                    return (false, "الخادم استجاب لكن لم يرجع تأكيدًا واضحًا للأحداث؛ ستظل العمليات معلّقة لإعادة المحاولة.");
+
+                var acceptedIds = pushResult.AcceptedEventIds.ToHashSet(StringComparer.Ordinal);
+                foreach (var q in pending)
+                {
+                    var eventId = $"{settings.CompanyCode}:{branchCodeForSync}:{settings.DeviceId}:{q.Id}";
+                    if (acceptedIds.Contains(eventId)) q.Synced = true;
+                }
+                await db.SaveChangesAsync();
+                foreach (var g in pending.GroupBy(x => x.EntityType))
+                    SyncLog.Add(branchCodeForSync, "send", g.Key, g.Count(g2 => acceptedIds.Contains($"{settings.CompanyCode}:{branchCodeForSync}:{settings.DeviceId}:{g2.Id}")), "ok", g.Count() + " مُرسل");
+            }
+
+            var url = settings.ServerUrl + "/api/sync/pull?afterId=" + settings.LastServerEventId + "&branchCode=" + Uri.EscapeDataString(branchCodeForSync) + "&deviceId=" + Uri.EscapeDataString(settings.DeviceId ?? "");
+            using var pullRequest = new HttpRequestMessage(HttpMethod.Get, url); AddHeaders(pullRequest, settings);
+            var responseMessage = await Http.SendAsync(pullRequest, cts.Token);
+            if (responseMessage.StatusCode == System.Net.HttpStatusCode.Unauthorized || responseMessage.StatusCode == System.Net.HttpStatusCode.Forbidden)
+                return (false, $"الخادم رفض المفتاح أو كود الفرع ({(int)responseMessage.StatusCode}). تأكد أن مفتاح الاتصال هو مفتاح هذا الفرع وأن كود الفرع في الإعدادات صحيح وأن الفرع غير موقوف.");
+            responseMessage.EnsureSuccessStatusCode();
+            var response = await responseMessage.Content.ReadFromJsonAsync<SyncPullResponse>(cancellationToken: cts.Token);
+            if (response != null)
+            {
+                foreach (var evt in response.Events.OrderBy(e => e.ServerId))
+                {
+                    // لا نحفظ مؤشر التقدم قبل تطبيق الحدث بنجاح. عند وصول نوع غير مدعوم
+                    // نتوقف عنده ونحتفظ بالمؤشر القديم حتى لا نتجاوز حدثًا لم يُطبّق.
+                    // أحداث فرعنا نفسه تُطبَّق فقط لو كانت "StockDelta" (مشاركة رصيد مخزن بين أكثر من كاشير بنفس الفرع)؛
+                    // أي نوع آخر بنفس الفرع (Sale/Return/...) يُتجاهل عمدًا لمنع ازدواج الفواتير/الشفتات محليًا.
+                    var sameBranch = evt.BranchCode.Equals(branchCodeForSync, StringComparison.OrdinalIgnoreCase);
+                    if (!sameBranch || evt.Event.EntityType == "StockDelta")
+                    {
+                        var applied = await ApplyRemoteAsync(db, evt.Event);
+                        if (!applied)
+                            return (false, $"توقفت المزامنة بأمان عند الحدث {evt.ServerId} لأن نوعه غير مدعوم أو بياناته غير مكتملة. لم يتم تجاوز الحدث.");
+                    }
+                    settings.LastServerEventId = Math.Max(settings.LastServerEventId, evt.ServerId);
+                }
+                await db.SaveChangesAsync();
+                AppSettingsStore.Save(settings);
+                foreach (var g in response.Events.GroupBy(x => x.Event.EntityType))
+                    SyncLog.Add(branchCodeForSync, "receive", g.Key, g.Count(), "ok", g.Count() + " مستلم");
+            }
+            if (bootstrapping)
+            {
+                var nowExists = db.Branches.Any(b => b.Code.ToUpper() == wantedCode);
+                if (!nowExists)
+                    return (false, $"كود الفرع '{settings.BranchCode}' غير موجود على الخادم أصلاً (تم الاتصال بنجاح واستقبال البيانات، لكن لا يوجد فرع بهذا الكود). تأكد من كود الفرع في صفحة الإعدادات، أو تأكد إن صاحب الشركة أضاف هذا الفرع فعلًا من جهازه وسجّله على الخادم.");
+                SyncLog.Add(settings.BranchCode, "info", "-", 0, "ok", $"تم استقبال بيانات الفرع '{settings.BranchCode}' من الخادم بنجاح؛ الجهاز جاهز للمزامنة الكاملة من الآن.");
+            }
+            return (true, $"تمت المزامنة. المعلّق: {pending.Count}");
+        }
+        catch (Exception)
+        {
+            return (false, NoConnectionMessage);
+        }
+    }
+
+    private static void AddHeaders(HttpRequestMessage request, SyncSettings settings)
+    {
+        request.Headers.TryAddWithoutValidation("X-CashierGold-Key", settings.SyncKey ?? "");
+        request.Headers.TryAddWithoutValidation("X-CashierGold-Company", settings.CompanyCode ?? "MAIN");
+        request.Headers.TryAddWithoutValidation("X-CashierGold-Device", settings.DeviceId ?? "");
+    }
+
+    private static async Task<bool> ApplyRemoteAsync(AppDbContext db, SyncEnvelope evt)
+    {
+        if (evt.EntityType == "Branch" && evt.Operation == "Upsert")
+        {
+            Branch? incoming;
+            try { incoming = JsonSerializer.Deserialize<Branch>(evt.Payload); }
+            catch (JsonException) { return false; }
+            if (incoming == null || string.IsNullOrWhiteSpace(incoming.Code) || string.IsNullOrWhiteSpace(incoming.Name)) return false;
+            var local = db.Branches.FirstOrDefault(x => x.Code == incoming.Code);
+            if (local == null)
+            {
+                var branch = new Branch { CompanyId = 1, Code = incoming.Code, Name = incoming.Name, Address = incoming.Address, IsActive = incoming.IsActive };
+                db.Branches.Add(branch);
+                await db.SaveChangesAsync();
+                if (!db.Warehouses.Any(w => w.BranchId == branch.Id))
+                {
+                    db.Warehouses.Add(new Warehouse { BranchId = branch.Id, Name = "مخزن " + branch.Name, IsActive = true });
+                    await db.SaveChangesAsync();
+                }
+            }
+            else
+            {
+                // حماية: لا نعدّل أو نوقف فرعًا موجودًا محليًا بناءً على حدث مستلم من الخادم.
+                // (الإيقاف الفعلي يُفرض من الخادم برفض مفتاح الفرع الموقوف.)
+                SyncLog.Add(AppSettingsStore.Load().BranchCode, "info", "Branch", 0, "ok", $"تجاهل تعديل مستلم للفرع {incoming.Code} (الفرع موجود محليًا ولا يُعدَّل تلقائيًا)");
+            }
+            return true;
+        }
+
+        if (evt.EntityType == "StockDelta" && evt.Operation == "Create")
+        {
+            var settingsNow = AppSettingsStore.Load();
+            if (!settingsNow.EnableMultiCashier) return true; // الميزة مش مفعّلة على هذا الجهاز، نتجاهل الحدث بأمان
+            System.Text.Json.Nodes.JsonObject? d;
+            try { d = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject; }
+            catch (JsonException) { return false; }
+            if (d == null) return false;
+            string S(string k) => d[k]?.ToString() ?? "";
+            var reference = "SDLT:" + evt.EventId;
+            if (db.StockMovements.Any(m => m.Reference == reference)) return true; // طُبِّق سابقًا
+            if (!decimal.TryParse(S("Quantity"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty) || qty == 0) return false;
+            var barcode = S("Barcode"); var wantedWh = S("WarehouseName");
+            if (string.IsNullOrWhiteSpace(barcode)) return false;
+            var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
+            if (bid == null) return false;
+            var whList = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).ToList();
+            var target = whList.FirstOrDefault(w => w.Name == wantedWh) ?? whList.FirstOrDefault();
+            if (target == null) return false;
+            var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+            if (prod == null) return true; // منتج غير معروف محليًا بعد — سيُعاد المحاولة لاحقًا عند مزامنة المنتجات، لا نفشل المزامنة كلها
+            new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "RemoteStockDelta", reference, 1);
+            await db.SaveChangesAsync();
+            SyncLog.Add(settingsNow.BranchCode, "info", "StockDelta", 1, "ok", $"تحديث رصيد مشترك: {prod.Name} {(qty >= 0 ? "+" : "")}{qty:0.###}");
+            return true;
+        }
+
+        if (evt.EntityType == "Transfer" && evt.Operation == "Create")
+        {
+            System.Text.Json.Nodes.JsonObject? t;
+            try { t = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject; }
+            catch (JsonException) { return false; }
+            if (t == null) return false;
+            string S(string k) => t[k]?.ToString() ?? "";
+            var settingsNow = AppSettingsStore.Load();
+            var myCode = (settingsNow.BranchCode ?? "").ToUpper();
+            if (S("ToBranchCode").ToUpper() != myCode) return true; // ليس موجهًا لهذا الفرع
+            var reference = "TRF:" + evt.EventId;
+            if (db.StockMovements.Any(m => m.Reference == reference)) return true; // تم تطبيقه سابقًا
+            if (!decimal.TryParse(S("Quantity"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty) || qty <= 0) return false;
+            var barcode = S("Barcode");
+            if (string.IsNullOrWhiteSpace(barcode)) return false;
+            var branchRow = db.Branches.FirstOrDefault(b => b.Code.ToUpper() == myCode);
+            if (branchRow == null) return false;
+            var wanted = S("ToWarehouseName");
+            // الفرع الفعلي الذي يستخدمه الكاشير/المخزن = فرع المستخدمين النشطين (قد يختلف عن صف الفرع بالكود)
+            var branchIds = new List<int>();
+            if (db.Users.Any(u => u.BranchId == branchRow.Id)) branchIds.Add(branchRow.Id);
+            var common = db.Users.Where(u => u.BranchId != null).GroupBy(u => u.BranchId).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+            if (common.HasValue && !branchIds.Contains(common.Value)) branchIds.Add(common.Value);
+            if (!branchIds.Contains(branchRow.Id)) branchIds.Add(branchRow.Id);
+            Warehouse? target = null;
+            foreach (var bid in branchIds)
+            {
+                var wh = db.Warehouses.Where(w => w.BranchId == bid && w.IsActive).OrderBy(w => w.Id).ToList();
+                target = wh.FirstOrDefault(w => w.Name == wanted) ?? wh.FirstOrDefault();
+                if (target != null) break;
+            }
+            if (target == null) return false;
+            var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+            if (prod == null)
+            {
+                var categoryId = db.Categories.Select(x => (int?)x.Id).FirstOrDefault();
+                var unitId = db.Units.Select(x => (int?)x.Id).FirstOrDefault();
+                if (categoryId == null || unitId == null) return false;
+                decimal.TryParse(S("SalePrice"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var sp);
+                prod = new Product { Barcode = barcode, Name = string.IsNullOrWhiteSpace(S("Name")) ? barcode : S("Name"), Sku = barcode, SalePrice = sp, CategoryId = categoryId.Value, UnitId = unitId.Value, IsActive = true };
+                db.Products.Add(prod);
+                await db.SaveChangesAsync();
+            }
+            var fromLabel = string.IsNullOrWhiteSpace(S("FromWarehouseName")) ? S("FromBranchCode") : $"{S("FromBranchCode")} - {S("FromWarehouseName")}";
+            new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "TransferIn", reference, 1, fromLabel, $"{myCode} - {target.Name}");
+            await db.SaveChangesAsync();
+            SyncLog.Add(settingsNow.BranchCode, "info", "Transfer", 1, "ok", $"استلام تحويل: {prod.Name} × {qty:0.###} من {S("FromBranchCode")}");
+            return true;
+        }
+
+        if (evt.EntityType == "Product" && evt.Operation == "Upsert")
+        {
+            Product? incoming;
+            try { incoming = JsonSerializer.Deserialize<Product>(evt.Payload); }
+            catch (JsonException) { return false; }
+            if (incoming == null || string.IsNullOrWhiteSpace(incoming.Barcode) || string.IsNullOrWhiteSpace(incoming.Name)) return false;
+            var local = db.Products.FirstOrDefault(x => x.Barcode == incoming.Barcode);
+            if (local == null)
+            {
+                // بيانات المنتج المشتركة فقط. سعر الشراء وحد المخزون يظلان محليين لكل فرع.
+                var categoryId = db.Categories.Select(x => (int?)x.Id).FirstOrDefault();
+                var unitId = db.Units.Select(x => (int?)x.Id).FirstOrDefault();
+                if (categoryId == null || unitId == null) return false;
+                var newProduct = new Product { Barcode = incoming.Barcode, Sku = incoming.Sku, Name = incoming.Name,
+                    CategoryId = categoryId.Value, UnitId = unitId.Value, PurchasePrice = 0, SalePrice = incoming.SalePrice,
+                    MinStock = 0, IsActive = incoming.IsActive, IsWeighed = incoming.IsWeighed };
+                db.Products.Add(newProduct);
+                await db.SaveChangesAsync();
+                // صف مخزون بكمية صفر في مخازن هذا الفرع حتى يظهر المنتج في قائمة المخزن (الكمية تظل مستقلة لكل فرع).
+                var myCode = (AppSettingsStore.Load().BranchCode ?? "").ToUpper();
+                var myBranch = db.Branches.FirstOrDefault(b => b.Code.ToUpper() == myCode);
+                if (myBranch != null)
+                    foreach (var wh0 in db.Warehouses.Where(w => w.BranchId == myBranch.Id).ToList())
+                        if (!db.StockBalances.Any(x => x.WarehouseId == wh0.Id && x.ProductId == newProduct.Id))
+                            db.StockBalances.Add(new StockBalance { WarehouseId = wh0.Id, ProductId = newProduct.Id, Quantity = 0 });
+            }
+            else
+            {
+                local.Sku = incoming.Sku;
+                local.Name = incoming.Name;
+                local.SalePrice = incoming.SalePrice;
+                local.IsActive = incoming.IsActive;
+                local.IsWeighed = incoming.IsWeighed;
+            }
+            return true;
+        }
+
+        if (evt.EntityType == "Sale" && evt.Operation == "Create")
+        {
+            RemoteSalePayload? payload;
+            try { payload = JsonSerializer.Deserialize<RemoteSalePayload>(evt.Payload); }
+            catch (JsonException) { return false; }
+            if (payload?.Sale == null || string.IsNullOrWhiteSpace(payload.Sale.InvoiceNo) || payload.Items.Count == 0) return false;
+
+            var branch = db.Branches.FirstOrDefault(x => x.Code == payload.BranchCode);
+            if (branch == null) return false;
+            // أرقام الفواتير قد تتكرر بين فرعين؛ إزالة التكرار تكون داخل الفرع نفسه.
+            if (db.Sales.Any(x => x.BranchId == branch.Id && x.InvoiceNo == payload.Sale.InvoiceNo)) return true;
+            var wh = db.Warehouses.FirstOrDefault(x => x.BranchId == branch.Id && x.Name == payload.WarehouseName)
+                     ?? db.Warehouses.FirstOrDefault(x => x.BranchId == branch.Id);
+            var user = db.Users.FirstOrDefault(x => x.Id == payload.Sale.UserId) ?? db.Users.FirstOrDefault();
+            if (wh == null || user == null) return false;
+
+            var products = new Dictionary<string, Product>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in payload.Items)
+            {
+                if (string.IsNullOrWhiteSpace(item.Barcode)) return false;
+                var product = db.Products.FirstOrDefault(x => x.Barcode == item.Barcode);
+                if (product == null) return false;
+                products[item.Barcode] = product;
+            }
+
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var sale = new Sale { InvoiceNo = payload.Sale.InvoiceNo, BranchId = branch.Id, WarehouseId = wh.Id,
+                UserId = user.Id, Subtotal = payload.Sale.Subtotal, Discount = payload.Sale.Discount,
+                Tax = payload.Sale.Tax, Total = payload.Sale.Total, PaymentMethod = payload.Sale.PaymentMethod,
+                CreatedAt = payload.Sale.CreatedAt, IsReturn = payload.Sale.IsReturn };
+            db.Sales.Add(sale);
+            await db.SaveChangesAsync();
+            foreach (var item in payload.Items)
+            {
+                var product = products[item.Barcode];
+                db.SaleItems.Add(new SaleItem { SaleId = sale.Id, ProductId = product.Id, Quantity = item.Quantity,
+                    UnitPrice = item.UnitPrice, Discount = item.Discount, Total = item.Total });
+                new InventoryService().ApplyMovement(db, wh.Id, product.Id, -item.Quantity,
+                    "RemoteSale", sale.InvoiceNo, user.Id);
+            }
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return true;
+        }
+
+        if (evt.EntityType == "Return" && evt.Operation == "Create")
+        {
+            RemoteReturnPayload? payload;
+            try { payload = JsonSerializer.Deserialize<RemoteReturnPayload>(evt.Payload); }
+            catch (JsonException) { return false; }
+            if (payload?.Sale == null || string.IsNullOrWhiteSpace(payload.Sale.InvoiceNo) || payload.Items.Count == 0) return false;
+
+            var branch = db.Branches.FirstOrDefault(x => x.Code == payload.BranchCode);
+            if (branch == null) return false;
+            if (db.Sales.Any(x => x.BranchId == branch.Id && x.InvoiceNo == payload.Sale.InvoiceNo)) return true;
+            var wh = db.Warehouses.FirstOrDefault(x => x.BranchId == branch.Id && x.Name == payload.WarehouseName)
+                     ?? db.Warehouses.FirstOrDefault(x => x.BranchId == branch.Id);
+            var user = db.Users.FirstOrDefault(x => x.Id == payload.Sale.UserId) ?? db.Users.FirstOrDefault();
+            if (wh == null || user == null) return false;
+
+            var products = new Dictionary<string, Product>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in payload.Items)
+            {
+                if (string.IsNullOrWhiteSpace(item.Barcode)) return false;
+                var product = db.Products.FirstOrDefault(x => x.Barcode == item.Barcode);
+                if (product == null) return false;
+                products[item.Barcode] = product;
+            }
+
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var ret = new Sale { InvoiceNo = payload.Sale.InvoiceNo, BranchId = branch.Id, WarehouseId = wh.Id,
+                UserId = user.Id, Subtotal = payload.Sale.Subtotal, Total = payload.Sale.Total,
+                PaymentMethod = payload.Sale.PaymentMethod, CreatedAt = payload.Sale.CreatedAt, IsReturn = true };
+            db.Sales.Add(ret);
+            await db.SaveChangesAsync();
+            // لا تملك قاعدة هذا الفرع الفاتورة الأصلية؛ OriginalSaleId يُستخدم هنا كعلامة فقط (قيمة ذاتية غير فارغة)
+            // ليُحتسب هذا المرتجع عند إقفال شيفت اليوم في هذا الفرع.
+            ret.OriginalSaleId = ret.Id;
+            foreach (var item in payload.Items)
+            {
+                var product = products[item.Barcode];
+                db.SaleItems.Add(new SaleItem { SaleId = ret.Id, ProductId = product.Id, Quantity = item.Quantity,
+                    UnitPrice = item.UnitPrice, Total = item.Total });
+                new InventoryService().ApplyMovement(db, wh.Id, product.Id, item.Quantity, "RemoteReturn", ret.InvoiceNo, user.Id);
+            }
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+            return true;
+        }
+
+        // لا نتجاوز أحداثًا لم يكتمل دعمها بعد (مثل المشتريات والتحويلات والحذف).
+        return false;
+    }
+
+    private sealed class SyncPushResponse
+    {
+        public int Accepted { get; set; }
+        public List<string> AcceptedEventIds { get; set; } = new();
+    }
+    private sealed class SyncPullResponse { public List<ServerEvent> Events { get; set; } = new(); }
+    private sealed class ServerEvent { public int ServerId { get; set; } public string BranchCode { get; set; } = ""; public SyncEnvelope Event { get; set; } = new(); }
+    private sealed class RemoteSalePayload { public Sale? Sale { get; set; } public string BranchCode { get; set; } = ""; public string WarehouseName { get; set; } = ""; public List<RemoteSaleItem> Items { get; set; } = new(); }
+    private sealed class RemoteSaleItem { public string Barcode { get; set; } = ""; public decimal Quantity { get; set; } public decimal UnitPrice { get; set; } public decimal Discount { get; set; } public decimal Total { get; set; } }
+    private sealed class RemoteReturnPayload { public Sale? Sale { get; set; } public string OriginalInvoiceNo { get; set; } = ""; public string BranchCode { get; set; } = ""; public string WarehouseName { get; set; } = ""; public List<RemoteReturnItem> Items { get; set; } = new(); }
+    private sealed class RemoteReturnItem { public string Barcode { get; set; } = ""; public decimal Quantity { get; set; } public decimal UnitPrice { get; set; } public decimal Total { get; set; } }
+}

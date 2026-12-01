@@ -1,0 +1,5 @@
+-- EF Core creates the SQLite schema from the entity model.
+-- Core tables: Branches, Warehouses, Categories, Units, Products,
+-- StockBalances, StockMovements, Users, Customers, Suppliers,
+-- Sales, SaleItems, Purchases, PurchaseItems, Expenses,
+-- StockTransfers, StockTransferItems, SyncQueue.

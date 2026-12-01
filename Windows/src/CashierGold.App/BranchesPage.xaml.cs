@@ -1,0 +1,452 @@
+using System.Globalization;
+using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using CashierGold.Core;
+using CashierGold.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+
+namespace CashierGold.App;
+
+public sealed class BranchRow
+{
+    public string Name { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string State { get; set; } = "";
+    public string LastSync { get; set; } = "";
+    public string Data { get; set; } = "";
+    public bool CanSync { get; set; }
+    public bool CanEdit { get; set; }
+    public string SyncTip { get; set; } = "";
+    public System.Windows.Media.Brush Led { get; set; } = BranchesPage.LedGray;
+}
+public sealed class PriceRow { public int Id { get; set; } public string Barcode { get; set; } = ""; public string Name { get; set; } = ""; public string OldPrice { get; set; } = ""; public string NewPrice { get; set; } = ""; public string Branch { get; set; } = ""; }
+public sealed class LogRow
+{
+    public string Time { get; set; } = ""; public string Branch { get; set; } = ""; public string DirectionText { get; set; } = ""; public string Type { get; set; } = "";
+    public int Count { get; set; } public string ResultText { get; set; } = ""; public string Detail { get; set; } = "";
+}
+
+public partial class BranchesPage : Page
+{
+    internal static readonly System.Windows.Media.Brush LedGreen = Led(0x22, 0xC5, 0x5E), LedRed = Led(0xEF, 0x44, 0x44), LedGray = Led(0x9C, 0xA3, 0xAF);
+    static System.Windows.Media.Brush Led(byte r, byte g, byte b) { var br = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b)); br.Freeze(); return br; }
+    string _role = "";                       // owner | branch | legacy | ""
+    bool _online;
+    JsonElement? _status;                    // آخر استجابة /api/admin/status
+    List<BranchRow> _rows = new();
+    static string T(string s) => LanguageManager.T(s);
+    bool OwnerCanManage => Session.IsOwner && _role == "owner";
+
+    public BranchesPage()
+    {
+        InitializeComponent();
+        LoadSettingsToUi();
+        LoadLocalBranches();
+        LoadPendingAndLog();
+        Loaded += async (_, __) => await RefreshServerAsync(true);
+    }
+
+    // ───────────── الإعدادات ─────────────
+    static void Pick(ComboBox box, int value, int fallbackIndex)
+    {
+        foreach (ComboBoxItem it in box.Items) if (it.Tag?.ToString() == value.ToString()) { box.SelectedItem = it; return; }
+        box.SelectedIndex = fallbackIndex;
+    }
+    static int PickedValue(ComboBox box, int fallback) => box.SelectedItem is ComboBoxItem it && int.TryParse(it.Tag?.ToString(), out var v) ? v : fallback;
+
+    void LoadSettingsToUi()
+    {
+        var s = AppSettingsStore.Load();
+        ServerUrlBox.Text = s.ServerUrl; KeyBox.Password = s.SyncKey; KeyPlain.Text = s.SyncKey;
+        Pick(TimeoutCombo, s.TimeoutSeconds, 1); Pick(RetryCombo, s.RetryCount, 2); Pick(IntervalCombo, s.SyncIntervalMinutes, 0);
+        AutoCheck.IsChecked = true; AutoCheck.IsEnabled = false; IntervalCombo.SelectedIndex = 0; IntervalCombo.IsEnabled = false; StartupCheck.IsChecked = s.SyncOnStartup; CloseCheck.IsChecked = s.SyncOnClose; NotifyCheck.IsChecked = s.NotifySyncStatus;
+        LastOkText.Text = string.IsNullOrWhiteSpace(s.LastSuccessfulSync) ? T("آخر اتصال/مزامنة ناجحة: لم يحدث بعد") : T("آخر اتصال/مزامنة ناجحة: ") + s.LastSuccessfulSync;
+        var can = Session.IsOwner;
+        SaveBtn.IsEnabled = can; AddBranchBtn.IsEnabled = can;
+        BranchNote.Text = can ? "" : T("إدارة الفروع واعتماد الأسعار وتغيير إعدادات الاتصال لصاحب الشركة فقط.");
+        foreach (var c in new Control[] { ServerUrlBox, KeyBox, KeyPlain, TimeoutCombo, RetryCombo, IntervalCombo, AutoCheck, StartupCheck, CloseCheck, NotifyCheck }) c.IsEnabled = can;
+    }
+
+    void ShowKey_Changed(object s, RoutedEventArgs e)
+    {
+        var show = ShowKeyBtn.IsChecked == true;
+        if (show) { KeyPlain.Text = KeyBox.Password; KeyPlain.Visibility = Visibility.Visible; KeyBox.Visibility = Visibility.Collapsed; }
+        else { KeyBox.Password = KeyPlain.Text; KeyBox.Visibility = Visibility.Visible; KeyPlain.Visibility = Visibility.Collapsed; }
+    }
+    string CurrentKey => ShowKeyBtn.IsChecked == true ? KeyPlain.Text.Trim() : KeyBox.Password.Trim();
+
+    bool ReadUrl(out string url)
+    {
+        url = ServerUrlBox.Text.Trim().TrimEnd('/');
+        if (url.Length == 0) return true;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http")) { LanguageManager.Box(T("عنوان الخادم غير صحيح. يجب أن يبدأ بـ https://")); return false; }
+        return true;
+    }
+
+    void SaveSettings_Click(object s, RoutedEventArgs e)
+    {
+        if (!Session.IsOwner) { LanguageManager.Box(T("هذه الإعدادات لصاحب الشركة فقط.")); return; }
+        if (!ReadUrl(out var url)) return;
+        var x = AppSettingsStore.Load();
+        x.ServerUrl = url; x.SyncKey = CurrentKey;
+        x.TimeoutSeconds = PickedValue(TimeoutCombo, 8); x.RetryCount = PickedValue(RetryCombo, 2); x.SyncIntervalMinutes = PickedValue(IntervalCombo, 1);
+        x.AutoSync = AutoCheck.IsChecked == true; x.SyncOnStartup = StartupCheck.IsChecked == true; x.SyncOnClose = CloseCheck.IsChecked == true; x.NotifySyncStatus = NotifyCheck.IsChecked == true;
+        AppSettingsStore.Save(x);
+        (Application.Current.MainWindow as MainWindow)?.ApplySyncSettings();
+        SyncResultText.Text = T("تم حفظ الإعدادات.");
+    }
+
+    SyncSettings UiSettings()
+    {
+        var x = AppSettingsStore.Load();
+        ReadUrl(out var url); x.ServerUrl = url; x.SyncKey = CurrentKey; x.TimeoutSeconds = PickedValue(TimeoutCombo, 8);
+        return x;
+    }
+
+    void SetBadge(bool? ok, string text)
+    {
+        ConnBadgeText.Text = T(text);
+        ConnLed.Fill = ok == true ? LedGreen : ok == false ? LedRed : LedGray;
+        ConnBadge.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(0x33, 0x88, 0x88, 0x88));
+    }
+
+    async void Test_Click(object s, RoutedEventArgs e)
+    {
+        TestBtn.IsEnabled = false; ConnMessage.Text = T("جارٍ اختبار الاتصال...");
+        try { await RefreshServerAsync(false); }
+        finally { TestBtn.IsEnabled = true; }
+    }
+
+    // يختبر الاتصال ثم (للمالك) يجلب حالة الخدمة وطلبات الأسعار. لا يرمي استثناءات.
+    async Task RefreshServerAsync(bool silent)
+    {
+        try
+        {
+            var cfg = UiSettings();
+            if (string.IsNullOrWhiteSpace(cfg.ServerUrl)) { _role = ""; _online = false; SetBadge(null, "غير مضبوط"); if (!silent) ConnMessage.Text = T("أدخل عنوان الخادم أولاً."); RenderService(); return; }
+            var (ok, msg, role) = await CentralClient.TestAsync(cfg);
+            _role = role; _online = ok;
+            SetBadge(ok, ok ? "متصل" : "غير متصل");
+            ConnMessage.Text = T(msg);
+            if (ok) { var st = AppSettingsStore.Load(); st.LastSuccessfulSync = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"); AppSettingsStore.Save(st); LastOkText.Text = T("آخر اتصال/مزامنة ناجحة: ") + st.LastSuccessfulSync; }
+            _status = null; PriceGrid.ItemsSource = null; PriceNote.Text = "";
+            if (ok && role == "owner")
+            {
+                var r = await CentralClient.SendAsync(HttpMethod.Get, "/api/admin/status", null, cfg);
+                if (r.status == 200) _status = JsonDocument.Parse(r.body).RootElement.Clone();
+                var p = await CentralClient.SendAsync(HttpMethod.Get, "/api/admin/prices?status=pending", null, cfg);
+                if (p.status == 200) LoadPrices(JsonDocument.Parse(p.body).RootElement);
+            }
+            else PriceNote.Text = T(Session.IsOwner ? "عرض واعتماد الأسعار يحتاج الاتصال بمفتاح صاحب الشركة." : "اعتماد الأسعار لصاحب الشركة فقط.");
+            LoadLocalBranches(); RenderService(); LoadPendingAndLog();
+        }
+        catch (Exception ex) { ConnMessage.Text = ex.Message; }
+    }
+    async void RefreshServer_Click(object s, RoutedEventArgs e) => await RefreshServerAsync(false);
+
+    async void SyncNow_Click(object s, RoutedEventArgs e)
+    {
+        SyncNowBtn.IsEnabled = false; SyncResultText.Text = T("جارٍ المزامنة...");
+        try
+        {
+            var r = await new SyncService().SyncAsync();
+            SyncResultText.Text = T(r.message) + "  " + DateTime.Now.ToString("HH:mm:ss");
+            LoadSettingsToUiTimeOnly(); LoadPendingAndLog(); LoadLocalBranches();
+        }
+        catch (Exception ex) { SyncResultText.Text = ex.Message; }
+        finally { SyncNowBtn.IsEnabled = true; }
+    }
+    void LoadSettingsToUiTimeOnly() { var s = AppSettingsStore.Load(); LastOkText.Text = string.IsNullOrWhiteSpace(s.LastSuccessfulSync) ? T("آخر اتصال/مزامنة ناجحة: لم يحدث بعد") : T("آخر اتصال/مزامنة ناجحة: ") + s.LastSuccessfulSync; }
+
+    // ───────────── الفروع ─────────────
+    static string Str(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind != JsonValueKind.Null ? (v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : v.ToString()) : "";
+    static string LocalTime(string iso) => DateTime.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "";
+
+    void LoadLocalBranches()
+    {
+        var s = AppSettingsStore.Load();
+        var rows = new Dictionary<string, BranchRow>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var db = new AppDbContext();
+            foreach (var b in db.Branches.AsNoTracking().OrderBy(x => x.Name).ToList())
+                rows[b.Code] = new BranchRow { Name = b.Name + (b.IsActive ? "" : T(" (موقوف)")), Code = b.Code };
+        }
+        catch (Exception ex) { BranchNote.Text = ex.Message; }
+        if (_status is JsonElement st && st.TryGetProperty("branches", out var arr))
+            foreach (var b in arr.EnumerateArray())
+            {
+                var code = Str(b, "code"); if (code.Length == 0) continue;
+                if (!rows.TryGetValue(code, out var row)) rows[code] = row = new BranchRow { Name = Str(b, "name"), Code = code };
+                var active = b.TryGetProperty("active", out var a) && a.ValueKind == JsonValueKind.True;
+                var online = b.TryGetProperty("online", out var o) && o.ValueKind == JsonValueKind.True;
+                row.State = T(!active ? "موقوف" : online ? "متصل" : "غير متصل");
+                row.Led = (active && online) ? LedGreen : LedRed;
+                row.LastSync = LocalTime(Str(b, "last_sync_ok"));
+                row.Data = $"{T("مستلم")}: {Str(b, "eventsReceived")} | {T("معلّق اعتماد")}: {Str(b, "heldEvents")} | {T("أخطاء 24س")}: {Str(b, "errors24h")}";
+            }
+        foreach (var row in rows.Values)
+        {
+            var isThis = string.Equals(row.Code, s.BranchCode, StringComparison.OrdinalIgnoreCase);
+            if (isThis)
+            {
+                row.State = T(_online ? "متصل" : (string.IsNullOrWhiteSpace(s.ServerUrl) ? "غير مضبوط" : "غير متصل")) + T(" (هذا الجهاز)");
+                row.LastSync = s.LastSuccessfulSync;
+                row.Data = $"{T("منتظر للإرسال")}: {SyncPending.Total()}";
+                row.Led = _online ? LedGreen : (string.IsNullOrWhiteSpace(s.ServerUrl) ? LedGray : LedRed);
+                row.CanSync = !string.IsNullOrWhiteSpace(s.ServerUrl);
+                row.SyncTip = T("مزامنة هذا الجهاز الآن");
+            }
+            else { row.CanSync = false; row.SyncTip = T("مزامنة هذا الفرع تتم من جهازه؛ هنا تظهر حالته وآخر مزامنة له."); }
+            if (row.State.Length == 0) row.State = T("غير معروف");
+            row.CanEdit = OwnerCanManage;
+        }
+        _rows = rows.Values.OrderBy(x => x.Code).ToList();
+        ApplyFilter();
+    }
+
+    void ApplyFilter()
+    {
+        var q = SearchBox.Text.Trim();
+        BranchGrid.ItemsSource = string.IsNullOrEmpty(q) ? _rows : _rows.Where(r => r.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Code.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+    void Search_Changed(object s, TextChangedEventArgs e) { if (BranchGrid != null) ApplyFilter(); }
+
+    async void RowSync_Click(object s, RoutedEventArgs e)
+    {
+        if (s is Button b) b.IsEnabled = false;
+        try { var r = await new SyncService().SyncAsync(); BranchNote.Text = T(r.message) + "  " + DateTime.Now.ToString("HH:mm:ss"); LoadSettingsToUiTimeOnly(); LoadLocalBranches(); LoadPendingAndLog(); }
+        catch (Exception ex) { BranchNote.Text = ex.Message; }
+    }
+
+    // نافذة بسيطة بنفس ألوان البرنامج
+    Window MakeDialog(string title, double width, out StackPanel panel)
+    {
+        panel = new StackPanel { Margin = new Thickness(18) };
+        var w = new Window { Title = T(title), Width = width, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = Window.GetWindow(this), FlowDirection = FlowDirection.RightToLeft, ResizeMode = ResizeMode.NoResize, Content = panel };
+        w.SetResourceReference(Window.BackgroundProperty, "AppBackground"); w.SetResourceReference(Window.ForegroundProperty, "TextBrush");
+        return w;
+    }
+    static TextBlock Lbl(string t) => new() { Text = LanguageManager.T(t), Margin = new Thickness(0, 8, 0, 2) };
+
+    /// <summary>يقترح كود فرع تلقائي (BR002, BR003, ...) بناءً على أعلى كود BR موجود محليًا، عشان صاحب الشركة متحتاجش يخترع كود بنفسه.</summary>
+    string SuggestNextBranchCode()
+    {
+        int max = 1;
+        try
+        {
+            using var db = new AppDbContext();
+            foreach (var c in db.Branches.Select(x => x.Code).ToList())
+            {
+                var m = Regex.Match(c ?? "", @"^BR0*([0-9]+)$", RegexOptions.IgnoreCase);
+                if (m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > max) max = n;
+            }
+        }
+        catch { }
+        return "BR" + (max + 1).ToString("000");
+    }
+
+    /// <summary>حوار إظهار مفتاح الفرع بشكل احترافي: كود ربط سريع واحد يُنسخ ويُلصق في جهاز الفرع ليعمل كل حاجة تلقائيًا، + المفتاح الخام للربط اليدوي.</summary>
+    void ShowKeyDialog(string code, string name, string key, string note)
+    {
+        var cfg = AppSettingsStore.Load();
+        var pairing = BranchPairing.Encode(cfg.ServerUrl, cfg.CompanyCode, key, code, name);
+
+        var body = new StackPanel { Margin = new Thickness(26, 16, 26, 0), FlowDirection = LanguageManager.Direction };
+        body.Children.Add(new TextBlock { Text = T(note), TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold, Foreground = UiKit.Res("TextBrush") });
+
+        body.Children.Add(new TextBlock { Text = T("① الطريقة السريعة (الأسهل): انسخ كود الربط ده، وفي جهاز الفرع افتح (الإعدادات) والصقه في خانة \"ربط سريع من فرع آخر\" واضغط \"ربط تلقائي\" — هيتملى كل حاجة ويتحفظ ويتختبر لوحده."), TextWrapping = TextWrapping.Wrap, Foreground = UiKit.Res("MutedTextBrush"), Margin = new Thickness(0, 14, 0, 6), FontSize = 12 });
+        var pairBox = new TextBox { Text = pairing, IsReadOnly = true, FlowDirection = FlowDirection.LeftToRight, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, Height = 76, FontSize = 11 };
+        body.Children.Add(pairBox);
+        var copyPair = UiKit.DialogButton(T("نسخ كود الربط السريع"), true);
+        copyPair.Click += (_, __) => { try { Clipboard.SetText(pairing); } catch { } };
+
+        body.Children.Add(new TextBlock { Text = T("② أو يدويًا (لو حبيت تكتب البيانات بنفسك): المفتاح فقط"), TextWrapping = TextWrapping.Wrap, Foreground = UiKit.Res("MutedTextBrush"), Margin = new Thickness(0, 18, 0, 6), FontSize = 12 });
+        var keyBox = new TextBox { Text = key, IsReadOnly = true, FlowDirection = FlowDirection.LeftToRight };
+        body.Children.Add(keyBox);
+        var copyKey = UiKit.DialogButton(T("نسخ المفتاح فقط"), false);
+        copyKey.Click += (_, __) => { try { Clipboard.SetText(key); } catch { } };
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 18, 0, 20), FlowDirection = FlowDirection.LeftToRight };
+        btns.Children.Add(copyPair); btns.Children.Add(copyKey);
+        body.Children.Add(btns);
+        body.Children.Add(new TextBlock { Text = T("⚠ احفظ الكود/المفتاح ده في مكان آمن، لن يظهر مرة أخرى."), Foreground = new SolidColorBrush(Color.FromRgb(240, 180, 70)), FontSize = 12, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap });
+
+        var w = UiKit.Shell(T("مفتاح الفرع ") + code, "lock", 520, 100, body);
+        w.SizeToContent = SizeToContent.Height; w.MinWidth = 520; w.MaxWidth = 560;
+        w.ShowDialog();
+    }
+
+    async void AddBranch_Click(object s, RoutedEventArgs e)
+    {
+        if (!Session.IsOwner) { LanguageManager.Box(T("إضافة الفروع لصاحب الشركة فقط.")); return; }
+
+        var body = new StackPanel { Margin = new Thickness(26, 16, 26, 0), FlowDirection = LanguageManager.Direction };
+        body.Children.Add(new TextBlock { Text = T("كود الفرع (اتولد تلقائي ويمكنك تعديله)"), FontWeight = FontWeights.SemiBold });
+        var code = new TextBox { Text = SuggestNextBranchCode(), FlowDirection = FlowDirection.LeftToRight, HorizontalContentAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
+        body.Children.Add(code);
+        body.Children.Add(new TextBlock { Text = T("اسم الفرع"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) });
+        var name = new TextBox { Tag = T("مثال: فرع المعادي"), Margin = new Thickness(0, 4, 0, 0) };
+        body.Children.Add(name);
+        body.Children.Add(new TextBlock { Text = T("العنوان (اختياري)"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) });
+        var addr = new TextBox { Tag = T("عنوان الفرع"), Margin = new Thickness(0, 4, 0, 0) };
+        body.Children.Add(addr);
+        var err = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(240, 90, 90)), Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        body.Children.Add(err);
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 18, 0, 20), FlowDirection = FlowDirection.LeftToRight };
+        var ok = UiKit.DialogButton(T("إضافة"), true);
+        var cancel = UiKit.DialogButton(T("إلغاء"), false); cancel.IsCancel = true;
+        btns.Children.Add(ok); btns.Children.Add(cancel);
+        body.Children.Add(btns);
+
+        Window? w = null; bool done = false;
+        ok.Click += (_, __) =>
+        {
+            if (string.IsNullOrWhiteSpace(code.Text) || string.IsNullOrWhiteSpace(name.Text)) { err.Text = T("الكود واسم الفرع مطلوبان."); err.Visibility = Visibility.Visible; return; }
+            done = true; w!.DialogResult = true;
+        };
+        cancel.Click += (_, __) => { w!.DialogResult = false; };
+        w = UiKit.Shell(T("إضافة فرع جديد"), "plus", 440, 100, body);
+        w.SizeToContent = SizeToContent.Height; w.MinWidth = 440;
+        w.Loaded += (_, __) => { name.Focus(); };
+        w.ShowDialog();
+        if (!done) return;
+
+        var c = code.Text.Trim().ToUpperInvariant(); var n = name.Text.Trim();
+        if (string.IsNullOrWhiteSpace(c) || string.IsNullOrWhiteSpace(n)) { LanguageManager.Box(T("الكود واسم الفرع مطلوبان.")); return; }
+        try
+        {
+            using (var db = new AppDbContext())
+            {
+                if (db.Branches.Any(x => x.Code == c)) { LanguageManager.Box(T("كود الفرع موجود مسبقًا.")); return; }
+                var b = new Branch { Code = c, Name = n, Address = addr.Text.Trim(), IsActive = true };
+                db.Branches.Add(b); db.SaveChanges();
+                db.Warehouses.Add(new Warehouse { BranchId = b.Id, Name = T("مخزن ") + n, IsActive = true }); db.SaveChanges();
+                db.SyncQueue.Add(new SyncQueue { EntityType = "Branch", EntityId = b.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(b) }); db.SaveChanges();
+            }
+            await RefreshServerAsync(true); // تأكيد أن حالة الاتصال/الصلاحية محدّثة قبل الحكم عليها (قد تكون قديمة لو جه المستخدم من صفحة الإعدادات مباشرة)
+            if (OwnerCanManage)
+            {
+                var r = await CentralClient.SendAsync(HttpMethod.Post, "/api/admin/branches", new { code = c, name = n });
+                if (r.status == 200) { var d = JsonDocument.Parse(r.body).RootElement; ShowKeyDialog(c, n, Str(d, "key"), "تم تسجيل الفرع على الخادم. انسخ كود الربط وضعه في جهاز الفرع:"); }
+                else LanguageManager.Box(T("تم إنشاء الفرع محليًا لكن لم يُسجَّل على الخادم: ") + Str(JsonDocument.Parse(r.status == 0 ? "{}" : r.body).RootElement, "error") + (r.status == 0 ? r.body : "") + $" (status={r.status})");
+            }
+            else LanguageManager.Box(T("تم إنشاء الفرع محليًا فقط، ولم يُسجَّل على الخادم. السبب: البرنامج الحالي غير متصل بمفتاح صاحب الشركة (Owner Key) — ") + $"الحالة الحالية: اتصال={( _online ? "نعم" : "لا")}, نوع المفتاح={( string.IsNullOrEmpty(_role) ? "غير معروف" : _role)}. " + T("روح لصفحة الإعدادات وتأكد إن (مفتاح المزامنة) هو نفسه مفتاح المالك اللي ظهر من سكريبت الإعداد بالظبط بدون مسافات زيادة، واحفظ، وارجع هنا واضغط (تحديث الاتصال) قبل ما تضيف الفرع تاني."));
+        }
+        catch (Exception ex) { LanguageManager.Box(ex.Message); }
+        await RefreshServerAsync(true);
+    }
+
+    async void RowEdit_Click(object s, RoutedEventArgs e)
+    {
+        if (!OwnerCanManage || s is not Button btn || btn.Tag is not string code) { LanguageManager.Box(T("إدارة الفروع تحتاج صاحب شركة ومفتاح مالك متصل بالخادم.")); return; }
+        Branch? local;
+        using (var db = new AppDbContext()) local = db.Branches.AsNoTracking().FirstOrDefault(x => x.Code == code);
+        var w = MakeDialog("إعدادات الفرع " + code, 440, out var p);
+        var name = new TextBox { Text = local?.Name ?? code }; var active = new CheckBox { Content = T("الفرع مفعّل"), IsChecked = local?.IsActive ?? true, Margin = new Thickness(0, 10, 0, 0), Foreground = (System.Windows.Media.Brush)FindResource("TextBrush") };
+        p.Children.Add(Lbl("كود الفرع (لا يتغير بعد الإنشاء لأنه يربط بيانات الفرع)")); p.Children.Add(new TextBox { Text = code, IsReadOnly = true, FlowDirection = FlowDirection.LeftToRight });
+        p.Children.Add(Lbl("اسم الفرع")); p.Children.Add(name); p.Children.Add(active);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
+        var save = new Button { Content = T("حفظ"), Margin = new Thickness(0, 0, 6, 0) }; var rot = new Button { Content = T("تغيير مفتاح الفرع"), Margin = new Thickness(0, 0, 6, 0) }; var test = new Button { Content = T("اختبار الاتصال") };
+        row.Children.Add(save); row.Children.Add(rot); row.Children.Add(test); p.Children.Add(row);
+        var msg = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) }; p.Children.Add(msg);
+        save.Click += async (_, __) =>
+        {
+            var n = name.Text.Trim(); if (n.Length == 0) { msg.Text = T("الاسم مطلوب."); return; }
+            try
+            {
+                using (var db = new AppDbContext())
+                {
+                    var b = db.Branches.FirstOrDefault(x => x.Code == code);
+                    if (b != null) { b.Name = n; b.IsActive = active.IsChecked == true; db.SaveChanges(); db.SyncQueue.Add(new SyncQueue { EntityType = "Branch", EntityId = b.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(b) }); db.SaveChanges(); }
+                }
+                var r = await CentralClient.SendAsync(new HttpMethod("PATCH"), "/api/admin/branches/" + Uri.EscapeDataString(code), new { name = n, active = active.IsChecked == true });
+                msg.Text = r.status == 200 ? T("تم الحفظ محليًا وعلى الخادم.") : T("تم الحفظ محليًا فقط، وتعذّر تحديث الخادم: ") + (r.status == 0 ? r.body : r.status.ToString());
+            }
+            catch (Exception ex) { msg.Text = ex.Message; }
+        };
+        rot.Click += async (_, __) =>
+        {
+            if (LanguageManager.Box(T("سيتوقف مفتاح هذا الفرع القديم فورًا حتى تضع المفتاح الجديد في برنامج الفرع. متابعة؟"), T("تأكيد"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            var r = await CentralClient.SendAsync(HttpMethod.Post, $"/api/admin/branches/{Uri.EscapeDataString(code)}/rotate-key");
+            if (r.status == 200) ShowKeyDialog(code, string.IsNullOrWhiteSpace(name.Text.Trim()) ? code : name.Text.Trim(), Str(JsonDocument.Parse(r.body).RootElement, "key"), "تم توليد مفتاح جديد. انسخ كود الربط وضعه في جهاز الفرع:");
+            else msg.Text = T("فشل تغيير المفتاح: ") + (r.status == 0 ? r.body : r.status.ToString());
+        };
+        test.Click += async (_, __) =>
+        {
+            var r = await CentralClient.SendAsync(HttpMethod.Get, "/api/admin/status");
+            if (r.status != 200) { msg.Text = T("تعذّر الاتصال بالخادم."); return; }
+            foreach (var b in JsonDocument.Parse(r.body).RootElement.GetProperty("branches").EnumerateArray())
+                if (Str(b, "code") == code) { msg.Text = (b.GetProperty("online").GetBoolean() ? T("الفرع متصل (آخر ظهور خلال 10 دقائق): ") : T("الفرع غير متصل. آخر ظهور: ")) + LocalTime(Str(b, "last_seen")); return; }
+            msg.Text = T("الفرع غير مسجّل على الخادم.");
+        };
+        w.ShowDialog();
+        await RefreshServerAsync(true);
+    }
+
+    // ───────────── الأسعار ─────────────
+    void LoadPrices(JsonElement root)
+    {
+        var list = new List<PriceRow>();
+        if (root.TryGetProperty("changes", out var arr))
+            foreach (var c in arr.EnumerateArray())
+                list.Add(new PriceRow { Id = int.TryParse(Str(c, "id"), out var id) ? id : 0, Barcode = Str(c, "barcode"), Name = Str(c, "name"), OldPrice = Str(c, "old_price").Length == 0 ? T("منتج جديد") : Str(c, "old_price"), NewPrice = Str(c, "new_price"), Branch = Str(c, "branch_code") });
+        PriceGrid.ItemsSource = list;
+        PriceNote.Text = list.Count == 0 ? T("لا توجد طلبات معلّقة.") : "";
+    }
+    async Task DecideAsync(object s, string verb)
+    {
+        if (!OwnerCanManage) { LanguageManager.Box(T("اعتماد الأسعار لصاحب الشركة فقط (ومفتاح المالك).")); return; }
+        if (s is not Button b || b.Tag == null) return;
+        var r = await CentralClient.SendAsync(HttpMethod.Post, $"/api/admin/prices/{b.Tag}/{verb}");
+        if (r.status != 200) LanguageManager.Box(T("تعذّر تنفيذ القرار: ") + (r.status == 0 ? r.body : r.status.ToString()));
+        await RefreshServerAsync(true);
+    }
+    async void Approve_Click(object s, RoutedEventArgs e) => await DecideAsync(s, "approve");
+    async void Reject_Click(object s, RoutedEventArgs e) => await DecideAsync(s, "reject");
+
+    // ───────────── السجل والمعلّق ─────────────
+    static string DirText(string d) => LanguageManager.T(d switch { "send" => "إرسال", "receive" => "استقبال", "check" => "فحص", "retry" => "إعادة", "error" => "خطأ", _ => "معلومة" });
+    static string ResText(string r) => LanguageManager.T(r switch { "ok" => "نجحت", "fail" => "فشلت", "retry" => "إعادة", _ => r });
+    void LoadPendingAndLog()
+    {
+        var pend = SyncPending.Read(); PendingGrid.ItemsSource = pend;
+        PendingText.Text = T("العناصر المنتظرة للإرسال: ") + pend.Sum(x => x.Count);
+        LogGrid.ItemsSource = SyncLog.Read(300).Select(x => new LogRow { Time = x.Time, Branch = x.Branch, DirectionText = DirText(x.Direction), Type = x.Type, Count = x.Count, ResultText = ResText(x.Result), Detail = x.Detail }).ToList();
+    }
+    void RefreshLog_Click(object s, RoutedEventArgs e) => LoadPendingAndLog();
+    async void RetryFailed_Click(object s, RoutedEventArgs e)
+    {
+        try { var r = await new SyncService().SyncAsync(); SyncResultText.Text = T(r.message) + "  " + DateTime.Now.ToString("HH:mm:ss"); }
+        catch (Exception ex) { SyncResultText.Text = ex.Message; }
+        LoadSettingsToUiTimeOnly(); LoadPendingAndLog(); LoadLocalBranches();
+    }
+
+    // ───────────── الخدمة والاستهلاك ─────────────
+    static string Bytes(double b) => b < 1024 ? $"{b:0} B" : b < 1048576 ? $"{b / 1024:0.0} KB" : $"{b / 1048576:0.00} MB";
+    void RenderService()
+    {
+        SvcStatus.Text = T("حالة الخدمة المركزية: ") + T(_online ? "متصلة" : "غير متصلة");
+        SvcBar.Value = 0;
+        if (_status is not JsonElement st)
+        {
+            SvcBranches.Text = ""; SvcLastSync.Text = ""; SvcUsage.Text = ""; SvcBytes.Text = "";
+            SvcNote.Text = T(_online ? "عدد الفروع والاستهلاك يظهران عند الاتصال بمفتاح صاحب الشركة." : "لا يوجد اتصال بالخادم.");
+            return;
+        }
+        SvcBranches.Text = $"{T("الفروع المتصلة")}: {Str(st, "connected")} | {T("غير المتصلة")}: {Str(st, "disconnected")}";
+        SvcLastSync.Text = T("آخر مزامنة عامة: ") + LocalTime(Str(st, "lastGeneralSync"));
+        var today = st.GetProperty("usage").GetProperty("today"); var month = st.GetProperty("usage").GetProperty("month"); var lim = st.GetProperty("limits").GetProperty("requestsPerDay").GetDouble();
+        var req = today.GetProperty("requests").GetDouble();
+        SvcUsage.Text = $"{T("طلبات اليوم")}: {req:0} / {lim:0} ({req / lim * 100:0.0}%)";
+        SvcBar.Value = Math.Min(100, req / lim * 100);
+        SvcBytes.Text = $"{T("البيانات المتبادلة هذا الشهر")}: ↑ {Bytes(month.GetProperty("bytesIn").GetDouble())}  ↓ {Bytes(month.GetProperty("bytesOut").GetDouble())}";
+        SvcNote.Text = T(Str(st, "note"));
+    }
+}

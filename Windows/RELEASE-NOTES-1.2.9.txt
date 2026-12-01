@@ -1,0 +1,9 @@
+Cashier Gold 1.2.9 — Premium UI redesign
+
+- Rebuilt the application shell around the supplied premium dashboard reference.
+- Right-side premium navigation with independent outlined buttons and gold active state.
+- Premium dark-first dashboard with KPI cards, charts, recent invoices, top products, low-stock and activity panels.
+- High-contrast light/dark resources for inputs, dropdowns, text, cards and navigation.
+- Arabic/English selector and theme toggle retained.
+- Dashboard values are read from the local database where available; empty databases show safe empty-state content.
+- Existing POS, permissions, sync and navigation logic preserved.

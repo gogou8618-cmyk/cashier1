@@ -1,0 +1,11 @@
+name = "cashier-gold-sync"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cashier-gold-sync"
+database_id = "a9bf3dae-e14f-4af8-99dd-a2bc3e9699cb"
+
+# المفتاح الرئيسي لصاحب الشركة لا يوضع هنا أبدًا. يُضاف كسر:
+#   npx wrangler secret put OWNER_KEY

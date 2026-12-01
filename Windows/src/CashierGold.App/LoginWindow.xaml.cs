@@ -1,0 +1,125 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Controls;
+using CashierGold.Infrastructure;
+using CashierGold.Core;
+
+namespace CashierGold.App;
+
+public partial class LoginWindow : Window
+{
+    public LoginWindow()
+    {
+        InitializeComponent();
+        LanguageManager.Load();
+        ThemeManager.Apply(AppSettingsStore.Load().DarkTheme);
+        LoginLanguageBox.SelectedIndex = LanguageManager.IsArabic ? 0 : 1;
+        ApplyLanguage();
+        UpdateThemeButton();
+        UserName.Focus();
+    }
+
+    void Password_KeyDown(object s, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) Login();
+    }
+
+    void Login_Click(object s, RoutedEventArgs e) => Login();
+
+    void Theme_Click(object s, RoutedEventArgs e)
+    {
+        ThemeManager.Apply(!ThemeManager.IsDark);
+        var settings = AppSettingsStore.Load();
+        settings.DarkTheme = ThemeManager.IsDark;
+        AppSettingsStore.Save(settings);
+        UpdateThemeButton();
+    }
+
+    void UpdateThemeButton()
+    {
+        LoginThemeButton.Content = new System.Windows.Controls.Image { Source = Icons.Get(ThemeManager.IsDark ? "sun" : "moon"), Width = 24, Height = 24 };
+        LoginThemeButton.ToolTip = LanguageManager.T(ThemeManager.IsDark ? "الوضع الفاتح" : "الوضع الداكن");
+    }
+
+    void Close_Click(object s, RoutedEventArgs e) => Close();
+
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2) return;
+        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
+    }
+
+    void LoginLanguage_SelectionChanged(object s, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!IsInitialized || LoginLanguageBox.SelectedItem is not ComboBoxItem item || item.Tag is not string lang) return;
+        LanguageManager.Set(lang);
+        ApplyLanguage();
+    }
+
+    void ApplyLanguage()
+    {
+        var ar = LanguageManager.IsArabic;
+        FlowDirection = LanguageManager.Direction;
+        Title = ar ? "Cashier Gold - تسجيل الدخول" : "Cashier Gold - Login";
+        LoginSubtitle.Text = ar ? "نظام إدارة المبيعات والمخازن" : "Sales & Inventory Management System";
+        LoginTitle.Text = ar ? "تسجيل الدخول" : "Sign in";
+        LoginHint.Text = ar ? "ادخل بيانات حسابك للمتابعة" : "Enter your account details to continue";
+        WelcomeText.Text = ar ? "مرحباً بك" : "Welcome";
+        SecureText.Text = ar ? "دخول آمن للنظام" : "Secure system access";
+        LoginThemeTextButton.Content = ThemeManager.IsDark ? (ar ? "الوضع الفاتح" : "Light mode") : (ar ? "الوضع الداكن" : "Dark mode");
+        UserNameLabel.Text = ar ? "اسم المستخدم" : "Username";
+        PasswordLabel.Text = ar ? "كلمة المرور" : "Password";
+        LoginButtonText.Text = ar ? "دخول إلى النظام" : "Sign in";
+        if (LoginLanguageBox.Items.Count >= 2)
+        {
+            ((ComboBoxItem)LoginLanguageBox.Items[0]).Content = ar ? "العربية" : "Arabic";
+            ((ComboBoxItem)LoginLanguageBox.Items[1]).Content = "English";
+        }
+        UserName.Tag = ar ? "أدخل اسم المستخدم" : "Enter username";
+        Password.Tag = ar ? "أدخل كلمة المرور" : "Enter password";
+        LanguageManager.ApplyToTree(this);
+        FlowDirection = LanguageManager.Direction;
+        PlaceholderService.RefreshAll(this);
+        UpdateThemeButton();
+    }
+
+    void Login()
+    {
+        ErrorText.Text = "";
+        try
+        {
+            using var db = new AppDbContext();
+            var name = UserName.Text.Trim();
+            var password = Password.Password;
+            var user = db.Users.FirstOrDefault(x => x.UserName == name && x.IsActive);
+
+            if (user == null)
+            {
+                ErrorText.Text = LanguageManager.IsArabic ? "اسم المستخدم أو كلمة المرور غير صحيحة." : "Invalid username or password.";
+                return;
+            }
+
+            if (!PasswordSecurity.Verify(password, user.PasswordHash))
+            {
+                ErrorText.Text = LanguageManager.IsArabic ? "اسم المستخدم أو كلمة المرور غير صحيحة." : "Invalid username or password.";
+                return;
+            }
+
+            if (!user.PasswordHash.StartsWith("PBKDF2$", StringComparison.OrdinalIgnoreCase))
+            {
+                user.PasswordHash = PasswordSecurity.HashPassword(password);
+                db.SaveChanges();
+            }
+
+            if (string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase))
+                user.Role = "Owner";
+
+            Session.CurrentUser = user;
+            DialogResult = true;
+        }
+        catch (Exception ex)
+        {
+            ErrorText.Text = (LanguageManager.IsArabic ? "تعذر تسجيل الدخول: " : "Unable to sign in: ") + ex.Message;
+        }
+    }
+}

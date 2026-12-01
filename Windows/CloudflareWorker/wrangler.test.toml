@@ -1,0 +1,8 @@
+name = "cashier-gold-sync-test"
+main = "src/index.js"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cashier-gold-sync-test"
+database_id = "2aa2faaa-ca3d-41a1-9f4e-1df5534ff70a"

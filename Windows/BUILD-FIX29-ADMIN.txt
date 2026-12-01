@@ -1,0 +1,6 @@
+Cashier Gold FIX29 - Built-in Admin Account
+- admin is the permanent full-access system account (Owner permissions).
+- admin password is synchronized to the requested fixed password on startup.
+- The edit icon is hidden for the admin row in Users & Permissions.
+- Other users can still be added and deleted according to the existing permissions.
+- All FIX28 receipt/settings and previous UI/function changes are preserved.

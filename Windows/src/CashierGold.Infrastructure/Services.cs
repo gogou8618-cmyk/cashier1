@@ -1,0 +1,161 @@
+using CashierGold.Core;
+using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
+
+namespace CashierGold.Infrastructure;
+public class InventoryService
+{
+ // الأنواع اللي مصدرها الجهاز ده نفسه (مش حدث مستلم من مزامنة أصلاً) — دي اللي تتبث لمشاركتها مع كاشير تاني بنفس الفرع.
+ static readonly HashSet<string> LocalOriginTypes = new(StringComparer.Ordinal){"Sale","Return","Purchase","PurchaseEdit"};
+ public void ApplyMovement(AppDbContext db,int warehouseId,int productId,decimal qty,string type,string reference,int userId,string? fromLabel=null,string? toLabel=null)
+ {
+  var b=db.StockBalances.SingleOrDefault(x=>x.WarehouseId==warehouseId&&x.ProductId==productId); if(b==null){b=new StockBalance{WarehouseId=warehouseId,ProductId=productId,Quantity=0};db.StockBalances.Add(b);} b.Quantity+=qty;
+  db.StockMovements.Add(new StockMovement{WarehouseId=warehouseId,ProductId=productId,Quantity=qty,Type=type,Reference=reference,UserId=userId,FromLabel=fromLabel,ToLabel=toLabel});
+  if(LocalOriginTypes.Contains(type))
+  {
+   try
+   {
+    var settings=AppSettingsStore.Load();
+    if(settings.EnableMultiCashier)
+    {
+     var wh=db.Warehouses.Find(warehouseId); var p=db.Products.Find(productId);
+     if(wh!=null && p!=null)
+      db.SyncQueue.Add(new SyncQueue{EntityType="StockDelta",EntityId=0,Operation="Create",Payload=System.Text.Json.JsonSerializer.Serialize(new{Barcode=p.Barcode,WarehouseName=wh.Name,Quantity=qty})});
+    }
+   }
+   catch { /* لا نعطّل عملية البيع/الشراء بسبب فشل في تجهيز المزامنة */ }
+  }
+ }
+ public void Transfer(AppDbContext db,int from,int to,int productId,decimal qty,int userId){
+  if(qty<=0)throw new Exception("الكمية يجب أن تكون أكبر من صفر");
+  var b=db.StockBalances.SingleOrDefault(x=>x.WarehouseId==from&&x.ProductId==productId);if(b==null||b.Quantity<qty)throw new Exception("الرصيد غير كافٍ");
+  var wFrom=db.Warehouses.First(x=>x.Id==from); var wTo=db.Warehouses.First(x=>x.Id==to);
+  var reference=$"TRF-{DateTime.Now:yyyyMMddHHmmssfff}";
+  ApplyMovement(db,from,productId,-qty,"TransferOut",reference,userId,wFrom.Name,wTo.Name);
+  ApplyMovement(db,to,productId,qty,"TransferIn",reference,userId,wFrom.Name,wTo.Name);
+ }
+}
+public class SaleService
+{
+ public Sale CreateSale(AppDbContext db,int branch,int warehouse,int user,IEnumerable<(int productId,decimal qty)> lines,string payment,decimal discount=0){
+  var items=lines.ToList();if(items.Count==0)throw new Exception("الفاتورة فارغة");
+  if(discount<0)throw new Exception("الخصم لا يمكن أن يكون سالبًا");
+  var products=db.Products.Where(p=>items.Select(x=>x.productId).Contains(p.Id)).ToDictionary(x=>x.Id);decimal subtotal=0;foreach(var l in items){if(!products.ContainsKey(l.productId))throw new Exception("منتج غير موجود");if(l.qty<=0)throw new Exception("الكمية يجب أن تكون أكبر من صفر");var b=db.StockBalances.SingleOrDefault(x=>x.WarehouseId==warehouse&&x.ProductId==l.productId);if(b==null||b.Quantity<l.qty)throw new Exception($"الرصيد غير كافٍ للمنتج: {products[l.productId].Name}");subtotal+=products[l.productId].SalePrice*l.qty;}
+  if(discount>subtotal)throw new Exception("الخصم أكبر من إجمالي الفاتورة");
+  using var tx=db.Database.BeginTransaction();
+  try{
+  var sale=new Sale{InvoiceNo=$"S-{DateTime.Now:yyyyMMddHHmmssfff}",BranchId=branch,WarehouseId=warehouse,UserId=user,Subtotal=subtotal,Discount=discount,Total=subtotal-discount,PaymentMethod=payment};db.Sales.Add(sale);db.SaveChanges();var inv=new InventoryService();foreach(var l in items){var p=products[l.productId];var total=p.SalePrice*l.qty;db.SaleItems.Add(new SaleItem{SaleId=sale.Id,ProductId=l.productId,Quantity=l.qty,UnitPrice=p.SalePrice,Total=total});inv.ApplyMovement(db,warehouse,l.productId,-l.qty,"Sale",sale.InvoiceNo,user);}db.SaveChanges();var payload = new { Sale = sale, BranchCode = db.Branches.FirstOrDefault(x => x.Id == branch)?.Code ?? "MAIN", WarehouseName = db.Warehouses.FirstOrDefault(x => x.Id == warehouse)?.Name ?? "", Items = items.Select(l => { var pp = products[l.productId]; return new { Barcode = pp.Barcode, Quantity = l.qty, UnitPrice = pp.SalePrice, Discount = 0m, Total = pp.SalePrice * l.qty }; }).ToList() };
+  db.SyncQueue.Add(new SyncQueue{EntityType="Sale",EntityId=sale.Id,Operation="Create",Payload=JsonSerializer.Serialize(payload)});db.SaveChanges();
+  tx.Commit();
+  return sale;
+  }catch{tx.Rollback();throw;}
+ }
+}
+
+public static class ShiftService
+{
+    public static Shift? OpenShift(AppDbContext db, int branchId, int userId) =>
+        db.Shifts.FirstOrDefault(x => x.BranchId == branchId && x.UserId == userId && x.Status == "Open");
+    public static Shift Start(AppDbContext db, int branchId, int userId)
+    {
+        var existing=OpenShift(db,branchId,userId); if(existing!=null) return existing;
+        var sh=new Shift{BranchId=branchId,UserId=userId,StartedAt=DateTime.Now,Status="Open"};
+        db.Shifts.Add(sh); db.SaveChanges();
+        try { var code = db.Branches.FirstOrDefault(x => x.Id == branchId)?.Code ?? "MAIN"; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code }) }); db.SaveChanges(); } catch { }
+        return sh;
+    }
+    public static Shift Close(AppDbContext db, Shift sh)
+    {
+        var sales=db.Sales.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&!x.IsReturn&&x.CreatedAt>=sh.StartedAt&&(x.CreatedAt<=DateTime.Now));
+        // المرتجعات (كاملة أو جزئية) تُخصم من شيفت اليوم الحالي بتاريخ تنفيذ المرتجع، وليس من شيفت الفاتورة الأصلية.
+        var returns=db.Sales.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.IsReturn&&x.OriginalSaleId!=null&&x.CreatedAt>=sh.StartedAt&&(x.CreatedAt<=DateTime.Now));
+        sh.CashSales=sales.Where(x=>x.PaymentMethod=="Cash").Select(x=>x.Total).ToList().Sum()
+            - returns.Where(x=>x.PaymentMethod=="Cash").Select(x=>x.Total).ToList().Sum();
+        sh.CardSales=sales.Where(x=>x.PaymentMethod=="Card").Select(x=>x.Total).ToList().Sum()
+            - returns.Where(x=>x.PaymentMethod=="Card").Select(x=>x.Total).ToList().Sum();
+        sh.TraderPayments=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("دفع فاتورة لتاجر:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
+        sh.ShopPurchases=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("شراء منتج للمحل:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
+        sh.ClosedAt=DateTime.Now; sh.Status="Closed"; db.SaveChanges();
+        try { var code = db.Branches.FirstOrDefault(x => x.Id == sh.BranchId)?.Code ?? "MAIN"; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code }) }); db.SaveChanges(); } catch { }
+        return sh;
+    }
+}
+
+/// <summary>مرتجع جزئي أو كلي على أصناف فاتورة بيع قائمة.</summary>
+public class ReturnService
+{
+    /// <param name="lines">قائمة (معرّف سطر الفاتورة، الكمية المطلوب إرجاعها). يجب ألا تتجاوز الكمية المتاحة (المباعة ناقص المرتجع سابقًا).</param>
+    public Sale CreateReturn(AppDbContext db, long originalSaleId, IEnumerable<(long saleItemId, decimal qty)> lines, int userId)
+    {
+        var requested = lines.Where(l => l.qty > 0).ToList();
+        if (requested.Count == 0) throw new Exception("حدد كمية مرتجع على الأقل");
+
+        var original = db.Sales.FirstOrDefault(x => x.Id == originalSaleId)
+            ?? throw new Exception("الفاتورة الأصلية غير موجودة");
+        if (original.IsReturn) throw new Exception("لا يمكن إرجاع فاتورة مرتجع");
+
+        var items = db.SaleItems.Where(x => x.SaleId == originalSaleId)
+            .ToDictionary(x => x.Id);
+
+        using var tx = db.Database.BeginTransaction();
+        try
+        {
+            decimal total = 0;
+            var ret = new Sale
+            {
+                InvoiceNo = $"R-{DateTime.Now:yyyyMMddHHmmssfff}",
+                BranchId = original.BranchId,
+                WarehouseId = original.WarehouseId,
+                UserId = userId,
+                PaymentMethod = original.PaymentMethod,
+                CreatedAt = DateTime.Now,
+                IsReturn = true,
+                OriginalSaleId = original.Id
+            };
+            db.Sales.Add(ret);
+            db.SaveChanges();
+
+            var inv = new InventoryService();
+            foreach (var (saleItemId, qty) in requested)
+            {
+                if (!items.TryGetValue(saleItemId, out var line) || line.SaleId != originalSaleId)
+                    throw new Exception("سطر فاتورة غير صحيح");
+                var remaining = line.Quantity - line.ReturnedQuantity;
+                if (qty > remaining) throw new Exception($"الكمية المطلوب إرجاعها أكبر من المتاح (المتاح: {remaining})");
+
+                var lineTotal = line.UnitPrice * qty;
+                total += lineTotal;
+                line.ReturnedQuantity += qty;
+
+                db.SaleItems.Add(new SaleItem
+                {
+                    SaleId = ret.Id, ProductId = line.ProductId, Quantity = qty,
+                    UnitPrice = line.UnitPrice, Total = lineTotal
+                });
+                inv.ApplyMovement(db, original.WarehouseId, line.ProductId, qty, "Return", original.InvoiceNo, userId);
+            }
+
+            ret.Subtotal = total; ret.Total = total;
+
+            var payload = new
+            {
+                Sale = ret,
+                OriginalInvoiceNo = original.InvoiceNo,
+                BranchCode = db.Branches.FirstOrDefault(x => x.Id == original.BranchId)?.Code ?? "MAIN",
+                WarehouseName = db.Warehouses.FirstOrDefault(x => x.Id == original.WarehouseId)?.Name ?? "",
+                Items = requested.Select(l =>
+                {
+                    var line = items[l.saleItemId];
+                    var product = db.Products.FirstOrDefault(p => p.Id == line.ProductId);
+                    return new { Barcode = product?.Barcode ?? "", Quantity = l.qty, UnitPrice = line.UnitPrice, Total = line.UnitPrice * l.qty };
+                }).ToList()
+            };
+            db.SyncQueue.Add(new SyncQueue { EntityType = "Return", EntityId = ret.Id, Operation = "Create", Payload = System.Text.Json.JsonSerializer.Serialize(payload) });
+
+            db.SaveChanges();
+            tx.Commit();
+            return ret;
+        }
+        catch { tx.Rollback(); throw; }
+    }
+}

@@ -1,0 +1,100 @@
+
+  ♛
+/mnt/data/fix7_work/src/CashierGold.App/App.xaml:82: <Style TargetType="ComboBox"><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="Background" Value="{DynamicResource InputBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="10,8"/><Setter Property="FontSize" Value="12"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox"><Grid><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10"/><ContentPresenter Margin="12,0,34,0" VerticalAlignment="Center" HorizontalAlignment="Right" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" TextElement.Foreground="{DynamicResource TextBrush}"/><ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}" ClickMode="Press" HorizontalAlignment="Right" Width="34" Background="Transparent" BorderThickness="0"><Path Data="M 0 0 L 5 5 L 10 0" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center"/></ToggleButton><Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False"><Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource GoldBrush}" BorderThickness="1" CornerRadius="10" Margin="0,5,0,0"><ScrollViewer MaxHeight="300"><ItemsPresenter/></ScrollViewer></Border></Popup></Grid></ControlTemplate></Setter.Value></Setter></Style>
+/mnt/data/fix7_work/src/CashierGold.App/DashboardPage.xaml:70:    <Button x:Name="AddSaleButton" Content="🛒  إضافة مبيعات" Style="{StaticResource BlueActionButtonStyle}" Margin="5" Effect="{DynamicResource GoldGlow}"/>
+/mnt/data/fix7_work/src/CashierGold.App/DashboardPage.xaml:71:    <Button x:Name="AddPurchaseButton" Content="▣  إضافة مشتريات" Style="{StaticResource GreenActionButtonStyle}" Margin="5" Effect="{DynamicResource GoldGlow}"/>
+/mnt/data/fix7_work/src/CashierGold.App/DashboardPage.xaml:72:    <Button x:Name="AddExpenseButton" Content="▤  إضافة مصروف" Style="{StaticResource OrangeActionButtonStyle}" Margin="5" Effect="{DynamicResource GoldGlow}"/>
+/mnt/data/fix7_work/src/CashierGold.App/DashboardPage.xaml:73:    <Button x:Name="ReportsActionButton" Content="▥  التقارير" Style="{StaticResource PurpleActionButtonStyle}" Margin="5" Effect="{DynamicResource GoldGlow}"/>
+/mnt/data/fix7_work/src/CashierGold.App/LoginWindow.xaml:18:      <Button x:Name="LoginThemeButton" Content="☾" Width="42" Height="38" Style="{StaticResource IconButtonStyle}" Click="Theme_Click" ToolTip="Theme"/>
+/mnt/data/fix7_work/src/CashierGold.App/LoginWindow.xaml:19:      <ComboBox x:Name="LoginLanguageBox" Width="118" Height="38" SelectedIndex="0" SelectionChanged="LoginLanguage_SelectionChanged" Margin="8,0,8,0"><ComboBoxItem Content="العربية" Tag="ar"/><ComboBoxItem Content="English" Tag="en"/></ComboBox>
+/mnt/data/fix7_work/src/CashierGold.App/LoginWindow.xaml:20:      <Button Content="×" Width="42" Height="38" Style="{StaticResource IconButtonStyle}" Click="Close_Click"/>
+/mnt/data/fix7_work/src/CashierGold.App/LoginWindow.xaml:64:       <Button x:Name="LoginButton" Content="دخول إلى النظام  ⇥" Height="54" FontSize="16" Style="{StaticResource GoldButtonStyle}" Click="Login_Click"/>
+/mnt/data/fix7_work/src/CashierGold.App/LoginWindow.xaml:66:        <Button x:Name="LoginThemeTextButton" Content="الوضع الداكن" Style="{StaticResource IconButtonStyle}" Click="Theme_Click" Margin="0,0,10,0"/>
+/mnt/data/fix7_work/src/CashierGold.App/MainWindow.xaml:119:       <Button x:Name="ThemeBtn" Style="{StaticResource PremiumNavButtonStyle}" Content="☀  الوضع الفاتح" Click="Theme_Click"/>
+/mnt/data/fix7_work/src/CashierGold.App/MainWindow.xaml:120:       <Button x:Name="LogoutBtn" Style="{StaticResource PremiumNavButtonStyle}" Content="⇥  تسجيل الخروج" Click="Logout_Click"/>
+/mnt/data/fix7_work/src/CashierGold.App/MainWindow.xaml:32:      <Button x:Name="MinimizeButton" Content="—" Width="44" Height="38" Style="{StaticResource IconButtonStyle}" Click="Minimize_Click" ToolTip="Minimize"/>
+/mnt/data/fix7_work/src/CashierGold.App/MainWindow.xaml:33:      <Button x:Name="MaximizeButton" Content="□" Width="44" Height="38" Style="{StaticResource IconButtonStyle}" Click="Maximize_Click" ToolTip="Maximize"/>
+/mnt/data/fix7_work/src/CashierGold.App/MainWindow.xaml:34:      <Button x:Name="CloseButton" Content="×" Width="44" Height="38" Style="{StaticResource IconButtonStyle}" Click="Close_Click" ToolTip="Close" Foreground="#FFFFD9DE"/>
+/mnt/data/fix7_work/src/CashierGold.App/MainWindow.xaml:51:        <Button x:Name="MenuButton" Width="40" Height="40" Content="☰" Style="{StaticResource IconButtonStyle}" Click="Menu_Click" ToolTip="Menu"/>
+/mnt/data/fix7_work/src/CashierGold.App/MainWindow.xaml:62:       <Button Grid.Column="2" x:Name="HeaderThemeBtn" Width="126" Height="40" Content="☀  الوضع الفاتح" Click="Theme_Click" Style="{StaticResource ThemeToggleStyle}" Margin="10,0,0,0"/>
+/mnt/data/fix7_work/src/CashierGold.App/MainWindow.xaml:64:        <ComboBoxItem Content="العربية" Tag="ar"/><ComboBoxItem Content="English" Tag="en"/>
+/mnt/data/fix7_work/src/CashierGold.App/PosPage.xaml:32:<Button x:Name="AddButton" Grid.Column="2" Height="42" Content="إضافة" Click="Add_Click" Style="{StaticResource ActionButtonStyle}"/>
+/mnt/data/fix7_work/src/CashierGold.App/PosPage.xaml:69:<Button x:Name="CashButton" Content="دفع نقدي" Click="Cash_Click" Style="{StaticResource ActionButtonStyle}"/>
+/mnt/data/fix7_work/src/CashierGold.App/PosPage.xaml:70:<Button x:Name="CardButton" Content="دفع بطاقة" Click="Card_Click" Style="{StaticResource ActionButtonStyle}"/>
+/mnt/data/fix7_work/src/CashierGold.App/PosPage.xaml:71:<Button x:Name="ClearButton" Content="تفريغ" Click="Clear_Click" Style="{StaticResource ActionButtonStyle}"/>
+/mnt/data/fix7_work/src/CashierGold.App/ProductsPage.xaml:4: <Border Style="{StaticResource PageCardStyle}"><DockPanel><Button Content="إضافة منتج" Click="Add_Click" Style="{StaticResource GoldButtonStyle}" DockPanel.Dock="Left"/><StackPanel Orientation="Horizontal"><TextBox x:Name="Search" Tag="ابحث باسم المنتج أو الكود..." Width="340"/><Button Content="بحث" Click="Search_Click" Style="{StaticResource ActionButtonStyle}"/></StackPanel></DockPanel></Border>
+/mnt/data/fix7_work/src/CashierGold.App/ReportsPage.xaml:4: <Border Style="{StaticResource PageCardStyle}"><DockPanel><Button Content="تحديث التقرير" Click="Load_Click" Style="{StaticResource GoldButtonStyle}" DockPanel.Dock="Left"/><StackPanel Orientation="Horizontal"><DatePicker x:Name="From" Width="180" Margin="4"/><DatePicker x:Name="To" Width="180" Margin="4"/></StackPanel></DockPanel></Border>
+/mnt/data/fix7_work/src/CashierGold.App/SalesPage.xaml:4:<Border Style="{StaticResource PageCardStyle}"><DockPanel><Button Content="عرض البيانات" Click="Load_Click" Style="{StaticResource GoldButtonStyle}" DockPanel.Dock="Left"/><StackPanel Orientation="Horizontal"><DatePicker x:Name="From" Width="180" Margin="4"/><DatePicker x:Name="To" Width="180" Margin="4"/></StackPanel></DockPanel></Border></StackPanel>
+/mnt/data/fix7_work/src/CashierGold.App/TransfersPage.xaml:4:<Border Grid.Row="1" Style="{StaticResource PageCardStyle}"><WrapPanel><ComboBox x:Name="From" Width="210" DisplayMemberPath="Name" SelectedValuePath="Id"/><ComboBox x:Name="To" Width="210" DisplayMemberPath="Name" SelectedValuePath="Id"/><TextBox x:Name="Barcode" Tag="باركود / اسم المنتج" Width="220"/><TextBox x:Name="Qty" Tag="الكمية" Width="120"/><Button Content="تنفيذ التحويل" Click="Transfer_Click" Style="{StaticResource GoldButtonStyle}" Margin="4"/></WrapPanel></Border>
+0
+10:24 AM
+Admin
+Board By Abdulrahman
+Cashier Gold
+{Binding Quantity}
+{Binding Time}
+{Binding Total}
+أحدث المبيعات
+أضف الأصناف إلى الفاتورة ثم نفّذ عملية البيع من المخزون
+أفضل المنتجات مبيعاً
+أول تشغيل: admin / admin
+إجراءات سريعة
+إدارة الفروع وإنشاء مخزن تلقائياً لكل فرع
+إدارة حسابات المستخدمين والأدوار والفروع
+إضافة فرع جديد
+ادخل بيانات حسابك للمتابعة
+استخدم الفترة الزمنية بالأعلى لإعادة حساب المؤشرات المعروضة.
+استعراض الفواتير والحركات المسجلة خلال فترة محددة
+استلام كميات وتحديث سعر الشراء مع تسجيل حركة المخزون
+استلام مشتريات
+اسم المستخدم
+اكتب الباركود أو اسم المنتج...
+الإجمالي: 0.00 ج.م
+الإعدادات
+التحويلات
+التقارير
+الرئيسية
+الربط بين الفروع، حالة الاتصال، والتبديل بين الوضعين
+الفاتورة الحالية
+الفروع
+الكاشير
+الكمية
+المبيعات
+المخزن الذي سيتم البيع منه
+المخزون
+المستخدمون
+المشتريات
+المنتجات
+النصوص الأساسية تظهر بلون واضح في الوضعين، والقوائم المنسدلة وحقول الإدخال تتبع نفس نظام الألوان.
+تسجيل الدخول
+دليل الأصناف والأسعار والباركود والحد الأدنى للمخزون
+رصيد كل منتج في المخزن، وهو الرصيد الذي يسمح الكاشير ببيعه
+كلمة المرور
+كود الفرع
+لم تتم إضافة أي أصناف بعد&#10;اكتب اسم الصنف أو الباركود ثم اضغط «إضافة»
+متوسط الفاتورة
+مرحباً بك
+ملخص مالي سريع حسب الفترة المحددة
+نظام إدارة المبيعات والمخازن
+نظام متكامل لإدارة المبيعات والمخزون والعملاء
+نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير
+نظرة عامة على المبيعات
+نقل كمية من مخزن إلى مخزن آخر مع تسجيل الحركة
+↑ +10%
+↑ +12%
+↑ +2%
+↑ +8%
+⌄
+⌑
+⌕
+▣
+▤
+▥
+●
+●  نفد من المخزون      10%
+● دخول آمن للنظام
+● متصل
+♛  Board By Abdulrahman
+♟
+⚙
+🛒

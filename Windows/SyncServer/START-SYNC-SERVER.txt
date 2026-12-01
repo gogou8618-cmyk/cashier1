@@ -1,0 +1,24 @@
+Cashier Gold Sync Server — FIX30
+
+LOCAL TEST:
+  dotnet run --project SyncServer/CashierGold.SyncServer.csproj --urls http://0.0.0.0:5080
+
+PRODUCTION:
+  - Prefer a VPS/Cloud Server.
+  - Use HTTPS/reverse proxy.
+  - Change Company:Code and Security:SyncKey in SyncServer/appsettings.json.
+  - For production database set Database:Provider = sqlserver and provide Database:ConnectionStrings:Default.
+  - Do not expose SQL Server directly to the internet; only expose the API.
+
+CLIENT SETTINGS:
+  Server URL: https://YOUR-DOMAIN
+  Company Code: same as Company:Code
+  Sync Key: same as Security:SyncKey
+  Branch Code: e.g. MAIN / BR-002
+
+HEALTH:
+  GET /health
+
+SYNC:
+  POST /api/sync/push
+  GET  /api/sync/pull?afterId=0&branchCode=MAIN

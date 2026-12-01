@@ -1,0 +1,6 @@
+FIX16 build correction
+
+Fixed App.xaml MC3011: PasswordBox does not expose TextAlignmentProperty.
+The PasswordBox placeholder template no longer TemplateBinds TextAlignment from PasswordBox.
+The previous PlaceholderService CS0136 fix was preserved.
+No application logic or data-layer changes were made.

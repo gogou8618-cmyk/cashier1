@@ -1,0 +1,18 @@
+Cashier Gold FIX48 MEGA backup test source — patched review candidate
+
+Provider: MegaApiClient NuGet 1.10.5 (MEGAcmd is not required).
+Target folder: CashierGold-Backups-Test.
+Configuration: CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD, CASHIERGOLD_BACKUP_KEY, optional CASHIERGOLD_PROFILE.
+
+Changes in this package revision:
+- Fixed the encrypted upload staging filename so MegaApiClient's remote filename ends in .cgba; restore and retention use the same extension.
+- Made automatic upload success update mega-last-upload.txt, including uploads done by retry/shift-close paths.
+- Loaded persisted backup preferences on page open and made local-auto/cloud-auto/schedule choices affect the automatic backup paths.
+- Kept failed manual upload requests queued for retry when credentials or connectivity are not currently available.
+- Shift close requests a fresh validated local snapshot; it will not upload an old snapshot if snapshot creation fails.
+- Corrected MEGA UI/documentation text left over from Cloudflare Worker instructions.
+- Disabled the unmetered-network checkbox because this test build does not yet implement reliable metered-network detection.
+
+Safety: local backups remain in place; cloud uploads are AES-256-GCM encrypted and downloaded for SHA-256 verification before retention pruning. Two verified cloud backups are retained per profile.
+
+Verification status: static source checks only. The environment has no .NET SDK, so compilation and real MEGA upload/restore tests remain required. Do not use this package as a production release until those tests pass.

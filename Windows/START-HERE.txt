@@ -1,0 +1,30 @@
+Cashier Gold FIX48 — MEGA Backup Test Source
+===========================================
+
+IMPORTANT: This is a source-only test package, not a ready-to-install production release. The Windows WPF application has not been compiled or end-to-end tested in this environment.
+
+Build the test app:
+1. Extract the ZIP to a normal folder.
+2. Install the .NET 8 SDK on Windows.
+3. Run BUILD-FIX48-MEGA-TEST.bat.
+4. The published test app is written to publish\FIX48_MEGA_TEST.
+
+MEGA backup setup:
+- This source uses the .NET MegaApiClient package directly. MEGAcmd / mega-version is not required.
+- Run CONFIGURE-MEGA-TEST.bat to configure MEGA credentials and generate an encryption key if one does not already exist. It stores the password in the current Windows user environment, so use a dedicated test MEGA account on a non-shared Windows account.
+- CASHIERGOLD_BACKUP_KEY must be Base64 of exactly 32 random bytes. Keep a separate secure copy of the key; losing it makes encrypted cloud backups unrecoverable.
+- CASHIERGOLD_PROFILE is optional. Leave it unset for MAIN; use BR002 for the isolated second test profile.
+- Do not send credentials or the encryption key in chat or place them in the source/ZIP.
+
+Test sequence:
+1. Use only a disposable test profile/database.
+2. Sign in as the existing authorized system user `gold` or an Owner/Admin account.
+3. Create a local backup and confirm CashierGold_Current.zip exists.
+4. Upload to MEGA and confirm a .cgba file appears under CashierGold-Backups-Test.
+5. Upload another backup and verify that no more than two verified cloud backups remain for that profile.
+6. Test cloud restore only into the disposable test profile and verify the app starts and the restored database passes integrity checks.
+
+Known limitations:
+- Build and live MEGA upload/download/restore tests are still required on Windows.
+- The metered-network checkbox is disabled because reliable metered-network detection is not implemented in this test source.
+- Do not use this package for production sales until the build and restore drill pass.

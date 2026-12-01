@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Application xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="CashierGold.Mobile.App">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Resources/Styles.xaml" /></ResourceDictionary.MergedDictionaries>
+            <Color x:Key="Bg">#020F1F</Color>
+            <Color x:Key="Card">#071B31</Color>
+            <Color x:Key="Card2">#0A2440</Color>
+            <Color x:Key="Border">#174A7A</Color>
+            <Color x:Key="Text">#F5F8FF</Color>
+            <Color x:Key="Muted">#8EA7C2</Color>
+            <Color x:Key="Gold">#F6B72E</Color>
+            <Color x:Key="Blue">#2EA3FF</Color>
+            <Color x:Key="Green">#23D18B</Color>
+            <Style TargetType="Label">
+                <Setter Property="TextColor" Value="{StaticResource Text}" />
+            </Style>
+            <Style TargetType="Entry">
+                <Setter Property="TextColor" Value="{StaticResource Text}" />
+                <Setter Property="PlaceholderColor" Value="#6F8AA7" />
+                <Setter Property="BackgroundColor" Value="#06172A" />
+                <Setter Property="HeightRequest" Value="50" />
+                <Setter Property="Margin" Value="0,6" />
+            </Style>
+            <Style TargetType="Button">
+                <Setter Property="TextColor" Value="{StaticResource Text}" />
+                <Setter Property="BackgroundColor" Value="{StaticResource Card2}" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="HeightRequest" Value="48" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

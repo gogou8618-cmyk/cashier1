@@ -1,0 +1,11 @@
+Cashier Gold 1.2.6
+
+- Cashier page starts with an empty added-items panel.
+- Added items appear in the large right-hand panel.
+- Selecting an item in the right panel and pressing Delete removes it from the current invoice.
+- The left panel remains the current invoice view.
+- Added light placeholder text for cashier input fields.
+- Improved light/dark theme readability for DataGrid rows, selected cells, and ComboBox items.
+- Existing transparent Cashier Gold CG + crown logo assets are preserved.
+
+Build on Windows with .NET 8 SDK using BUILD-FINAL-SETUP.bat.

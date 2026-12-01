@@ -1,0 +1,6 @@
+Cashier Gold 1.2.0 - Official Branding
+
+- Application icon: src/CashierGold.App/Assets/cashier-gold.ico
+- In-app logo: src/CashierGold.App/Assets/cashier-gold-logo.png
+- The supplied CG crown logo is used for the Windows application icon, login screen, and main sidebar branding.
+- Light and dark themes use the same brand mark with theme-safe colors.

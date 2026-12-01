@@ -1,0 +1,17 @@
+Cashier Gold UI 1.3.1 Premium
+
+Applied across the WPF application:
+- Consistent premium dark/light visual system across pages.
+- Right-side navigation remains on the right in Arabic and English.
+- Gold active navigation state with individual bordered buttons.
+- Clear text colors in dark and light themes.
+- Readable ComboBox drop-downs and input text in both themes.
+- Unified cards, tables, controls, spacing, shadows, and gold accent buttons.
+- Premium login screen matching the approved concept.
+- High-resolution multi-size Windows icon generated from the approved CG logo.
+- Dashboard cards/charts updated to use shared theme resources.
+- Existing cashier behavior preserved, including empty start, add by Enter, selection/Delete, and double-click quantity editing.
+- Arabic/English language selector remains in the header.
+
+Build note:
+This package was edited and XML-validated in the available environment. A Windows/.NET 8 build was not run here because the current environment does not contain the dotnet CLI. Use BUILD-FINAL-SETUP.bat on Windows to build the installer.

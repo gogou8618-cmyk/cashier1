@@ -1,0 +1,11 @@
+Cashier Gold 1.2.8 — UI polish release
+
+- Sidebar redesigned as independent outlined navigation buttons.
+- Active section is clearly highlighted in gold.
+- Improved dark/light theme contrast for text, inputs and ComboBox items.
+- Improved text input caret/selection visibility and placeholders.
+- Cleaner transparent CG + crown branding asset and refreshed application icon.
+- Header language selector and theme control retained.
+- Existing POS, permissions, sync and navigation logic preserved.
+
+Build note: this package contains the source/build scripts. Build the Setup.exe on Windows with .NET 8 SDK using BUILD-FINAL-SETUP.bat.

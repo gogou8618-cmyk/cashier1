@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="CashierGold.Mobile.DashboardPage"
+             FlowDirection="RightToLeft"
+             BackgroundColor="{StaticResource Bg}"
+             Title="لوحة التحكم">
+    <Grid RowDefinitions="Auto,*">
+        <Grid Padding="18,14" ColumnDefinitions="*,Auto" BackgroundColor="#04162A">
+            <VerticalStackLayout>
+                <Label Text="لوحة التحكم" FontSize="25" FontAttributes="Bold" />
+                <Label x:Name="Welcome" Text="نظرة عامة على نشاط متجرك" TextColor="{StaticResource Muted}" FontSize="12" />
+            </VerticalStackLayout>
+            <Button Grid.Column="1" Text="تحديث" Clicked="Refresh_Clicked" WidthRequest="90" />
+        </Grid>
+        <ScrollView Grid.Row="1">
+            <VerticalStackLayout Padding="14" Spacing="12">
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto">
+                    <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource KpiStyle}" BackgroundColor="#063A35"><VerticalStackLayout><Label Text="إجمالي المبيعات" TextColor="#9BEED3"/><Label x:Name="Sales" Text="0.00" FontSize="25" FontAttributes="Bold"/><Label Text="اليوم" TextColor="{StaticResource Muted}" FontSize="11"/></VerticalStackLayout></Border>
+                    <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource KpiStyle}" BackgroundColor="#082E59"><VerticalStackLayout><Label Text="عدد الفواتير" TextColor="#A8D4FF"/><Label x:Name="Invoices" Text="0" FontSize="25" FontAttributes="Bold"/><Label Text="اليوم" TextColor="{StaticResource Muted}" FontSize="11"/></VerticalStackLayout></Border>
+                    <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource KpiStyle}" BackgroundColor="#18104B"><VerticalStackLayout><Label Text="عدد المنتجات" TextColor="#C9B9FF"/><Label x:Name="Products" Text="0" FontSize="25" FontAttributes="Bold"/><Label Text="أصناف نشطة" TextColor="{StaticResource Muted}" FontSize="11"/></VerticalStackLayout></Border>
+                    <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource KpiStyle}" BackgroundColor="#3A2410"><VerticalStackLayout><Label Text="صافي المبيعات" TextColor="#FFD18B"/><Label x:Name="NetSales" Text="0.00" FontSize="25" FontAttributes="Bold"/><Label Text="إجمالي البيانات" TextColor="{StaticResource Muted}" FontSize="11"/></VerticalStackLayout></Border>
+                    <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource KpiStyle}" BackgroundColor="#073D46"><VerticalStackLayout><Label Text="قيمة المخزون" TextColor="#A5FFFF"/><Label x:Name="StockValue" Text="غير متاح" FontSize="22" FontAttributes="Bold"/><Label Text="حتى تفعيل مزامنة المخزون" TextColor="{StaticResource Muted}" FontSize="10"/></VerticalStackLayout></Border>
+                    <Border Grid.Row="2" Grid.Column="1" Style="{StaticResource KpiStyle}" BackgroundColor="#102C51"><VerticalStackLayout><Label Text="العملاء" TextColor="#B7D8FF"/><Label x:Name="Customers" Text="غير متاح" FontSize="22" FontAttributes="Bold"/><Label Text="حسب API" TextColor="{StaticResource Muted}" FontSize="10"/></VerticalStackLayout></Border>
+                </Grid>
+
+                <Border Style="{StaticResource CardStyle}"><VerticalStackLayout><Label Text="المبيعات خلال 7 أيام" FontSize="18" FontAttributes="Bold"/><Grid x:Name="Chart" HeightRequest="180" Margin="0,10"/></VerticalStackLayout></Border>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <Border Grid.Column="0" Style="{StaticResource CardStyle}"><VerticalStackLayout><Label Text="أحدث الفواتير" FontSize="18" FontAttributes="Bold"/><CollectionView x:Name="RecentList" HeightRequest="300"><CollectionView.ItemTemplate><DataTemplate><Grid Padding="7" ColumnDefinitions="*,Auto"><VerticalStackLayout><Label Text="{Binding Invoice}" FontAttributes="Bold"/><Label Text="{Binding Time}" TextColor="{StaticResource Muted}" FontSize="11"/></VerticalStackLayout><Label Grid.Column="1" Text="{Binding Total,StringFormat='{0:N2}'}" TextColor="{StaticResource Gold}" FontAttributes="Bold" VerticalOptions="Center"/></Grid></DataTemplate></CollectionView.ItemTemplate></CollectionView></VerticalStackLayout></Border>
+                    <Border Grid.Column="1" Style="{StaticResource CardStyle}"><VerticalStackLayout><Label Text="أفضل المنتجات" FontSize="18" FontAttributes="Bold"/><CollectionView x:Name="TopList" HeightRequest="300"><CollectionView.ItemTemplate><DataTemplate><Grid Padding="7" ColumnDefinitions="*,Auto"><VerticalStackLayout><Label Text="{Binding Name}" FontAttributes="Bold"/><Label Text="{Binding Barcode}" TextColor="{StaticResource Muted}" FontSize="10"/></VerticalStackLayout><Label Grid.Column="1" Text="{Binding Quantity,StringFormat='{0:N0}'}" TextColor="{StaticResource Blue}" FontAttributes="Bold" VerticalOptions="Center"/></Grid></DataTemplate></CollectionView.ItemTemplate></CollectionView></VerticalStackLayout></Border>
+                </Grid>
+                <Label Text="Cashier Gold • Mobile" TextColor="{StaticResource Muted}" HorizontalTextAlignment="Center" Margin="0,10,0,20" />
+            </VerticalStackLayout>
+        </ScrollView>
+    </Grid>
+</ContentPage>

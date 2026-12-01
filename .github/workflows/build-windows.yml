@@ -1,0 +1,40 @@
+name: Build Cashier Gold Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build Cashier Gold Windows Installer & Portable App
+        shell: pwsh
+        run: |
+          ./Windows/scripts/Build-CashierGold-Setup.ps1
+
+      - name: Upload Cashier Gold Windows Setup (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cashier Gold Windows Setup
+          path: Windows/installer/output/CashierGold-Setup-*.exe
+          if-no-files-found: error
+
+      - name: Upload Cashier Gold Windows Portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cashier Gold Windows Portable
+          path: Windows/publish/win-x64
+          if-no-files-found: error

@@ -1,0 +1,2 @@
+
+Cashier Gold 1.2.7 — cashier UX, quantity editing, language selector, theme contrast, and clean multi-resolution icon update.

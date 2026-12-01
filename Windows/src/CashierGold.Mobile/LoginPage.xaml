@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="CashierGold.Mobile.LoginPage"
+             FlowDirection="RightToLeft"
+             BackgroundColor="{StaticResource Bg}"
+             NavigationPage.HasNavigationBar="False">
+    <ScrollView>
+        <Grid Padding="22" MinimumHeightRequest="760">
+            <Border Stroke="{StaticResource Border}" StrokeThickness="1" BackgroundColor="#06172A" StrokeShape="RoundRectangle 24" Padding="22" VerticalOptions="Center">
+                <VerticalStackLayout Spacing="8">
+                    <Image Source="cashier_gold_logo.png" HeightRequest="125" Aspect="AspectFit" />
+                    <Label Text="Cashier Gold" FontSize="30" FontAttributes="Bold" HorizontalTextAlignment="Center" FlowDirection="LeftToRight" />
+                    <Label Text="نظام إدارة المبيعات والمخازن" TextColor="{StaticResource Muted}" HorizontalTextAlignment="Center" />
+                    <BoxView HeightRequest="1" Color="{StaticResource Border}" Margin="0,8,0,12" />
+                    <Label Text="عنوان الخادم" FontAttributes="Bold" />
+                    <Entry x:Name="ServerEntry" Text="http://10.0.2.2:5080" Placeholder="http://SERVER-IP:5080" FlowDirection="LeftToRight" />
+                    <Label Text="اسم المستخدم" FontAttributes="Bold" />
+                    <Entry x:Name="UserEntry" Text="admin" Placeholder="أدخل اسم المستخدم" FlowDirection="LeftToRight" />
+                    <Label Text="كلمة المرور" FontAttributes="Bold" />
+                    <Entry x:Name="PasswordEntry" Text="admin" IsPassword="True" Placeholder="أدخل كلمة المرور" FlowDirection="LeftToRight" />
+                    <Label Text="كود الفرع" FontAttributes="Bold" />
+                    <Entry x:Name="BranchEntry" Text="MAIN" Placeholder="MAIN" FlowDirection="LeftToRight" />
+                    <Button Text="دخول إلى النظام  →" BackgroundColor="{StaticResource Gold}" TextColor="#17100A" FontAttributes="Bold" Clicked="Login_Clicked" Margin="0,14,0,0" />
+                    <Label x:Name="StatusLabel" Text="" TextColor="#FFB4B4" HorizontalTextAlignment="Center" Margin="0,5" />
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+    </ScrollView>
+</ContentPage>

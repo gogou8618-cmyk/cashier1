@@ -1,0 +1,10 @@
+Cashier Gold FIX27 BUILD7 requested changes:
+- Purchase/sale price fields in ProductEditor are blank for new products and show placeholders, not zero values.
+- Main toolbar global search removed.
+- Close button is a colored red square with X.
+- Shift actions are a hover submenu on Cashier page, with Yes/No confirmation for start and close.
+- F5 = cash payment, F8 = card payment.
+- Weighted barcode sales: last 3 digits are grams; quantity is grams/1000 kg, including base codes ending in 000.
+- Shift timestamps display 12-hour AM/PM.
+- Sales shift report is a professional dialog with organized totals and percentage comparison against the latest prior sales day for the same user.
+- Edit/delete actions use standalone colored emoji glyphs (no button box).

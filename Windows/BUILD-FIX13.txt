@@ -1,0 +1,7 @@
+Cashier Gold FIX13
+
+Fixed the actual fatal build error in PlaceholderService.cs (CS0136):
+- Renamed switch-expression pattern variables tb/pb to textBox/passwordBox.
+- No UI/layout/business-logic changes in this fix.
+
+This fix is based directly on the FIX12 build log supplied by the user.

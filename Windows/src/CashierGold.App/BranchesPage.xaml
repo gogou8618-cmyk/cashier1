@@ -1,0 +1,143 @@
+<Page x:Class="CashierGold.App.BranchesPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:CashierGold.App" FlowDirection="RightToLeft">
+<ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+ <Grid Margin="0,0,0,16">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <StackPanel><TextBlock Text="ربط الفروع" FontSize="30" FontWeight="Bold"/><TextBlock Text="إدارة المزامنة بين فروع الشركة" Foreground="{DynamicResource MutedTextBrush}" Margin="0,5,0,0"/></StackPanel>
+  <Button x:Name="SaveBtn" Grid.Column="1" Click="SaveSettings_Click" Style="{StaticResource GoldButtonStyle}" VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon check}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="حفظ الإعدادات" VerticalAlignment="Center"/></StackPanel></Button>
+ </Grid>
+
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+  <Border Grid.Column="0" Style="{StaticResource PageCardStyle}" Margin="0,0,0,14"><StackPanel>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="إعدادات الاتصال بالخادم" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"/>
+    <Border x:Name="ConnBadge" Grid.Column="1" Margin="10,0,0,0" HorizontalAlignment="Right" CornerRadius="10" Padding="10,3" Background="#33888888"><StackPanel Orientation="Horizontal"><Ellipse x:Name="ConnLed" Width="10" Height="10" Fill="#9CA3AF" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock x:Name="ConnBadgeText" Text="غير مختبر" FontSize="12" VerticalAlignment="Center"/></StackPanel></Border></Grid>
+   <TextBlock Text="عنوان الخادم (API Endpoint)" Margin="0,10,0,0"/>
+   <TextBox x:Name="ServerUrlBox" Tag="https://...workers.dev" FlowDirection="LeftToRight"/>
+   <TextBlock Text="مفتاح الاتصال" Margin="0,8,0,0"/>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <PasswordBox x:Name="KeyBox" FlowDirection="LeftToRight"/>
+    <TextBox x:Name="KeyPlain" Visibility="Collapsed" FlowDirection="LeftToRight"/>
+    <ToggleButton x:Name="ShowKeyBtn" Style="{StaticResource SoftToggleStyle}" Grid.Column="1" Content="{local:Ico eye}" Width="38" Margin="6,0,0,0" Checked="ShowKey_Changed" Unchecked="ShowKey_Changed" ToolTip="إظهار / إخفاء المفتاح"/></Grid>
+   <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <StackPanel Margin="0,0,6,0"><TextBlock Text="مهلة الاتصال"/><ComboBox x:Name="TimeoutCombo"><ComboBoxItem Tag="5" Content="5 ثوانٍ"/><ComboBoxItem Tag="8" Content="8 ثوانٍ"/><ComboBoxItem Tag="15" Content="15 ثانية"/><ComboBoxItem Tag="30" Content="30 ثانية"/><ComboBoxItem Tag="60" Content="60 ثانية"/></ComboBox></StackPanel>
+    <StackPanel Grid.Column="1" Margin="6,0,0,0"><TextBlock Text="محاولات إعادة الاتصال"/><ComboBox x:Name="RetryCombo"><ComboBoxItem Tag="0" Content="بدون إعادة"/><ComboBoxItem Tag="1" Content="1"/><ComboBoxItem Tag="2" Content="2"/><ComboBoxItem Tag="3" Content="3"/><ComboBoxItem Tag="5" Content="5"/></ComboBox></StackPanel></Grid>
+   <Button x:Name="TestBtn" Click="Test_Click" Style="{StaticResource GoldButtonStyle}" Margin="0,10,0,0" HorizontalAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon wifi}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="اختبار الاتصال" VerticalAlignment="Center"/></StackPanel></Button>
+   <TextBlock x:Name="ConnMessage" TextWrapping="Wrap" Margin="0,8,0,0"/>
+   <TextBlock x:Name="LastOkText" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+  </StackPanel></Border>
+
+  <Border Grid.Column="1" Style="{StaticResource PageCardStyle}" Margin="8,0,8,14"><StackPanel>
+   <TextBlock Text="إعدادات المزامنة" FontSize="17" FontWeight="Bold"/>
+   <CheckBox x:Name="AutoCheck" Content="المزامنة التلقائية" Margin="0,12,0,0" Foreground="{DynamicResource TextBrush}"/>
+   <TextBlock Text="تكرار المزامنة" Margin="0,8,0,0"/>
+   <ComboBox x:Name="IntervalCombo"><ComboBoxItem Tag="1" Content="كل دقيقة"/><ComboBoxItem Tag="5" Content="كل 5 دقائق"/><ComboBoxItem Tag="15" Content="كل 15 دقيقة"/><ComboBoxItem Tag="30" Content="كل 30 دقيقة"/><ComboBoxItem Tag="60" Content="كل ساعة"/></ComboBox>
+   <CheckBox x:Name="StartupCheck" Content="مزامنة عند بدء التشغيل" Margin="0,10,0,0" Foreground="{DynamicResource TextBrush}"/>
+   <CheckBox x:Name="CloseCheck" Content="مزامنة عند إغلاق البرنامج" Margin="0,8,0,0" Foreground="{DynamicResource TextBrush}"/>
+   <CheckBox x:Name="NotifyCheck" Content="إشعارات حالة المزامنة (شريط الحالة)" Margin="0,8,0,0" Foreground="{DynamicResource TextBrush}"/>
+   <Button x:Name="SyncNowBtn" Click="SyncNow_Click" Style="{StaticResource GoldButtonStyle}" Margin="0,12,0,0" HorizontalAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="مزامنة فورية" VerticalAlignment="Center"/></StackPanel></Button>
+   <TextBlock x:Name="PendingText" Margin="0,8,0,0" TextWrapping="Wrap"/>
+   <TextBlock x:Name="SyncResultText" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+  </StackPanel></Border>
+
+  <Border Grid.Column="2" Style="{StaticResource PageCardStyle}" Margin="0,0,0,14"><StackPanel>
+   <TextBlock Text="البيانات المشتركة بين الفروع" FontSize="17" FontWeight="Bold"/>
+   <Grid Margin="0,12,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="كتالوج المنتجات" TextWrapping="Wrap"/></Grid>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="الباركود" TextWrapping="Wrap"/></Grid>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="أسماء المنتجات" TextWrapping="Wrap"/></Grid>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon cross}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="تصنيفات المنتجات — غير مدعوم بعد" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}"/></Grid>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="أسعار البيع الموحدة" TextWrapping="Wrap"/></Grid>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="المنتجات الجديدة" TextWrapping="Wrap"/></Grid>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="تعديلات المنتجات" TextWrapping="Wrap"/></Grid>
+   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="سجل تغييرات الأسعار (على الخادم)" TextWrapping="Wrap"/></Grid>
+   <Border Background="#22C9A24D" CornerRadius="8" Padding="10" Margin="0,12,0,0"><TextBlock Text="تعديل أسعار البيع الموحدة واعتماد المنتجات الجديدة — متاح فقط لصاحب الشركة. أي تعديل من فرع يبقى معلقًا حتى يعتمده المالك." TextWrapping="Wrap" FontSize="12"/></Border>
+  </StackPanel></Border>
+ </Grid>
+
+ <Border Style="{StaticResource PageCardStyle}"><StackPanel>
+  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <TextBlock Text="الفروع المرتبطة" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/>
+   <TextBox x:Name="SearchBox" Grid.Column="1" Tag="ابحث عن فرع..." Margin="16,0,16,0" TextChanged="Search_Changed"/>
+   <Button x:Name="AddBranchBtn" Grid.Column="2" Click="AddBranch_Click" Style="{StaticResource GoldButtonStyle}"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon plus}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="إضافة فرع جديد" VerticalAlignment="Center"/></StackPanel></Button></Grid>
+  <DataGrid x:Name="BranchGrid" AutoGenerateColumns="False" IsReadOnly="True" MinHeight="170" Margin="0,10,0,0" CanUserAddRows="False">
+   <DataGrid.Columns>
+    <DataGridTextColumn Header="اسم الفرع" Binding="{Binding Name}" Width="*"/>
+    <DataGridTextColumn Header="الكود" Binding="{Binding Code}" Width="90"/>
+    <DataGridTemplateColumn Header="حالة الاتصال" Width="150"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0"><Ellipse Width="11" Height="11" Fill="{Binding Led}" Margin="0,0,7,0" VerticalAlignment="Center"/><TextBlock Text="{Binding State}" VerticalAlignment="Center"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+    <DataGridTextColumn Header="آخر مزامنة" Binding="{Binding LastSync}" Width="160"/>
+    <DataGridTextColumn Header="البيانات" Binding="{Binding Data}" Width="200"/>
+    <DataGridTemplateColumn Header="الإجراءات" Width="220"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+     <StackPanel Orientation="Horizontal">
+      <Button Style="{StaticResource SoftButtonStyle}" Tag="{Binding Code}" IsEnabled="{Binding CanSync}" ToolTip="{Binding SyncTip}" Click="RowSync_Click" Margin="2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="مزامنة الآن" VerticalAlignment="Center"/></StackPanel></Button>
+      <Button Style="{StaticResource SoftButtonStyle}" Tag="{Binding Code}" IsEnabled="{Binding CanEdit}" Click="RowEdit_Click" Margin="2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon gear}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="إعدادات" VerticalAlignment="Center"/></StackPanel></Button>
+     </StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+   </DataGrid.Columns></DataGrid>
+  <TextBlock x:Name="BranchNote" Foreground="{DynamicResource MutedTextBrush}" Margin="0,6,0,0" TextWrapping="Wrap" FontSize="12"/>
+ </StackPanel></Border>
+
+ <Border Style="{StaticResource PageCardStyle}"><StackPanel>
+  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="طلبات اعتماد الأسعار والمنتجات الجديدة" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/><Button Grid.Column="1" Style="{StaticResource SoftButtonStyle}" Click="RefreshServer_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="تحديث" VerticalAlignment="Center"/></StackPanel></Button></Grid>
+  <DataGrid x:Name="PriceGrid" AutoGenerateColumns="False" IsReadOnly="True" MinHeight="90" Margin="0,10,0,0" CanUserAddRows="False">
+   <DataGrid.Columns>
+    <DataGridTextColumn Header="الباركود" Binding="{Binding Barcode}" Width="140"/>
+    <DataGridTextColumn Header="المنتج" Binding="{Binding Name}" Width="*"/>
+    <DataGridTextColumn Header="السعر المعتمد" Binding="{Binding OldPrice}" Width="110"/>
+    <DataGridTextColumn Header="السعر المطلوب" Binding="{Binding NewPrice}" Width="110"/>
+    <DataGridTextColumn Header="الفرع" Binding="{Binding Branch}" Width="90"/>
+    <DataGridTemplateColumn Header="القرار" Width="190"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+     <StackPanel Orientation="Horizontal"><Button Style="{StaticResource SoftButtonStyle}" Tag="{Binding Id}" Click="Approve_Click" Margin="2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon check}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="اعتماد" VerticalAlignment="Center"/></StackPanel></Button><Button Style="{StaticResource SoftButtonStyle}" Tag="{Binding Id}" Click="Reject_Click" Margin="2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon cross}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="رفض" VerticalAlignment="Center"/></StackPanel></Button></StackPanel>
+    </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+   </DataGrid.Columns></DataGrid>
+  <TextBlock x:Name="PriceNote" Foreground="{DynamicResource MutedTextBrush}" Margin="0,6,0,0" TextWrapping="Wrap" FontSize="12"/>
+ </StackPanel></Border>
+
+ <Border Style="{StaticResource PageCardStyle}"><StackPanel>
+  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="العناصر المنتظرة للمزامنة" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"/><Button Grid.Column="1" Style="{StaticResource SoftButtonStyle}" Click="RefreshLog_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="تحديث" VerticalAlignment="Center"/></StackPanel></Button></Grid>
+  <DataGrid x:Name="PendingGrid" AutoGenerateColumns="False" IsReadOnly="True" MinHeight="70" MaxHeight="160" Margin="0,10,0,0" CanUserAddRows="False">
+   <DataGrid.Columns>
+    <DataGridTextColumn Header="نوع البيانات" Binding="{Binding Type}" Width="*"/>
+    <DataGridTextColumn Header="العدد" Binding="{Binding Count}" Width="100"/>
+    <DataGridTextColumn Header="أقدم عملية" Binding="{Binding Oldest}" Width="180"/>
+   </DataGrid.Columns></DataGrid>
+  <TextBlock Text="العناصر التي فشلت تبقى هنا وتُعاد تلقائيًا في المزامنة التالية، أو يدويًا بزر إعادة المحاولة." Foreground="{DynamicResource MutedTextBrush}" FontSize="12" Margin="0,6,0,0"/>
+ </StackPanel></Border>
+
+ <Border Style="{StaticResource PageCardStyle}"><StackPanel>
+  <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <TextBlock Text="سجل المزامنة والأخطاء" FontSize="18" FontWeight="Bold"/>
+   <Button Style="{StaticResource SoftButtonStyle}" Grid.Column="1" Click="RetryFailed_Click" Margin="4,0"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="إعادة محاولة الفاشل" VerticalAlignment="Center"/></StackPanel></Button>
+   <Button Style="{StaticResource SoftButtonStyle}" Grid.Column="2" Click="RefreshLog_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="تحديث" VerticalAlignment="Center"/></StackPanel></Button></Grid>
+  <DataGrid x:Name="LogGrid" AutoGenerateColumns="False" IsReadOnly="True" MinHeight="180" MaxHeight="340" Margin="0,10,0,0" CanUserAddRows="False">
+   <DataGrid.Columns>
+    <DataGridTextColumn Header="التاريخ والوقت" Binding="{Binding Time}" Width="160"/>
+    <DataGridTextColumn Header="الفرع" Binding="{Binding Branch}" Width="90"/>
+    <DataGridTextColumn Header="العملية" Binding="{Binding DirectionText}" Width="90"/>
+    <DataGridTextColumn Header="نوع البيانات" Binding="{Binding Type}" Width="130"/>
+    <DataGridTextColumn Header="العدد" Binding="{Binding Count}" Width="70"/>
+    <DataGridTextColumn Header="النتيجة" Binding="{Binding ResultText}" Width="90"/>
+    <DataGridTextColumn Header="التفاصيل" Binding="{Binding Detail}" Width="*"/>
+   </DataGrid.Columns></DataGrid>
+ </StackPanel></Border>
+
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Border Style="{StaticResource PageCardStyle}" Margin="0,0,7,14"><StackPanel>
+   <TextBlock Text="الخدمة المركزية والاستهلاك" FontSize="18" FontWeight="Bold"/>
+   <TextBlock x:Name="SvcStatus" Margin="0,10,0,0"/>
+   <TextBlock x:Name="SvcBranches" Margin="0,4,0,0"/>
+   <TextBlock x:Name="SvcLastSync" Margin="0,4,0,0"/>
+   <TextBlock x:Name="SvcUsage" Margin="0,4,0,0" TextWrapping="Wrap"/>
+   <ProgressBar x:Name="SvcBar" Height="8" Minimum="0" Maximum="100" Margin="0,6,0,0"/>
+   <TextBlock x:Name="SvcBytes" Margin="0,6,0,0" TextWrapping="Wrap"/>
+   <TextBlock x:Name="SvcNote" Foreground="{DynamicResource MutedTextBrush}" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"/>
+  </StackPanel></Border>
+  <Border Grid.Column="1" Style="{StaticResource PageCardStyle}" Margin="7,0,0,14"><StackPanel>
+   <TextBlock Text="استقلال الفروع والأمان" FontSize="18" FontWeight="Bold"/>
+   <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="المخزون والمشتريات والمبيعات والمرتجعات والمصروفات والخزينة والشيفتات وحسابات الموردين تبقى محلية في كل فرع ولا تُوزَّع على الفروع الأخرى (مفروض من الخادم)." TextWrapping="Wrap"/></Grid>
+   <Grid Margin="0,6,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="كل فرع له مفتاح خاص؛ الخادم يرفض أي إرسال أو قراءة باسم فرع آخر." TextWrapping="Wrap"/></Grid>
+   <Grid Margin="0,6,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="إضافة/إيقاف الفروع وتغيير المفاتيح واعتماد الأسعار: مفتاح صاحب الشركة فقط." TextWrapping="Wrap"/></Grid>
+   <Grid Margin="0,6,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="انقطاع الإنترنت لا يوقف البيع؛ العمليات تتراكم محليًا وتُرسل لاحقًا." TextWrapping="Wrap"/></Grid>
+   <Grid Margin="0,6,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon cross}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="غير مدعوم بعد: مزامنة المشتريات والمرتجعات والتحويلات والحذف بين الفروع، وتصنيفات المنتجات." TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}"/></Grid>
+  </StackPanel></Border>
+ </Grid>
+</StackPanel></ScrollViewer></Page>

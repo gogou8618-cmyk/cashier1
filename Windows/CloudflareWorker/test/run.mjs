@@ -1,0 +1,170 @@
+import fs from "node:fs"; import assert from "node:assert/strict";
+import worker from "../src/index.js"; import { makeD1 } from "./d1shim.js";
+const env = { DB: makeD1(fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8")), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
+const call = async (method, path, key, body) => { const r = await worker.fetch(new Request("https://x" + path, { method, headers: { "X-CashierGold-Key": key ?? "", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env); return { s: r.status, j: await r.json() }; };
+let pass = 0; const ok = (c, m) => { assert.ok(c, m); pass++; console.log("PASS", m); };
+const env2 = (id, br, type, op, payload, companyCode = "MAIN") => ({ EventId: id, CompanyCode: companyCode, DeviceId: "d", BranchCode: br, EntityType: type, Operation: op, Payload: JSON.stringify(payload), CreatedAt: new Date().toISOString() });
+
+ok((await call("GET", "/health")).j.status === "ok", "health بدون مفتاح");
+ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1", "")).s === 401, "بدون مفتاح = 401");
+ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1", "bad")).s === 401, "مفتاح خاطئ = 401");
+ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "فرع 1" })).s === 200, "المالك ينشئ فرع");
+const k1 = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR2", name: "فرع 2" })).j.key;
+const b1 = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
+ok(b1 && k1, "مفاتيح الفروع");
+ok((await call("POST", "/api/admin/branches", b1, { code: "X1", name: "x" })).s === 403, "الفرع لا يدير الفروع");
+ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "dup" })).s === 409, "منع تكرار الكود");
+
+// المالك يضيف منتجًا بسعر 100
+let r = await call("POST", "/api/sync/push", "owner-secret", [env2("E1", "MAIN", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 100, IsActive: true })]);
+ok(r.j.acceptedEventIds[0] === "E1", "push المالك");
+// فرع 1 يستقبل المنتج بسعره
+r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1", b1);
+ok(r.j.events.length === 1 && JSON.parse(r.j.events[0].event.payload).SalePrice === 100, "الفرع يستلم المنتج المعتمد");
+// فرع 1 يحاول تغيير السعر إلى 50 → يبقى 100 وطلب معلّق
+r = await call("POST", "/api/sync/push", b1, [env2("E2", "BR1", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 50, OwnerEdit: true })]);
+ok(r.j.acceptedEventIds.includes("E2"), "ack لتغيير الفرع");
+r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1);
+ok(r.j.events.every(e => JSON.parse(e.event.payload).SalePrice === 100), "فرع 2 لا يرى 50 قبل الاعتماد");
+let pend = (await call("GET", "/api/admin/prices", "owner-secret")).j.changes;
+ok(pend.length === 1 && pend[0].new_price === 50 && pend[0].old_price === 100, "طلب تغيير السعر ظاهر للمالك");
+ok((await call("GET", "/api/admin/prices", b1)).s === 403, "الفرع لا يرى/يعتمد الأسعار");
+ok((await call("POST", `/api/admin/prices/${pend[0].id}/approve`, b1)).s === 403, "الفرع لا يعتمد");
+const approval = await call("POST", `/api/admin/prices/${pend[0].id}/approve`, "owner-secret");
+const approvalError = await env.DB.prepare("SELECT detail FROM sync_log WHERE direction='server' ORDER BY id DESC LIMIT 1").first();
+ok(approval.j.ok, "المالك يعتمد " + JSON.stringify({ approval, approvalError }));
+r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1);
+ok(JSON.parse(r.j.events.at(-1).event.payload).SalePrice === 50, "فرع 2 يستلم السعر المعتمد 50");
+// الفرع الذي حاول تغيير السعر يستلم السعر المعتمد (يرجع عنده)
+r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1", b1);
+ok(r.j.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 100), "الفرع يستلم تصحيح السعر للمعتمد بعد محاولته");
+// منتج جديد من فرع = معلّق ولا يوزع
+await call("POST", "/api/sync/push", b1, [env2("E3", "BR1", "Product", "Upsert", { Barcode: "222", Name: "سلسلة", SalePrice: 30 })]);
+r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1);
+ok(!r.j.events.some(e => JSON.parse(e.event.payload).Barcode === "222"), "المنتج الجديد لا يوزع قبل الاعتماد");
+pend = (await call("GET", "/api/admin/prices", "owner-secret")).j.changes;
+await call("POST", `/api/admin/prices/${pend[0].id}/approve`, "owner-secret");
+r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1);
+ok(r.j.events.some(e => JSON.parse(e.event.payload).Barcode === "222"), "بعد الاعتماد يوزع");
+// عزل الفروع
+r = await call("POST", "/api/sync/push", b1, [env2("E4", "BR2", "Sale", "Create", { x: 1 })]);
+ok(r.j.acceptedEventIds.length === 0 && r.j.rejected.length === 1, "فرع لا يرسل باسم فرع آخر");
+ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", b1)).s === 403, "فرع لا يقرأ باسم فرع آخر");
+// المبيعات لا توزع
+await call("POST", "/api/sync/push", b1, [env2("E5", "BR1", "Sale", "Create", { InvoiceNo: "A1" })]);
+r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1);
+ok(!r.j.events.some(e => e.event.entityType === "Sale"), "المبيعات لا تُوزَّع على الفروع");
+// فرع لا يضيف فرعًا
+await call("POST", "/api/sync/push", b1, [env2("E6", "BR1", "Branch", "Upsert", { Code: "ZZ", Name: "z" })]);
+r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1);
+ok(!r.j.events.some(e => e.entityType === "Branch" || e.event.entityType === "Branch"), "فرع لا يضيف فروعًا");
+// تكرار الإرسال idempotent
+r = await call("POST", "/api/sync/push", "owner-secret", [env2("E1", "MAIN", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 100 })]);
+ok(r.j.acceptedEventIds.includes("E1") && env.DB._db.prepare("select count(*) c from events where event_id='E1'").get().c === 1, "إعادة الإرسال لا تكرر");
+// إيقاف فرع
+await call("PATCH", "/api/admin/branches/BR2", "owner-secret", { active: false });
+ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1)).s === 403, "فرع موقوف مرفوض");
+await call("PATCH", "/api/admin/branches/BR2", "owner-secret", { active: true });
+// مفتاح قديم بعد التدوير
+const old = b1; const nk = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
+ok((await call("GET", "/api/whoami", old)).s === 401 && (await call("GET", "/api/whoami", nk)).j.branchCode === "BR1", "تدوير المفتاح يبطل القديم");
+// حالة الخدمة والسجل
+const st = (await call("GET", "/api/admin/status", "owner-secret")).j;
+ok(st.branches.length === 2 && st.connected >= 1 && st.usage.today.requests > 10, "status + الاستهلاك");
+ok((await call("GET", "/api/admin/log?limit=50", "owner-secret")).j.log.some(l => l.result === "blocked"), "سجل يحتوي المحاولات المحجوبة");
+
+// FIX83: mobile owner authentication, refresh rotation, and immediate account revocation.
+const password = "Mobile-Test-Password-123!";
+const salt = crypto.getRandomValues(new Uint8Array(16));
+const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+const derived = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" }, material, 256));
+const b64 = (a) => Buffer.from(a).toString("base64");
+const passwordHash = `PBKDF2$120000$${b64(salt)}$${b64(derived)}`;
+r = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "mobile-owner", passwordHash, role: "Owner", displayName: "Mobile Owner", active: true });
+ok(r.s === 200, "تسجيل حساب المالك المركزي بمفتاح المزامنة");
+r = await call("PATCH", "/api/admin/users/mobile-owner", "owner-secret", { active: false });
+ok(r.s === 409, "حماية آخر مالك نشط من التعطيل");
+r = await call("PATCH", "/api/admin/users/mobile-owner", "owner-secret", { role: "Admin" });
+ok(r.s === 409, "حماية آخر مالك نشط من تخفيض الصلاحية");
+await env.DB.prepare("INSERT INTO owner_users(username,password_hash,role,display_name,active,updated_at) VALUES(?,?,?,?,1,?)")
+  .bind("gold", "preserved-gold-password-hash", "Admin", "System Administrator", new Date().toISOString()).run();
+r = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "Gold", passwordHash: "replacement-hash", role: "Owner", displayName: "Changed", active: false });
+const goldRow = await env.DB.prepare("SELECT username,password_hash,role,display_name,active FROM owner_users WHERE username='gold'").first();
+ok(r.s === 200 && r.j.protected === true && goldRow.password_hash === "preserved-gold-password-hash" && goldRow.role === "Admin" && goldRow.active === 1, "حماية حساب gold وكلمة مروره ودوره وحالته من المزامنة");
+r = await call("GET", "/api/admin/users", "owner-secret");
+ok(r.s === 200 && r.j.users.some(u => u.username === "gold") && !Object.hasOwn(r.j.users.find(u => u.username === "gold"), "password_hash"), "قائمة المستخدمين لا تكشف بصمة كلمة المرور");
+r = await call("PATCH", "/api/admin/users/gold", "owner-secret", { active: false });
+ok(r.s === 403 && (await env.DB.prepare("SELECT active FROM owner_users WHERE username='gold'").first()).active === 1, "رفض تعطيل حساب gold من واجهة الإدارة");
+r = await call("POST", "/api/admin/users", "owner-secret", { username: "mobile-created", password: "a-strong-test-password", role: "Owner", displayName: "Mobile Created" });
+ok(r.s === 201 && r.j.username === "mobile-created" && !Object.hasOwn(r.j, "passwordHash"), "إنشاء مستخدم بكلمة مرور مشفرة على الخادم دون إرجاع الهاش");
+const createdLogin = await call("POST", "/api/auth/login", "", { username: "mobile-created", password: "a-strong-test-password" });
+ok(createdLogin.s === 200, "كلمة المرور المنشأة متوافقة مع تسجيل الدخول PBKDF2");
+r = await call("POST", "/api/auth/login", "", { username: "mobile-owner", password });
+ok(r.s === 200 && !!r.j.accessToken && !!r.j.refreshToken, "تسجيل دخول المالك بكلمة مرور PBKDF2");
+const firstAccess = r.j.accessToken, firstRefresh = r.j.refreshToken;
+const today = new Date().toISOString().slice(0, 10);
+ok((await call("POST", "/api/admin/companies", "owner-secret", { code: "ACME", name: "شركة الاختبار" })).s === 200, "إنشاء شركة جديدة بالمفتاح المركزي فقط");
+ok((await call("POST", "/api/admin/users/upsert", "owner-secret", { companyCode: "ACME", username: "acme-owner", passwordHash, role: "Owner", displayName: "ACME Owner", active: true })).s === 200, "إنشاء مستخدم مالك ضمن شركته");
+const acmeLogin = await call("POST", "/api/auth/login", "", { username: "acme-owner", password, companyCode: "ACME" });
+ok(acmeLogin.s === 200 && acmeLogin.j.companyCode === "ACME", "تسجيل الدخول مع نطاق الشركة وإصدار توكن محدود بها");
+const acmeAccess = acmeLogin.j.accessToken;
+const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
+const acmeBranch = await acmeBranchResponse.json();
+ok(acmeBranchResponse.status === 200, "المالك ينشئ فرعًا داخل شركته فقط");
+const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
+const acmeStatus = await acmeStatusResponse.json();
+ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 1 && acmeStatus.branches[0].code === "AC1", "حصر لوحة إدارة الفروع في الشركة المصادق عليها");
+const acmeUsersResponse = await worker.fetch(new Request("https://x/api/admin/users", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
+const acmeUsers = await acmeUsersResponse.json();
+ok(acmeUsersResponse.status === 200 && acmeUsers.users.length === 1 && acmeUsers.users[0].username === "acme-owner", "حصر إدارة المستخدمين في الشركة المصادق عليها");
+await call("POST", "/api/sync/push", acmeBranch.key, [env2("ACME-SALE-1", "AC1", "Sale", "Create", { Sale: { InvoiceNo: "AC-1", Total: 88, CreatedAt: today + "T10:00:00" }, Items: [] }, "ACME")]);
+const crossTenantSummary = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=AC1", { headers: { Authorization: `Bearer ${firstAccess}` } }), env);
+ok(crossTenantSummary.status === 403, "منع مالك شركة MAIN من قراءة تقرير شركة ACME");
+const acmeSummary = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=AC1&localDate=" + today, { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
+ok(acmeSummary.status === 200 && (await acmeSummary.json()).todaySales === 88, "تقرير الشركة يعرض أحداث شركتها فقط");
+const forgedCompanyPush = await call("POST", "/api/sync/push", acmeBranch.key, [env2("ACME-FORGED-1", "AC1", "Sale", "Create", { Sale: { Total: 999 } }, "MAIN")]);
+ok(forgedCompanyPush.j.rejected.length === 1, "رفض الحدث الذي يعلن شركة غير شركة المفتاح");
+// A mobile session can read a branch-scoped dashboard projection, but a raw sync key cannot.
+await call("POST", "/api/sync/push", "owner-secret", [
+  env2("MOBILE-SALE-1", "MAIN", "Sale", "Create", { Sale: { InvoiceNo: "M-100", Total: 125.5, CreatedAt: today + "T10:15:00" }, BranchCode: "MAIN", Items: [{ Barcode: "SKU-1", Quantity: 2, UnitPrice: 62.75 }] }),
+  env2("MOBILE-RETURN-1", "MAIN", "Return", "Create", { Sale: { InvoiceNo: "R-100", Total: 25, CreatedAt: today + "T12:15:00", IsReturn: true }, OriginalInvoiceNo: "M-100", BranchCode: "MAIN", Items: [{ Barcode: "SKU-1", Quantity: 0.5, UnitPrice: 50 }] }),
+  env2("MOBILE-PURCHASE-1", "MAIN", "Purchase", "Create", { Purchase: { InvoiceNo: "P-1", Total: 0, CreatedAt: today + "T09:00:00" }, Items: [{ Barcode: "SKU-1", Quantity: 4 }] }),
+  env2("MOBILE-EXPENSE-1", "MAIN", "Expense", "Create", { Expense: { Description: "إيجار", Amount: 18.5, CreatedAt: today + "T09:30:00" } }),
+  env2("MOBILE-SHOP-1", "MAIN", "Expense", "Create", { Expense: { Description: "شراء منتج للمحل: بضاعة", Amount: 10, CreatedAt: today + "T09:40:00" }, Category: "ShopPurchase" }),
+  env2("MOBILE-TRADER-1", "MAIN", "Expense", "Create", { Expense: { Description: "دفع فاتورة لتاجر: تاجر", Amount: 12, CreatedAt: today + "T09:50:00" }, Category: "TraderPayment" }),
+  env2("MOBILE-SHIFT-START-1", "MAIN", "Shift", "Start", { Shift: { Status: "Open", StartedAt: today + "T08:00:00" }, UserName: "cashier" }),
+  env2("MOBILE-SHIFT-CLOSE-1", "MAIN", "Shift", "Close", { Shift: { Status: "Closed", StartedAt: today + "T08:00:00", ClosedAt: today + "T16:00:00", CashSales: 75.5, CardSales: 25, TraderPayments: 12, ShopPurchases: 10 }, UserName: "cashier" }),
+  env2("MOBILE-PRODUCT-1", "MAIN", "Product", "Upsert", { Barcode: "SKU-1", Name: "منتج اختبار", IsActive: true })
+]);
+await call("POST", "/api/sync/push", b1, [
+  env2("MOBILE-SALE-BR1", "BR1", "Sale", "Create", { Sale: { InvoiceNo: "BR1-900", Total: 900, CreatedAt: today + "T11:00:00" }, BranchCode: "BR1", Items: [{ Barcode: "SKU-BR1", Quantity: 9 }] })
+]);
+const mobileSummary = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=MAIN&localDate=" + today, { headers: { Authorization: `Bearer ${firstAccess}` } }), env);
+const mobileSummaryJson = await mobileSummary.json();
+ok(mobileSummary.status === 200 && mobileSummaryJson.todayInvoices === 1 && mobileSummaryJson.todaySales === 100.5, "صافي مبيعات اليوم يخصم المرتجع مع إبقاء عدد فواتير البيع");
+ok(mobileSummaryJson.products >= 1 && mobileSummaryJson.topProducts[0].barcode === "SKU-1" && mobileSummaryJson.topProducts[0].quantity === 1.5, "التقرير يخصم كمية المرتجع من الأكثر مبيعًا");
+ok(mobileSummaryJson.recentSales.some(x => x.invoice === "R-100" && x.originalInvoice === "M-100" && x.total === -25 && x.isReturn), "عرض المرتجع مرتبطًا بالفاتورة الأصلية وبقيمة سالبة");
+ok(mobileSummaryJson.purchaseInvoices === 1 && mobileSummaryJson.purchaseItems === 4, "التقرير يجمع عدد فواتير الشراء والكميات المسجلة");
+ok(mobileSummaryJson.todayExpenses === 40.5 && mobileSummaryJson.todayShopPurchases === 10 && mobileSummaryJson.todayTraderPayments === 12, "التقرير يجمع المصروفات ويفصل مشتريات المحل ومدفوعات التجار");
+ok(mobileSummaryJson.shiftsStarted === 1 && mobileSummaryJson.latestShift.status === "Closed" && mobileSummaryJson.latestShift.cashSales === 75.5, "التقرير يعرض الشيفت وآخر تسوية مسجلة");
+const keySummary = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=MAIN&localDate=" + today, { headers: { "X-CashierGold-Key": "owner-secret" } }), env);
+ok(keySummary.status === 403, "منع مفتاح المزامنة الخام من واجهة لوحة الموبايل");
+const anonymousSummary = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=MAIN&localDate=" + today), env);
+ok(anonymousSummary.status === 401, "منع الوصول غير المسجل إلى لوحة الموبايل");
+r = await call("GET", "/api/whoami", "", undefined);
+const whoamiWithBearer = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${firstAccess}` } }), env);
+ok(whoamiWithBearer.status === 200 && (await whoamiWithBearer.json()).role === "owner", "توكن المالك يفتح مسارات المالك");
+r = await call("POST", "/api/auth/login", "", { username: "mobile-owner", password: "wrong-password" });
+ok(r.s === 401, "رفض كلمة المرور الخاطئة");
+const refreshRes = await worker.fetch(new Request("https://x/api/auth/refresh", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: firstRefresh }) }), env);
+const refreshed = await refreshRes.json();
+ok(refreshRes.status === 200 && !!refreshed.accessToken && !!refreshed.refreshToken, "تجديد الجلسة وإصدار refresh token جديد");
+const reusedRefresh = await worker.fetch(new Request("https://x/api/auth/refresh", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: firstRefresh }) }), env);
+ok(reusedRefresh.status === 401, "منع إعادة استخدام refresh token القديم");
+await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "mobile-owner", passwordHash, role: "Owner", displayName: "Mobile Owner", active: false });
+const disabledAccess = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${refreshed.accessToken}` } }), env);
+ok(disabledAccess.status === 401, "إلغاء وصول التوكن فور تعطيل حساب المالك");
+const disabledLogin = await call("POST", "/api/auth/login", "", { username: "mobile-owner", password });
+ok(disabledLogin.s === 401, "منع دخول الحساب المعطل");
+
+console.log(`\n${pass} checks passed`);

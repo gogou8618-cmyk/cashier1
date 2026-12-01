@@ -1,0 +1,16 @@
+Cashier Gold FIX32 - backup work status
+
+Implemented in source:
+- Added a separate sidebar tab named Backup & Restore / النسخة الاحتياطية.
+- Tab is hidden from non-owner/non-admin roles and the page checks authorization again for actions.
+- Local backup creation writes a compressed ZIP containing cashier.db and settings.json when present.
+- Keeps a current and previous local ZIP backup.
+- Validates the ZIP database entry before promoting it to current.
+- Restore flow asks for confirmation and creates a pre-restore safety ZIP before replacing the local database.
+- UI displays current/previous local backup timestamps and folder path.
+
+Not yet implemented / not verified:
+- Google Drive OAuth connection and cloud uploads. This requires a registered Google OAuth client and secure consent/token handling; the UI explicitly shows Drive as not connected rather than claiming it works.
+- Scheduled 4-hour/cloud and shift-close backup orchestration.
+- The requested Arabic text removal from the screenshot could not be mapped to a project asset or source string in this archive; the exact phrase was not found in project source. No unrelated logo artwork was changed.
+- Build/runtime tests were not run because the current environment has no .NET SDK/MSBuild installed. Build this WPF project on Windows with .NET 8 SDK and test backup/restore against a disposable database before production use.

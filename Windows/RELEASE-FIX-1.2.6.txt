@@ -1,0 +1,10 @@
+1.2.6 changes
+- Stronger light-mode text contrast for TextBox, ComboBox, DataGrid and general text resources.
+- Enter in the quantity field adds the item immediately.
+- Double-click an item in the right-side added-items list to edit quantity with stock validation.
+- Delete removes the selected item from the right-side list.
+- Added persistent Arabic / English language selector in the fixed top header.
+- Main shell and Cashier page switch direction and core labels between Arabic and English.
+- Theme toggle now uses clear sun/moon indicators.
+- Rebuilt application icons as transparent multi-resolution ICO assets from the clean logo.
+- Existing CG + crown logo artwork preserved.

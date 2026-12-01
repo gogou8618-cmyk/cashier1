@@ -1,0 +1,2 @@
+using System.Windows;using System.Windows.Controls;using CashierGold.Core;using CashierGold.Infrastructure;
+namespace CashierGold.App;public partial class ProductsPage:Page{ProductRepository r=new();public ProductsPage(){InitializeComponent();Load();}void Load()=>Grid.ItemsSource=r.Search(Search.Text);void Search_Click(object s,RoutedEventArgs e)=>Load();void Add_Click(object s,RoutedEventArgs e){var w=new ProductEditor();if(w.ShowDialog()==true){r.Add(w.Product);Load();}}}

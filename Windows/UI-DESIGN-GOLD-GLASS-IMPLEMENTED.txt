@@ -1,0 +1,19 @@
+Cashier Gold Windows - Gold Glass UI Implementation
+
+Implemented in this source:
+- Dark glass shell for the custom title bar, right navigation sidebar and full-width footer in BOTH themes.
+- Gold glass borders/glow around the application shell.
+- Light theme keeps the same sidebar/header/footer structure as dark mode while making the main workspace bright and readable.
+- Dark theme keeps a deep navy glass workspace with bright white text.
+- TextBox/PasswordBox text and caret colors are theme-aware; placeholder text is visible in both themes.
+- Global placeholder behavior remains enabled for every TextBox/PasswordBox across all pages.
+- Arabic/English navigation and page tree translation remains enabled.
+- Right sidebar position is preserved in both languages.
+- Logout continues to return to the Login window.
+- Full-width footer centers: Board By Abdulrahman Gold.
+- Dashboard redesigned to the approved reference direction: 4 KPI cards, analytics row, quick actions, recent activity and inventory status.
+- Original logo asset is reused; it is not redrawn or replaced.
+- Custom window controls (minimize/maximize/close) are included in the glass title bar.
+
+Build note:
+This environment does not contain the Windows .NET 8 SDK/WPF toolchain, so the source was statically checked and the XAML files were XML-parsed, but a real Windows build was not executed here.

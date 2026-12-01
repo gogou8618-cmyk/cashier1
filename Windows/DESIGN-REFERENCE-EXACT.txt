@@ -1,0 +1,17 @@
+Cashier Gold Windows - Exact Gold Glass UI Reference
+
+Implemented against the user-provided light/dark reference screenshots.
+- Glass gold-edged title bar
+- Matching toolbar: clock, centered search, theme, language, admin
+- KPI cards: blue/green/orange/purple
+- Sales Overview chart area
+- Top Products panel
+- Recent Sales panel
+- Four colored action buttons
+- Quick Actions / Recent Activities / Inventory Status
+- Full-width gold-edged footer with centered Board By Abdulrahman
+- Light theme: glass white/blue workspace, dark blue text, gold borders
+- Dark theme: deep navy/black glass, white text, gold borders/glow
+- English mirrors reference layout with sidebar left; Arabic mirrors it to RTL/sidebar right
+- Existing navigation and business pages retained
+- Placeholder service remains globally enabled for text inputs

@@ -1,0 +1,244 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+
+namespace CashierGold.App;
+
+/// <summary>Shared professional dialog shell + themed message dialog + report printing.</summary>
+public static class UiKit
+{
+    public static Brush Res(string key) => (Brush)Application.Current.FindResource(key);
+    static Style St(string key) => (Style)Application.Current.FindResource(key);
+
+    public static Window? ActiveWindow() =>
+        Application.Current?.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && w.IsVisible)
+        ?? Application.Current?.MainWindow;
+
+    /// <summary>Borderless glass dialog with gold frame, icon + title bar and close button.</summary>
+    public static Window Shell(string title, string icon, double width, double height, FrameworkElement body, Window? owner = null, bool resizable = false)
+    {
+        var win = new Window { Width = width, Height = height, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = (owner ?? ActiveWindow()) is { IsVisible: true } ow ? ow : null };
+        if (win.Owner == null) win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if (resizable) win.ResizeMode = ResizeMode.CanResizeWithGrip;
+        Chrome(win, title, icon, body);
+        return win;
+    }
+
+    /// <summary>Turns any Window into the borderless glass dialog style.</summary>
+    public static void Chrome(Window win, string title, string icon, FrameworkElement body)
+    {
+        win.WindowStyle = WindowStyle.None; win.AllowsTransparency = true; win.Background = Brushes.Transparent;
+        win.ShowInTaskbar = false; if (win.ResizeMode == ResizeMode.CanResize) win.ResizeMode = ResizeMode.NoResize;
+        win.FlowDirection = LanguageManager.Direction;
+        var head = new Grid { Height = 52 };
+        head.ColumnDefinitions.Add(new ColumnDefinition());
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(18, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center };
+        titleRow.Children.Add(Icons.Img(icon, 26, new Thickness(0, 0, 10, 0)));
+        titleRow.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.Bold, Foreground = Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(titleRow);
+        var close = new Button { Width = 40, Height = 32, Margin = new Thickness(8, 0, 12, 0), Style = St("IconButtonStyle"), Content = Icons.Img("cross", 20), ToolTip = LanguageManager.IsArabic ? "إغلاق" : "Close" };
+        close.Click += (_, _) => { try { win.DialogResult = false; } catch { win.Close(); } };
+        Grid.SetColumn(close, 1); head.Children.Add(close);
+        var headBorder = new Border { Background = Res("GlassTitleBrush"), BorderBrush = Res("GlassEdgeBrush"), BorderThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(18, 18, 0, 0), Child = head };
+        headBorder.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) { try { win.DragMove(); } catch { } } };
+
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition());
+        root.Children.Add(headBorder);
+        Grid.SetRow(body, 1); root.Children.Add(body);
+
+        win.Content = new Border
+        {
+            Margin = new Thickness(14), CornerRadius = new CornerRadius(18), Background = Res("CardBrush"),
+            BorderBrush = Res("GlassEdgeBrush"), BorderThickness = new Thickness(1.4), Child = root, ClipToBounds = true,
+            Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 6, Opacity = 0.65, Color = Colors.Black }
+        };
+        TextElement.SetForeground((DependencyObject)win.Content, Res("TextBrush"));
+        win.KeyDown += (_, e) => { if (e.Key == Key.Escape) { try { win.DialogResult = false; } catch { win.Close(); } } };
+    }
+
+    /// <summary>زر حوار موحّد (نص كامل بدون قص).</summary>
+    public static Button DialogButton(string label, bool primary)
+    {
+        var lbl = new TextBlock { Text = label, FontSize = 15, FontWeight = FontWeights.SemiBold, LineHeight = 26, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 2) };
+        Icons.FollowButton(lbl);
+        return new Button { Content = lbl, MinWidth = 120, MinHeight = 46, Padding = new Thickness(22, 6, 22, 6), Margin = new Thickness(6, 0, 0, 0), Style = St(primary ? "GoldButtonStyle" : "ActionButtonStyle"), IsDefault = primary };
+    }
+
+    /// <summary>حوار إدخال نصي بنفس شكل رسائل البرنامج. يعيد null عند الإلغاء. validate يعيد نص الخطأ أو null.</summary>
+    public static string? Prompt(string title, string icon, string heading, string initial, string note, string unit, Func<string, string?> validate)
+    {
+        bool ar = LanguageManager.IsArabic;
+        string? output = null;
+        Window? win = null;
+        var body = new StackPanel { Margin = new Thickness(26, 20, 26, 0), FlowDirection = LanguageManager.Direction };
+        body.Children.Add(new TextBlock { Text = heading, FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Res("TextBrush"), Margin = new Thickness(0, 0, 0, 10) });
+        var input = new TextBox { Text = initial, Height = 44, FontSize = 16, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+        var host = new Grid(); host.Children.Add(input);
+        if (!string.IsNullOrEmpty(unit))
+            host.Children.Add(new TextBlock { Text = unit, Foreground = Res("MutedTextBrush"), FontSize = 14, Margin = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, IsHitTestVisible = false });
+        body.Children.Add(host);
+        if (!string.IsNullOrEmpty(note)) body.Children.Add(new TextBlock { Text = note, Foreground = Res("MutedTextBrush"), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap });
+        var err = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(240, 90, 90)), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        body.Children.Add(err);
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 20), FlowDirection = FlowDirection.LeftToRight };
+        var ok = DialogButton(ar ? "حفظ" : "Save", true);
+        var cancel = DialogButton(ar ? "إلغاء" : "Cancel", false);
+        ok.IsDefault = true; cancel.IsCancel = true;
+        ok.Click += (_, _) =>
+        {
+            var msg = validate(input.Text.Trim());
+            if (msg != null) { err.Text = msg; err.Visibility = Visibility.Visible; input.Focus(); input.SelectAll(); return; }
+            output = input.Text.Trim(); win!.DialogResult = true;
+        };
+        cancel.Click += (_, _) => { win!.DialogResult = false; };
+        btns.Children.Add(ok); btns.Children.Add(cancel); body.Children.Add(btns);
+        win = Shell(title, icon, 440, 100, body);
+        win.SizeToContent = SizeToContent.Height; win.MinWidth = 440;
+        win.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
+        win.ShowDialog();
+        return output;
+    }
+
+    // ---------- themed message dialog ----------
+    public static MessageBoxResult Message(string text, string caption, MessageBoxButton buttons, MessageBoxImage image)
+    {
+        bool ar = LanguageManager.IsArabic;
+        string icon = image switch
+        {
+            MessageBoxImage.Question => "question",
+            MessageBoxImage.Warning => "warn",
+            MessageBoxImage.Error => "cross",
+            _ => (text.StartsWith("تم") || text.StartsWith("Done") || text.Contains("successfully") || text.Contains("بنجاح")) ? "check" : "info"
+        };
+        var result = buttons switch { MessageBoxButton.YesNo => MessageBoxResult.No, MessageBoxButton.YesNoCancel => MessageBoxResult.Cancel, MessageBoxButton.OKCancel => MessageBoxResult.Cancel, _ => MessageBoxResult.OK };
+        Window? win = null;
+
+        var msgPanel = new Grid { Margin = new Thickness(26, 22, 26, 8) };
+        msgPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        msgPanel.ColumnDefinitions.Add(new ColumnDefinition());
+        var iconHost = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Background = Res("InputBrush"), BorderBrush = Res("GlassEdgeBrush"), BorderThickness = new Thickness(1.2), Margin = new Thickness(0, 0, 18, 0), VerticalAlignment = VerticalAlignment.Top, Child = Icons.Img(icon, 38) };
+        ((Image)iconHost.Child).HorizontalAlignment = HorizontalAlignment.Center;
+        msgPanel.Children.Add(iconHost);
+        var tb = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 15, Foreground = Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center, LineHeight = 24, MaxWidth = 420 };
+        Grid.SetColumn(tb, 1); msgPanel.Children.Add(tb);
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(24, 10, 24, 20), FlowDirection = FlowDirection.LeftToRight };
+        Button Mk(string label, MessageBoxResult r, bool primary)
+        {
+            var b = DialogButton(label, primary);
+            b.Click += (_, _) => { result = r; win!.DialogResult = true; };
+            return b;
+        }
+        switch (buttons)
+        {
+            case MessageBoxButton.YesNo: btns.Children.Add(Mk(ar ? "نعم" : "Yes", MessageBoxResult.Yes, true)); btns.Children.Add(Mk(ar ? "لا" : "No", MessageBoxResult.No, false)); break;
+            case MessageBoxButton.YesNoCancel: btns.Children.Add(Mk(ar ? "نعم" : "Yes", MessageBoxResult.Yes, true)); btns.Children.Add(Mk(ar ? "لا" : "No", MessageBoxResult.No, false)); btns.Children.Add(Mk(ar ? "إلغاء" : "Cancel", MessageBoxResult.Cancel, false)); break;
+            case MessageBoxButton.OKCancel: btns.Children.Add(Mk(ar ? "موافق" : "OK", MessageBoxResult.OK, true)); btns.Children.Add(Mk(ar ? "إلغاء" : "Cancel", MessageBoxResult.Cancel, false)); break;
+            default: btns.Children.Add(Mk(ar ? "موافق" : "OK", MessageBoxResult.OK, true)); break;
+        }
+        var list = btns.Children.OfType<Button>().ToList();
+        foreach (var b in list)
+        {
+            var ob = b.BorderBrush; var ot = b.BorderThickness; var oe = b.Effect;
+            b.RenderTransformOrigin = new Point(0.5, 0.5);
+            b.GotKeyboardFocus += (_, _) =>
+            {
+                b.BorderBrush = Brushes.White; b.BorderThickness = new Thickness(3);
+                b.Effect = new DropShadowEffect { Color = Color.FromRgb(246, 185, 46), BlurRadius = 18, ShadowDepth = 0, Opacity = 1 };
+                b.RenderTransform = new ScaleTransform(1.07, 1.07);
+            };
+            b.LostKeyboardFocus += (_, _) => { b.BorderBrush = ob; b.BorderThickness = ot; b.Effect = oe; b.RenderTransform = Transform.Identity; };
+        }
+        var body = new StackPanel { FlowDirection = LanguageManager.Direction };
+        body.Children.Add(msgPanel); body.Children.Add(btns);
+        win = Shell(string.IsNullOrWhiteSpace(caption) ? "Cashier Gold" : caption, "crown", 540, 100, body);
+        win.SizeToContent = SizeToContent.Height; win.MinWidth = 540; win.MaxWidth = 640;
+        win.PreviewKeyDown += (_, e) =>
+        {
+            if (list.Count < 2) return;
+            int step = e.Key is Key.Left or Key.Up ? -1 : e.Key is Key.Right or Key.Down ? 1 : 0;
+            if (step == 0) return;
+            int idx = list.FindIndex(b => b.IsKeyboardFocused);
+            list[Math.Clamp((idx < 0 ? list.Count - 1 : idx) + step, 0, list.Count - 1)].Focus();
+            e.Handled = true;
+        };
+        win.Loaded += (_, _) => (list.FirstOrDefault(b => b.IsDefault) ?? list[0]).Focus();
+        win.ShowDialog();
+        return result;
+    }
+
+    // ---------- shared building blocks ----------
+    public static Border Card(UIElement child, double pad = 14, double margin = 5) => new()
+    { Background = Res("CardBrush"), BorderBrush = Res("GlassEdgeSoftBrush"), BorderThickness = new Thickness(1.1), CornerRadius = new CornerRadius(14), Padding = new Thickness(pad), Margin = new Thickness(0, margin, 0, margin), Child = child };
+
+    public static Grid MetricRow(string icon, string label, string value, Brush? valueBrush = null)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.Children.Add(Icons.Img(icon, 26, new Thickness(0, 0, 12, 0)));
+        var l = new TextBlock { Text = label, FontSize = 15, Foreground = Res("MutedTextBrush"), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(l, 1); g.Children.Add(l);
+        var v = new TextBlock { Text = value, FontSize = 18, FontWeight = FontWeights.Bold, Foreground = valueBrush ?? Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
+        Grid.SetColumn(v, 2); g.Children.Add(v);
+        return g;
+    }
+
+    // ---------- printing a simple report ----------
+    public sealed record ReportLine(string Label, string Value, bool Bold = false);
+
+    public static void PrintReport(string title, string subtitle, IEnumerable<ReportLine> lines, IEnumerable<string[]>? table = null, string[]? tableHeader = null)
+    {
+        try
+        {
+            var dlg = new PrintDialog();
+            if (dlg.ShowDialog() != true) return;
+            var doc = new FlowDocument
+            {
+                PageWidth = dlg.PrintableAreaWidth, PageHeight = dlg.PrintableAreaHeight, PagePadding = new Thickness(40),
+                FlowDirection = LanguageManager.Direction, FontSize = 13, FontFamily = new FontFamily("Segoe UI"), ColumnWidth = 9999
+            };
+            doc.Blocks.Add(new Paragraph(new Run("Cashier Gold")) { FontSize = 12, Foreground = Brushes.DimGray, TextAlignment = TextAlignment.Center });
+            doc.Blocks.Add(new Paragraph(new Run(title)) { FontSize = 24, FontWeight = FontWeights.Bold, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 4, 0, 2) });
+            doc.Blocks.Add(new Paragraph(new Run(subtitle)) { FontSize = 12, Foreground = Brushes.DimGray, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 0, 0, 16) });
+            var t = new Table { CellSpacing = 0 };
+            t.Columns.Add(new TableColumn { Width = new GridLength(1, GridUnitType.Star) });
+            t.Columns.Add(new TableColumn { Width = new GridLength(180) });
+            var g = new TableRowGroup(); t.RowGroups.Add(g);
+            foreach (var l in lines)
+            {
+                var r = new TableRow();
+                r.Cells.Add(new TableCell(new Paragraph(new Run(l.Label)) { FontWeight = l.Bold ? FontWeights.Bold : FontWeights.Normal }) { BorderBrush = Brushes.LightGray, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(4, 6, 4, 6) });
+                r.Cells.Add(new TableCell(new Paragraph(new Run(l.Value)) { FontWeight = FontWeights.Bold, TextAlignment = TextAlignment.Left }) { BorderBrush = Brushes.LightGray, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(4, 6, 4, 6) });
+                g.Rows.Add(r);
+            }
+            doc.Blocks.Add(t);
+            if (table != null && tableHeader != null)
+            {
+                var tt = new Table { CellSpacing = 0, Margin = new Thickness(0, 18, 0, 0) };
+                for (int i = 0; i < tableHeader.Length; i++) tt.Columns.Add(new TableColumn { Width = new GridLength(i == 0 ? 2 : 1, GridUnitType.Star) });
+                var gg = new TableRowGroup(); tt.RowGroups.Add(gg);
+                var hr = new TableRow();
+                foreach (var h in tableHeader) hr.Cells.Add(new TableCell(new Paragraph(new Run(h)) { FontWeight = FontWeights.Bold }) { Background = Brushes.Gainsboro, Padding = new Thickness(4) });
+                gg.Rows.Add(hr);
+                foreach (var row in table)
+                {
+                    var rr = new TableRow();
+                    foreach (var c in row) rr.Cells.Add(new TableCell(new Paragraph(new Run(c))) { BorderBrush = Brushes.LightGray, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(4) });
+                    gg.Rows.Add(rr);
+                }
+                doc.Blocks.Add(tt);
+            }
+            doc.Blocks.Add(new Paragraph(new Run(Fmt.DateTime12(DateTime.Now) + "   •   Design by Abdulrahman")) { FontSize = 10, Foreground = Brushes.Gray, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24, 0, 0) });
+            dlg.PrintDocument(((IDocumentPaginatorSource)doc).DocumentPaginator, title);
+        }
+        catch (Exception ex) { LanguageManager.Box(ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+}

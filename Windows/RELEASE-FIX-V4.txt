@@ -1,0 +1,11 @@
+Cashier Gold 1.2.3 FIXED V4
+
+Key fixes:
+- Removed the custom WPF StartupObject setting; WPF generates the normal entry point.
+- App is published self-contained but NOT single-file, reducing native extraction/runtime startup problems.
+- The exact CG + crown logo is cropped tightly and exported with transparent background in a multi-size ICO.
+- The installed shortcut points to the installed cashier-gold.ico.
+- Added RUN-INSTALLED-DIAGNOSTIC.bat for Windows startup diagnostics.
+
+First login:
+admin / admin

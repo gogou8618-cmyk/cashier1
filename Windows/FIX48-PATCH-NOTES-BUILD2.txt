@@ -1,0 +1,10 @@
+FIX48 MEGA BACKUP TEST - BUILD PATCH 2
+
+Fix:
+- Build-CashierGold-Setup.ps1 now publishes CashierGold.App to an explicit staging directory: publish\app-stage-win-x64.
+- The setup script clears the staging directory before publishing, then copies the published files into publish\win-x64.
+- This avoids depending on the SDK's implicit bin\Release\...\publish output path, which caused Copy-Item to fail after the application had compiled and published.
+
+Validation:
+- Source script reviewed after patch.
+- This environment cannot run Windows PowerShell/.NET Windows publish, so the full setup build still must be verified on the user's Windows machine.

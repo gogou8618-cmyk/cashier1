@@ -1,0 +1,493 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using System.Globalization;
+using CashierGold.Infrastructure;
+
+namespace CashierGold.App;
+
+public partial class MainWindow : Window
+{
+    readonly DispatcherTimer syncTimer = new();
+    readonly DispatcherTimer clockTimer = new();
+    bool ownerUsersPushedThisSession = false; // FIX84: دفعة واحدة فقط لكل تشغيل للبرنامج، توفيرًا للطلبات
+    Button? activeButton;
+    bool isManualMaximized;
+    Rect restoreBounds;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        FitToScreen(); // FIX76b: auto-fit the window to the actual screen instead of opening at a
+                        // fixed 1600x950 that can be bigger than small/laptop screens and get clipped.
+        LanguageManager.Load();
+        ThemeManager.Apply(AppSettingsStore.Load().DarkTheme);
+        UpdateThemeButtons();
+        LanguageBox.SelectedIndex = LanguageManager.IsArabic ? 0 : 1;
+        ApplyLanguage();
+        HeaderUserName.Text = $"{Session.CurrentUser?.DisplayName ?? (LanguageManager.IsArabic ? "مدير النظام" : "System Administrator")} — {RoleName(Session.CurrentUser?.Role)}";
+        ApplyPermissions();
+        Navigate(HomeBtn, new DashboardPage(), LanguageManager.IsArabic ? "الرئيسية" : "Dashboard");
+        UpdateClock();
+        clockTimer.Interval = TimeSpan.FromSeconds(1);
+        clockTimer.Tick += (_, __) => UpdateClock();
+        clockTimer.Start();
+
+        syncTimer.Tick += async (_, __) => await SyncNow();
+        ApplySyncSettings();
+        Loaded += async (_, __) => { if (AppSettingsStore.Load().SyncOnStartup) await SyncNow(); };
+        Closing += (_, __) =>
+        {
+            // مزامنة عند الإغلاق: محاولة قصيرة لا تمنع الإغلاق عند انقطاع الإنترنت.
+            if (loggingOut) return;
+            try
+            {
+                var cfg = AppSettingsStore.Load();
+                if (cfg.SyncOnClose && !string.IsNullOrWhiteSpace(cfg.ServerUrl))
+                    Task.Run(() => new SyncService().SyncAsync()).Wait(TimeSpan.FromSeconds(Math.Clamp(cfg.TimeoutSeconds, 3, 10)));
+            }
+            catch { }
+        };
+    }
+
+    // FIX76b: make the window fit whatever screen it opens on, instead of always starting at a
+    // fixed 1600x950 design size. On a smaller laptop/monitor that was bigger than the usable
+    // screen area, so parts of the window were cut off and the user had to resize it by hand
+    // every time. This runs once, before the window is first shown, and simply clamps the
+    // startup size to the actual monitor's work area (the screen area that excludes the taskbar).
+    void FitToScreen()
+    {
+        try
+        {
+            var work = SystemParameters.WorkArea;
+            if (work.Width <= 0 || work.Height <= 0) return; // no usable screen info — keep XAML defaults
+
+            double w = Math.Min(Width, work.Width);
+            double h = Math.Min(Height, work.Height);
+
+            // Never request a size smaller than what the UI needs (MinWidth/MinHeight), unless the
+            // screen itself is smaller than that — then just use the whole usable screen area.
+            w = Math.Max(w, Math.Min(MinWidth, work.Width));
+            h = Math.Max(h, Math.Min(MinHeight, work.Height));
+
+            Width = w;
+            Height = h;
+            // WindowStartupLocation="CenterScreen" (set in XAML) centers using these Width/Height
+            // values once the window is shown, so no manual Left/Top math is needed here.
+        }
+        catch
+        {
+            // If anything about screen metrics is unavailable in a given environment, fail safe
+            // and just keep the original fixed design size rather than crash on startup.
+        }
+    }
+
+    bool loggingOut;
+
+    void SetSync(string text, bool ok)
+    {
+        SyncStatus.Text = text;
+        SyncLed.Fill = new System.Windows.Media.SolidColorBrush(ok ? System.Windows.Media.Color.FromRgb(34, 197, 94) : System.Windows.Media.Color.FromRgb(239, 68, 68));
+        SyncStatus.Foreground = SyncLed.Fill;
+    }
+
+    void UserChip_Click(object s, RoutedEventArgs e) { UpdateThemeButtons(); UserPopup.IsOpen = !UserPopup.IsOpen; }
+    void PopupLogout_Click(object s, RoutedEventArgs e) { UserPopup.IsOpen = false; Logout_Click(s, e); }
+
+    /// يطبّق إعدادات المزامنة (التكرار/التشغيل التلقائي) فورًا بدون إعادة تشغيل البرنامج.
+    public void ApplySyncSettings()
+    {
+        var cfg = AppSettingsStore.Load();
+        syncTimer.Stop();
+        // المزامنة التلقائية ثابتة: كل دقيقة في كل الفروع.
+        syncTimer.Interval = TimeSpan.FromMinutes(1);
+        syncTimer.Start();
+    }
+
+    static string RoleName(string? r) => LanguageManager.IsArabic ? r switch
+    {
+        "Owner" => "صاحب شركة", "Admin" => "صاحب شركة", "Manager" => "مدير", "Cashier" => "كاشير", "Employee" => "كاشير", _ => r ?? ""
+    } : r switch
+    {
+        "Owner" => "Owner", "Admin" => "Owner", "Manager" => "Manager", "Cashier" => "Cashier", "Employee" => "Cashier", _ => r ?? ""
+    };
+
+    void ApplyPermissions()
+    {
+        HomeBtn.Visibility = Session.Can("Home") ? Visibility.Visible : Visibility.Collapsed;
+        PosBtn.Visibility = Session.Can("POS") ? Visibility.Visible : Visibility.Collapsed;
+        CashierFlyoutHost.Visibility = PosBtn.Visibility;
+        StockBtn.Visibility = Session.Can("Stock") ? Visibility.Visible : Visibility.Collapsed;
+        SalesBtn.Visibility = Session.Can("Sales") ? Visibility.Visible : Visibility.Collapsed;
+        PurchasesBtn.Visibility = Session.Can("Purchases") ? Visibility.Visible : Visibility.Collapsed;
+        TransfersBtn.Visibility = Session.Can("Transfers") ? Visibility.Visible : Visibility.Collapsed;
+        BranchesBtn.Visibility = Session.Can("Branches") ? Visibility.Visible : Visibility.Collapsed;
+        ReportsBtn.Visibility = Session.Can("Reports") ? Visibility.Visible : Visibility.Collapsed;
+        UsersBtn.Visibility = Session.Can("Users") ? Visibility.Visible : Visibility.Collapsed;
+        SettingsBtn.Visibility = Session.Can("Settings") ? Visibility.Visible : Visibility.Collapsed;
+        BackupBtn.Visibility = Session.IsOwner && Session.IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
+        ReturnsBtn.Visibility = Session.Can("Returns") ? Visibility.Visible : Visibility.Collapsed;
+        ShopPurchaseBtn.Visibility = Session.Can("ShopPurchase") ? Visibility.Visible : Visibility.Collapsed;
+        TraderPaymentBtn.Visibility = Session.Can("TraderPayment") ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void Navigate(Button button, Page page, string title)
+    {
+        if (activeButton != null) activeButton.Tag = false;
+        activeButton = button;
+        activeButton.Tag = true;
+        CurrentSectionText.Text = title;
+        MainFrame.Navigate(page);
+        page.FlowDirection = LanguageManager.Direction;
+        LanguageManager.ApplyToTree(page);
+        PlaceholderService.RefreshAll(page);
+        if (page is PosPage pos) pos.ApplyLanguage();
+        // The page template may not be built yet right after Navigate(); translate again once it is loaded.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            LanguageManager.ApplyToTree(page);
+            PlaceholderService.RefreshAll(page);
+        }), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+    public void OpenDashboardAction(string action)
+    {
+        switch (action)
+        {
+            case "sale": Navigate(PosBtn, new PosPage(), LanguageManager.IsArabic ? "الكاشير" : "Cashier"); break;
+            case "purchase": Navigate(PurchasesBtn, new PurchasesPage(), LanguageManager.IsArabic ? "المشتريات" : "Purchases"); break;
+            case "expense": Navigate(ShopPurchaseBtn, new ExpensePage(), LanguageManager.IsArabic ? "إضافة مصروف" : "Add expense"); break;
+            case "product": Navigate(StockBtn, new StockPage(), LanguageManager.IsArabic ? "المخزون" : "Inventory"); break;
+            case "lowstock": Navigate(StockBtn, new StockPage(true), LanguageManager.IsArabic ? "المخزون" : "Inventory"); break;
+            case "reports": Navigate(ReportsBtn, new ReportsPage(), LanguageManager.IsArabic ? "التقارير" : "Reports"); break;
+        }
+    }
+
+    void Home_Click(object s, RoutedEventArgs e) => Navigate(HomeBtn, new DashboardPage(), LanguageManager.IsArabic ? "الرئيسية" : "Dashboard");
+    void POS_Click(object s, RoutedEventArgs e) => Navigate(PosBtn, new PosPage(), LanguageManager.IsArabic ? "الكاشير" : "Cashier");
+    void CashierFlyoutHost_MouseEnter(object s, System.Windows.Input.MouseEventArgs e) => CashierFlyout.IsOpen = true;
+    void CashierFlyoutHost_MouseLeave(object s, System.Windows.Input.MouseEventArgs e)
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!CashierFlyoutHost.IsMouseOver && !CashierFlyout.IsMouseOver) CashierFlyout.IsOpen = false;
+        }), System.Windows.Threading.DispatcherPriority.Background);
+    }
+    void StartShiftFlyout_Click(object s, RoutedEventArgs e)
+    {
+        CashierFlyout.IsOpen = false;
+        var pos = MainFrame.Content as PosPage ?? new PosPage();
+        Navigate(PosBtn, pos, LanguageManager.IsArabic ? "الكاشير" : "Cashier");
+        pos.StartShiftFromShell();
+    }
+    void CloseShiftFlyout_Click(object s, RoutedEventArgs e)
+    {
+        CashierFlyout.IsOpen = false;
+        var pos = MainFrame.Content as PosPage ?? new PosPage();
+        Navigate(PosBtn, pos, LanguageManager.IsArabic ? "الكاشير" : "Cashier");
+        pos.CloseShiftFromShell();
+    }
+    void Stock_Click(object s, RoutedEventArgs e) => Navigate(StockBtn, new StockPage(), LanguageManager.IsArabic ? "المخزون" : "Inventory");
+    void Sales_Click(object s, RoutedEventArgs e) => Navigate(SalesBtn, new SalesPage(), LanguageManager.IsArabic ? "المبيعات" : "Sales");
+    void Returns_Click(object s, RoutedEventArgs e) => Navigate(ReturnsBtn, new ReturnsPage(), LanguageManager.IsArabic ? "المرتجعات" : "Returns");
+    void Purchases_Click(object s, RoutedEventArgs e) => Navigate(PurchasesBtn, new PurchasesPage(), LanguageManager.IsArabic ? "المشتريات" : "Purchases");
+    void Transfers_Click(object s, RoutedEventArgs e) => Navigate(TransfersBtn, new TransfersPage(), LanguageManager.IsArabic ? "التحويلات" : "Transfers");
+    void Branches_Click(object s, RoutedEventArgs e) => Navigate(BranchesBtn, new BranchesPage(), LanguageManager.IsArabic ? "الفروع" : "Branches");
+    void Reports_Click(object s, RoutedEventArgs e) => Navigate(ReportsBtn, new ReportsPage(), LanguageManager.IsArabic ? "التقارير" : "Reports");
+    void Users_Click(object s, RoutedEventArgs e) => Navigate(UsersBtn, new UsersPage(), LanguageManager.IsArabic ? "المستخدمون والصلاحيات" : "Users & Permissions");
+    void Settings_Click(object s, RoutedEventArgs e) => Navigate(SettingsBtn, new SettingsPage(), LanguageManager.IsArabic ? "الإعدادات والمزامنة" : "Settings & Sync");
+    void Backup_Click(object s, RoutedEventArgs e)
+    {
+        if (!Session.IsLoggedIn || !Session.IsOwner) { LanguageManager.Box(LanguageManager.T("غير مصرح لك باستخدام النسخ الاحتياطي.")); return; }
+        Navigate(BackupBtn, new BackupPage(), LanguageManager.IsArabic ? "النسخة الاحتياطية" : "Backup & Restore");
+    }
+    void ShopPurchase_Click(object s, RoutedEventArgs e) => Navigate(ShopPurchaseBtn, new ShopPurchasePage(), LanguageManager.IsArabic ? "شراء منتج للمحل" : "Shop purchase");
+    void TraderPayment_Click(object s, RoutedEventArgs e) => Navigate(TraderPaymentBtn, new TraderPaymentPage(), LanguageManager.IsArabic ? "دفع فاتورة لتاجر" : "Trader payment");
+
+    void UpdateClock()
+    {
+        // Always use the Windows computer local clock in 12-hour Arabic/English format.
+        ClockText.Text = Fmt.Time12(DateTime.Now, includeSeconds: true);
+    }
+
+    async Task SyncNow()
+    {
+        var cfg0 = AppSettingsStore.Load();
+        if (string.IsNullOrWhiteSpace(cfg0.ServerUrl)) return;
+        try
+        {
+            var r = await new SyncService().SyncAsync();
+            if (r.ok && !ownerUsersPushedThisSession)
+            {
+                // FIX84: أول مزامنة ناجحة في الجلسة تدفع كل حسابات (Owner/Admin) المحلية — بما فيها
+                // حساب "gold" — للسيرفر المركزي، عشان تسجيل الدخول من تطبيق الموبايل يشتغل من غير
+                // ما يحتاج المستخدم يعمل أي خطوة يدوية (فتح صفحة المستخدمين وحفظ الحساب مثلًا).
+                ownerUsersPushedThisSession = true;
+                _ = CentralClient.PushAllOwnerUsersAsync();
+            }
+            var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+            if (!cfg0.NotifySyncStatus) return;
+            SetSync(r.ok ? $"Online | {r.message} | {stamp}" : $"Offline | {r.message} | {stamp}", r.ok);
+        }
+        catch (Exception ex)
+        {
+            SetSync($"Sync error | {ex.Message} | {DateTime.Now:yyyy-MM-dd HH:mm:ss}", false);
+        }
+    }
+
+    void Logout_Click(object s, RoutedEventArgs e)
+    {
+        // Return to the login screen without terminating the application.
+        loggingOut = true;
+        syncTimer.Stop();
+        clockTimer.Stop();
+        Session.CurrentUser = null;
+        var oldWindow = this;
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        Hide();
+        var login = new LoginWindow();
+        var ok = login.ShowDialog() == true;
+        if (!ok)
+        {
+            Application.Current.Shutdown();
+            return;
+        }
+        var next = new MainWindow();
+        Application.Current.MainWindow = next;
+        Application.Current.ShutdownMode = ShutdownMode.OnMainWindowClose;
+        next.Show();
+        oldWindow.Close();
+    }
+
+
+    private void TitleBar_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject origin)
+        {
+            var current = origin;
+            while (current != null && current != sender)
+            {
+                if (current is Button) return;
+                current = System.Windows.Media.VisualTreeHelper.GetParent(current);
+            }
+        }
+        if (e.ClickCount == 2)
+        {
+            Maximize_Click(sender, e);
+            return;
+        }
+        if (e.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
+            DragMove();
+    }
+
+    private void EnsureFooterLayout()
+    {
+        // Footer is part of the root 3-row layout. Do not move it during resize/maximize.
+        if (!IsLoaded) return;
+        MainFooter.Visibility = Visibility.Visible;
+        Grid.SetRow(MainFooter, 2);
+        Grid.SetRowSpan(MainFooter, 1);
+        MainFooter.Height = 52;
+        MainFooter.MinHeight = 52;
+        MainFooter.MaxHeight = 52;
+        MainFooter.VerticalAlignment = VerticalAlignment.Stretch;
+        MainFooter.HorizontalAlignment = HorizontalAlignment.Stretch;
+        // FIX81: always flush with the bottom edge — no reserved gap in any state/theme.
+        MainFooter.Margin = new Thickness(0);
+        Panel.SetZIndex(MainFooter, 1000000);
+    }
+
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        restoreBounds = new Rect(Left, Top, Width, Height);
+        EnsureFooterLayout();
+    }
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        // If Windows changes the state externally, keep the footer in the root bottom row.
+        EnsureFooterLayout();
+    }
+
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // No footer repositioning here. The root Grid owns the footer row.
+        EnsureFooterLayout();
+    }
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void Maximize_Click(object sender, RoutedEventArgs e)
+    {
+        // Use the monitor work area explicitly instead of WindowState=Maximized.
+        // This avoids WPF custom-chrome clipping the last client pixels where the footer lives.
+        var work = SystemParameters.WorkArea;
+        if (!isManualMaximized)
+        {
+            restoreBounds = new Rect(Left, Top, Width, Height);
+            WindowState = WindowState.Normal;
+            Left = work.Left;
+            Top = work.Top;
+            Width = work.Width;
+            Height = work.Height;
+            isManualMaximized = true;
+            MaximizeButton.Content = "❐";
+        }
+        else
+        {
+            WindowState = WindowState.Normal;
+            Left = restoreBounds.Left;
+            Top = restoreBounds.Top;
+            Width = restoreBounds.Width;
+            Height = restoreBounds.Height;
+            MainFooter.Margin = new Thickness(0);
+            isManualMaximized = false;
+            MaximizeButton.Content = "□";
+        }
+        EnsureFooterLayout();
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void Menu_Click(object sender, RoutedEventArgs e)
+    {
+        // Collapse the sidebar column as well as the sidebar itself so every page
+        // automatically expands into the freed space, then restores its layout.
+        bool showSidebar = SidebarPanel.Visibility != Visibility.Visible;
+        SidebarPanel.Visibility = showSidebar ? Visibility.Visible : Visibility.Collapsed;
+        SidebarColumn.Width = showSidebar ? new GridLength(236) : new GridLength(0);
+    }
+
+    private void Theme_Click(object sender, RoutedEventArgs e)
+    {
+        ThemeManager.Apply(!ThemeManager.IsDark);
+        var settings = AppSettingsStore.Load();
+        settings.DarkTheme = ThemeManager.IsDark;
+        AppSettingsStore.Save(settings);
+        UpdateThemeButtons();
+    }
+
+    void UpdateThemeButtons()
+    {
+        var ar = LanguageManager.IsArabic;
+        var text = ThemeManager.IsDark ? (ar ? "☀️  الوضع الفاتح" : "☀️  Light mode") : (ar ? "🌙  الوضع الداكن" : "🌙  Dark mode");
+        ThemeBtn.Content = text;
+        HeaderThemeBtn.Content = new Image { Source = Icons.Get(ThemeManager.IsDark ? "sun" : "moon"), Width = 24, Height = 24 };
+        HeaderThemeBtn.ToolTip = ThemeManager.IsDark ? (ar ? "الوضع الفاتح" : "Light mode") : (ar ? "الوضع الداكن" : "Dark mode");
+    }
+
+    private void LanguageBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsInitialized || LanguageBox.SelectedItem is not ComboBoxItem item || item.Tag is not string lang) return;
+        LanguageManager.Set(lang);
+        ApplyLanguage();
+        if (MainFrame.Content is FrameworkElement page)
+        {
+            page.FlowDirection = LanguageManager.Direction;
+            LanguageManager.ApplyToTree(page);
+            PlaceholderService.RefreshAll(page);
+        }
+        if (MainFrame.Content is PosPage pos) pos.ApplyLanguage();
+        if (MainFrame.Content is DashboardPage dashboard) dashboard.ApplyLanguage();
+        if (MainFrame.Content is StockPage stock) stock.ApplyLanguage();
+        if (MainFrame.Content is SalesPage sales) sales.ApplyLanguage();
+        // Re-apply shell text after page-specific refreshes and keep navigation on the left.
+        ApplyLanguage();
+        UpdateClock();
+    }
+
+    static void SetNavText(Button button, string text)
+    {
+        if (button.Content is StackPanel sp)
+        {
+            var label = sp.Children.OfType<TextBlock>().LastOrDefault();
+            if (label != null) label.Text = text;
+        }
+        else button.Content = text;
+    }
+
+    void ApplyLanguage()
+    {
+        var ar = LanguageManager.IsArabic;
+
+        // Keep the shell LTR while placing navigation on the left, as in the selected design.
+        FlowDirection = FlowDirection.LeftToRight;
+        Grid.SetColumn(SidebarPanel, 1);
+        Grid.SetColumn(WorkspacePanel, 0);
+        WorkspacePanel.FlowDirection = FlowDirection.LeftToRight;
+        SidebarPanel.FlowDirection = FlowDirection.RightToLeft;
+
+        BrandSubtitle.Text = ar ? "نظام إدارة المبيعات والمخازن" : "Sales & Inventory Management";
+        BrandSmall.Text = "Cashier Gold";
+        BrandFooterSmall.Text = "Design by Abdulrahman";
+        TitleBarSubtitle.Text = ar ? "نظام إدارة الأعمال" : "Business Management System";
+        FooterTagline.Text = ar ? "نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير" : "Integrated sales, inventory, customers & reports";
+
+        if (LanguageBox.Items.Count >= 2)
+        {
+            ((ComboBoxItem)LanguageBox.Items[0]).Content = ar ? "العربية" : "Arabic";
+            ((ComboBoxItem)LanguageBox.Items[1]).Content = "English";
+        }
+
+        SetNavText(HomeBtn, ar ? "الرئيسية" : "Dashboard");
+        SetNavText(PosBtn, ar ? "الكاشير" : "Cashier");
+        SetNavText(StockBtn, ar ? "المخزن" : "Inventory");
+        SetNavText(SalesBtn, ar ? "المبيعات" : "Sales");
+        SetNavText(ReturnsBtn, ar ? "المرتجعات" : "Returns");
+        SetNavText(PurchasesBtn, ar ? "المشتريات" : "Purchases");
+        SetNavText(TransfersBtn, ar ? "التحويلات" : "Transfers");
+        SetNavText(ShopPurchaseBtn, ar ? "شراء منتج للمحل" : "Shop purchase");
+        SetNavText(TraderPaymentBtn, ar ? "دفع فاتورة لتاجر" : "Trader payment");
+        SetNavText(BranchesBtn, ar ? "الفروع" : "Branches");
+        SetNavText(ReportsBtn, ar ? "التقارير" : "Reports");
+        SetNavText(UsersBtn, ar ? "المستخدمون والصلاحيات" : "Users & Permissions");
+        SetNavText(SettingsBtn, ar ? "الإعدادات والمزامنة" : "Settings & Sync");
+        SetNavText(BackupBtn, ar ? "النسخة الاحتياطية" : "Backup & Restore");
+        SetNavText(LogoutBtn, ar ? "تسجيل الخروج" : "Sign out"); FlyStartText.Text = ar ? "بدء شفت جديد" : "Start new shift"; FlyCloseText.Text = ar ? "تقفيل الشفت" : "Close shift"; PopupLogoutText.Text = ar ? "تسجيل الخروج" : "Sign out";
+        BrandFooter.Text = "Design by Abdulrahman";
+        HeaderUserName.Text = Session.CurrentUser?.DisplayName ?? (ar ? "مدير" : "Admin");
+        SectionSubtitle.Text = ar ? "إدارة أعمالك من مكان واحد" : "Manage your business from one place";
+        SetSync(ar ? "متصل" : "Online", true);
+        MenuButton.ToolTip = ar ? "القائمة" : "Menu";
+        HeaderThemeBtn.ToolTip = ar ? "التبديل بين الوضع الداكن والفاتح" : "Switch between dark and light mode";
+
+        UpdateThemeButtons();
+
+        // Translate all static labels in every loaded shell/page. T() supports both directions.
+        LanguageManager.ApplyToTree(this);
+
+        // Restore the fixed shell directions after the generic tree pass.
+        FlowDirection = FlowDirection.LeftToRight;
+        WorkspacePanel.FlowDirection = FlowDirection.LeftToRight;
+        SidebarPanel.FlowDirection = FlowDirection.RightToLeft;
+        PlaceholderService.RefreshAll(this);
+
+        if (MainFrame.Content is DependencyObject pageRoot)
+        {
+            if (pageRoot is FrameworkElement pageElement) pageElement.FlowDirection = LanguageManager.Direction;
+            LanguageManager.ApplyToTree(pageRoot);
+            if (MainFrame.Content is DashboardPage dashboard) dashboard.ApplyLanguage();
+            if (MainFrame.Content is PosPage pos) pos.ApplyLanguage();
+            if (MainFrame.Content is StockPage stockPage) stockPage.ApplyLanguage();
+            if (MainFrame.Content is SalesPage salesPage) salesPage.ApplyLanguage();
+            // Page-specific text is authoritative; translate any remaining static elements after it.
+            LanguageManager.ApplyToTree(pageRoot);
+            PlaceholderService.RefreshAll(pageRoot);
+            CurrentSectionText.Text = activeButton == HomeBtn ? (ar ? "الرئيسية" : "Dashboard")
+                : activeButton == PosBtn ? (ar ? "الكاشير" : "Cashier")
+                : activeButton == StockBtn ? (ar ? "المخزن" : "Inventory")
+                : activeButton == SalesBtn ? (ar ? "المبيعات" : "Sales")
+                : activeButton == ReturnsBtn ? (ar ? "المرتجعات" : "Returns")
+                : activeButton == PurchasesBtn ? (ar ? "المشتريات" : "Purchases")
+                : activeButton == TransfersBtn ? (ar ? "التحويلات" : "Transfers")
+                : activeButton == ShopPurchaseBtn ? (ar ? "شراء منتج للمحل" : "Shop purchase")
+                : activeButton == TraderPaymentBtn ? (ar ? "دفع فاتورة لتاجر" : "Trader payment")
+                : activeButton == BranchesBtn ? (ar ? "الفروع" : "Branches")
+                : activeButton == ReportsBtn ? (ar ? "التقارير" : "Reports")
+                : activeButton == UsersBtn ? (ar ? "المستخدمون والصلاحيات" : "Users & Permissions")
+                : activeButton == SettingsBtn ? (ar ? "الإعدادات والمزامنة" : "Settings & Sync")
+                : activeButton == BackupBtn ? (ar ? "النسخة الاحتياطية" : "Backup & Restore")
+                : (ar ? "الرئيسية" : "Dashboard");
+        }
+
+    }
+}
