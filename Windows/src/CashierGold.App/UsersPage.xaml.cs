@@ -3,13 +3,14 @@ namespace CashierGold.App;
 public partial class UsersPage:Page
 {
  public UsersPage(){InitializeComponent();Load();}
- void Load(){using var db=new AppDbContext();Grid.ItemsSource=db.Users.Where(x=>x.UserName!="gold").OrderBy(x=>x.UserName).AsNoTracking().ToList();}
+ void Load(){if(!Session.IsOwner){Grid.ItemsSource=null;return;}using var db=new AppDbContext();Grid.ItemsSource=db.Users.Where(x=>x.UserName!="gold").OrderBy(x=>x.UserName).AsNoTracking().ToList();}
  static bool IsSystemAdmin(AppUser u)=>u.UserName.Equals("gold",StringComparison.OrdinalIgnoreCase)||u.Role.Equals("Admin",StringComparison.OrdinalIgnoreCase);
  void Refresh_Click(object s,RoutedEventArgs e)=>Load();
- void Delete_Click(object s,RoutedEventArgs e){if((s as Button)?.Tag is not AppUser u)return;if(IsSystemAdmin(u)){LanguageManager.Box(LanguageManager.T("لا يمكن تعديل أو حذف مدير النظام."));return;}if(LanguageManager.Box(LanguageManager.T($"حذف المستخدم {u.UserName}؟"),"Cashier Gold",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;using var db=new AppDbContext();var x=db.Users.Find(u.Id);if(x!=null){x.IsActive=false;db.SaveChanges();_=CentralClient.PushOwnerUserAsync(x.UserName,x.PasswordHash,x.Role,x.DisplayName,false);}Load();}
- void Add_Click(object s,RoutedEventArgs e){var w=new UserEditor();if(w.ShowDialog()==true){try{using var db=new AppDbContext();db.Users.Add(w.User);db.SaveChanges();_=CentralClient.PushOwnerUserAsync(w.User.UserName,w.User.PasswordHash,w.User.Role,w.User.DisplayName,w.User.IsActive);Load();}catch(Exception ex){LanguageManager.Box(ex.Message);}}}
+ void Delete_Click(object s,RoutedEventArgs e){if(!Session.IsOwner){LanguageManager.Box(LanguageManager.T("إدارة المستخدمين لصاحب الشركة أو مدير النظام فقط."));return;}if((s as Button)?.Tag is not AppUser u)return;if(IsSystemAdmin(u)){LanguageManager.Box(LanguageManager.T("لا يمكن تعديل أو حذف مدير النظام."));return;}if(LanguageManager.Box(LanguageManager.T($"حذف المستخدم {u.UserName}؟"),"Cashier Gold",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;using var db=new AppDbContext();var x=db.Users.Find(u.Id);if(x!=null){x.IsActive=false;db.SaveChanges();_=CentralClient.PushOwnerUserAsync(x.UserName,x.PasswordHash,x.Role,x.DisplayName,false);}Load();}
+ void Add_Click(object s,RoutedEventArgs e){if(!Session.IsOwner){LanguageManager.Box(LanguageManager.T("إدارة المستخدمين لصاحب الشركة أو مدير النظام فقط."));return;}var w=new UserEditor();if(w.ShowDialog()==true){try{using var db=new AppDbContext();db.Users.Add(w.User);db.SaveChanges();_=CentralClient.PushOwnerUserAsync(w.User.UserName,w.User.PasswordHash,w.User.Role,w.User.DisplayName,w.User.IsActive);Load();}catch(Exception ex){LanguageManager.Box(ex.Message);}}}
  void Edit_Click(object s,RoutedEventArgs e)
  {
+  if(!Session.IsOwner){LanguageManager.Box(LanguageManager.T("إدارة المستخدمين لصاحب الشركة أو مدير النظام فقط."));return;}
   if((s as Button)?.Tag is not AppUser u)return;
   if(IsSystemAdmin(u)){LanguageManager.Box(LanguageManager.T("لا يمكن تعديل مدير النظام."));return;}
   var w=new UserEditor(u);

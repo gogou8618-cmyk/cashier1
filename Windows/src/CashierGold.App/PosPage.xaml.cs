@@ -68,6 +68,7 @@ public partial class PosPage : Page
         RefreshCartViews();
         RebuildTabs();
         UpdatePlaceholders();
+        Barcode.Focus();
     }
 
     void CloseOrder(int idx)
@@ -220,9 +221,14 @@ public partial class PosPage : Page
 
     decimal TryQty() => string.IsNullOrWhiteSpace(Qty.Text) ? 1m : (ParseQty(Qty.Text, out var q) && q > 0 ? q : 0m);
 
+    static string NormalizeDigits(string text) =>
+        (text ?? "").Trim()
+            .Replace('٠', '0').Replace('١', '1').Replace('٢', '2').Replace('٣', '3').Replace('٤', '4')
+            .Replace('٥', '5').Replace('٦', '6').Replace('٧', '7').Replace('٨', '8').Replace('٩', '9');
+
     void Add()
     {
-        var text = Barcode.Text.Trim();
+        var text = NormalizeDigits(Barcode.Text);
         if (string.IsNullOrWhiteSpace(text))
         {
             LanguageManager.Box(LanguageManager.T("اكتب اسم الصنف أو الباركود أولاً."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -238,20 +244,48 @@ public partial class PosPage : Page
         using var db = new AppDbContext();
         var p = db.Products.AsNoTracking().FirstOrDefault(x => x.IsActive && (x.Barcode == text || x.Name == text || x.Sku == text));
         decimal barcodeQty = 0;
-        // المنتجات المباعة بالوزن: آخر 3 أرقام من الباركود هي الجرامات.
-        // مثال: المنتج المسجل بكود أساس ينتهي بـ000، والكود الممسوح 5000000000250 يعني 250 جرام = 0.250 كجم.
-        if (p == null && text.All(char.IsDigit) && text.Length > 3 && int.TryParse(text[^3..], out var grams) && grams > 0 && grams <= 999)
+        // المنتجات المباعة بالوزن:
+        // 1) آخر 5 أرقام هي الجرامات (من 1 جم حتى 99.999 كجم — مثال 10 كيلو: 5000000010000 على كود 5000000000000)
+        // 2) باركود الميزان القياسي EAN-13: أول 7 أرقام للصنف + 5 أرقام للجرامات + رقم فحص أخير (مثال: 2000105100006)
+        // 3) التوافق مع صيغة آخر 3 أرقام للجرامات (001..999 جم)
+        if (p == null && text.All(char.IsDigit) && text.Length > 3)
         {
-            var baseCode = text[..^3];
-            p = db.Products.AsNoTracking().FirstOrDefault(x => x.IsActive &&
-                (x.Barcode == baseCode || x.Sku == baseCode ||
-                 (x.Barcode.StartsWith(baseCode) && x.Barcode.EndsWith("000")) ||
-                 (x.Sku.StartsWith(baseCode) && x.Sku.EndsWith("000"))));
-            if (p != null) barcodeQty = grams / 1000m;
+            if (text.Length > 5 && int.TryParse(text[^5..], out var grams5) && grams5 > 0 && grams5 <= 99999)
+            {
+                var base5 = text[..^5];
+                p = db.Products.AsNoTracking().FirstOrDefault(x => x.IsActive &&
+                    (x.Barcode == base5 || x.Sku == base5 ||
+                     (x.Barcode.Length == text.Length && x.Barcode.StartsWith(base5) && x.Barcode.EndsWith("00000")) ||
+                     (x.Sku.Length == text.Length && x.Sku.StartsWith(base5) && x.Sku.EndsWith("00000"))));
+                if (p != null) barcodeQty = grams5 / 1000m;
+            }
+
+            if (p == null && text.Length == 13 && int.TryParse(text[7..12], out var gramsEan) && gramsEan > 0 && gramsEan <= 99999)
+            {
+                var base7 = text[..7];
+                var base7Zeros = base7 + "00000";
+                p = db.Products.AsNoTracking().FirstOrDefault(x => x.IsActive &&
+                    (x.Barcode == base7 || x.Sku == base7 ||
+                     (x.Barcode.Length == 13 && x.Barcode.StartsWith(base7Zeros)) ||
+                     (x.Sku.Length == 13 && x.Sku.StartsWith(base7Zeros))));
+                if (p != null) barcodeQty = gramsEan / 1000m;
+            }
+
+            if (p == null && int.TryParse(text[^3..], out var grams3) && grams3 > 0 && grams3 <= 999)
+            {
+                var baseCode = text[..^3];
+                p = db.Products.AsNoTracking().FirstOrDefault(x => x.IsActive &&
+                    (x.Barcode == baseCode || x.Sku == baseCode ||
+                     (x.Barcode.StartsWith(baseCode) && x.Barcode.EndsWith("000")) ||
+                     (x.Sku.StartsWith(baseCode) && x.Sku.EndsWith("000"))));
+                if (p != null) barcodeQty = grams3 / 1000m;
+            }
         }
         if (p == null)
         {
             LanguageManager.Box(LanguageManager.T("المنتج غير موجود. اكتب الاسم أو الباركود كما هو مسجل في المنتجات."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Barcode.Focus();
+            Barcode.SelectAll();
             return;
         }
 
@@ -287,6 +321,8 @@ public partial class PosPage : Page
         if (newQty > row.AvailableQuantity)
         {
             LanguageManager.Box($"{(LanguageManager.IsArabic ? "الكمية المطلوبة أكبر من المتاح في المخزن." : "Requested quantity exceeds available stock.")}\n{(LanguageManager.IsArabic ? "المتاح" : "Available")}: {row.AvailableQuantity:#,##0.##}", LanguageManager.T("المخزون"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            Barcode.Focus();
+            Barcode.SelectAll();
             return;
         }
 
@@ -407,7 +443,7 @@ public partial class PosPage : Page
     void UpdatePaymentSummary(decimal total)
     {
         if (PaidAmount == null || RemainingAmount == null) return;
-        if (!decimal.TryParse(PaidAmount.Text?.Trim(), out var paid) || string.IsNullOrWhiteSpace(PaidAmount.Text))
+        if (string.IsNullOrWhiteSpace(PaidAmount.Text) || !ParseQty(PaidAmount.Text, out var paid))
         {
             RemainingLabel.Text = LanguageManager.IsArabic ? "الباقي" : "Change";
             RemainingAmount.Text = "—";
@@ -513,21 +549,27 @@ public partial class PosPage : Page
             if(ShiftService.OpenShift(db,Session.CurrentUser?.BranchId??1,Session.CurrentUser?.Id??1)==null){LanguageManager.Box("ابدأ شفت جديد قبل تسجيل المبيعات.");return;}
             var branchId = Session.CurrentUser?.BranchId ?? 1;
             var userId = Session.CurrentUser?.Id ?? 1;
-            var sale = new SaleService().CreateSale(db, branchId, warehouseId, userId, cart.Select(x => (x.ProductId, x.Quantity)), method);
-            LanguageManager.Box(LanguageManager.T("تم حفظ الفاتورة وخصم الكميات من المخزون بنجاح."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
-
-            // The sale is already committed. Printing is optional and must never cancel the sale.
-            var printAnswer = LanguageManager.Box(
-                LanguageManager.T("هل أنت متأكد من طباعة هذه الفاتورة؟"),
-                LanguageManager.T("طباعة الفاتورة"),
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-            if (printAnswer == MessageBoxResult.Yes)
-                PrintReceipt(sale, method, cart.ToList(), decimal.TryParse(PaidAmount.Text?.Trim(), out var paidNow) && !string.IsNullOrWhiteSpace(PaidAmount.Text) ? paidNow : null);
+            var cartSnapshot = cart.ToList();
+            decimal? paidSnapshot = !string.IsNullOrWhiteSpace(PaidAmount.Text) && ParseQty(PaidAmount.Text, out var paidNow) ? (decimal?)paidNow : null;
+            var sale = new SaleService().CreateSale(db, branchId, warehouseId, userId, cartSnapshot.Select(x => (x.ProductId, x.Quantity)), method);
 
             if (PosOrders.All.Count > 1) { PosOrders.RemoveAt(PosOrders.Index); SwitchTo(PosOrders.Index, false); }
             else { Clear_Click(null!, null!); RebuildTabs(); }
             LoadHistory();
+
+            // The sale is already committed. Printing is optional and must never cancel the sale.
+            var printAnswer = LanguageManager.Box(
+                LanguageManager.T("تم حفظ الفاتورة وخصم الكميات من المخزون بنجاح.\n\nهل أنت متأكد من طباعة هذه الفاتورة؟"),
+                LanguageManager.T("طباعة الفاتورة"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (printAnswer == MessageBoxResult.Yes)
+                PrintReceipt(sale, method, cartSnapshot, paidSnapshot);
+
+            // فتح درج الكاشير بعد قفل الفاتورة عبر زر الدفع سواء ضغط الكاشير نعم أو لا على رسالة الطباعة
+            var receiptCfg = AppSettingsStore.Load().Receipt ?? new ReceiptSettings();
+            if (receiptCfg.AutoOpenCashDrawer)
+                PosHardwareService.OpenCashDrawer(receiptCfg.PrinterName);
         }
         catch (Exception ex) { LanguageManager.Box(ex.Message, LanguageManager.T("تعذر إتمام البيع"), MessageBoxButton.OK, MessageBoxImage.Error); }
     }
@@ -537,7 +579,12 @@ public partial class PosPage : Page
     Window? hookedWindow;
     void HookKeys()
     {
-        Loaded += (_, _) => { hookedWindow = Window.GetWindow(this); if (hookedWindow != null) { hookedWindow.PreviewKeyDown -= GlobalKey; hookedWindow.PreviewKeyDown += GlobalKey; } };
+        Loaded += (_, _) =>
+        {
+            hookedWindow = Window.GetWindow(this);
+            if (hookedWindow != null) { hookedWindow.PreviewKeyDown -= GlobalKey; hookedWindow.PreviewKeyDown += GlobalKey; }
+            Dispatcher.BeginInvoke(() => Barcode.Focus(), System.Windows.Threading.DispatcherPriority.Input);
+        };
         Unloaded += (_, _) => { if (hookedWindow != null) hookedWindow.PreviewKeyDown -= GlobalKey; hookedWindow = null; };
     }
 
@@ -560,15 +607,28 @@ public partial class PosPage : Page
             var settings = AppSettingsStore.Load();
             var r = settings.Receipt ?? new ReceiptSettings();
             var dialog = new System.Windows.Controls.PrintDialog();
-            if (dialog.ShowDialog() != true) return;
+            var resolvedQueue = PosHardwareService.ResolvePrintQueue(r.PrinterName);
+            if (r.DirectPrintReceipt && resolvedQueue != null)
+            {
+                dialog.PrintQueue = resolvedQueue;
+            }
+            else
+            {
+                if (resolvedQueue != null) dialog.PrintQueue = resolvedQueue;
+                if (dialog.ShowDialog() != true) return;
+            }
 
             double mm = 96.0 / 25.4;
             var desiredWidth = r.PaperWidthMm * mm;
+            var printableW = dialog.PrintableAreaWidth > 0 ? dialog.PrintableAreaWidth : desiredWidth;
+            var printableH = dialog.PrintableAreaHeight > 0 ? dialog.PrintableAreaHeight : 1100;
+            var pageW = Math.Max(180, Math.Min(desiredWidth, printableW));
             var doc = new System.Windows.Documents.FlowDocument
             {
-                PageWidth = Math.Min(desiredWidth, dialog.PrintableAreaWidth),
-                PageHeight = dialog.PrintableAreaHeight,
-                PagePadding = new Thickness(18),
+                PageWidth = pageW,
+                ColumnWidth = pageW,
+                PageHeight = printableH,
+                PagePadding = new Thickness(6),
                 FlowDirection = LanguageManager.Direction,
                 FontSize = r.FontSize
             };
@@ -614,13 +674,15 @@ public partial class PosPage : Page
             if (r.ShowUnitPrice) visibleColumns.Add(LanguageManager.TData(r.UnitPriceLabel));
             if (r.ShowLineTotal) visibleColumns.Add(LanguageManager.TData(r.LineTotalLabel));
             var table = new System.Windows.Documents.Table { CellSpacing = 0 };
-            var widths = new List<double>();
-            if (r.ShowItemNumber) widths.Add(32);
-            widths.Add(150);
-            if (r.ShowQuantity) widths.Add(55);
-            if (r.ShowUnitPrice) widths.Add(70);
-            if (r.ShowLineTotal) widths.Add(75);
-            foreach (var w in widths) table.Columns.Add(new System.Windows.Documents.TableColumn { Width = new GridLength(w) });
+            var rawWeights = new List<double>();
+            if (r.ShowItemNumber) rawWeights.Add(26);
+            rawWeights.Add(110);
+            if (r.ShowQuantity) rawWeights.Add(42);
+            if (r.ShowUnitPrice) rawWeights.Add(52);
+            if (r.ShowLineTotal) rawWeights.Add(58);
+            var contentW = Math.Max(150, pageW - 14);
+            var weightSum = rawWeights.Sum();
+            foreach (var w in rawWeights) table.Columns.Add(new System.Windows.Documents.TableColumn { Width = new GridLength(contentW * (w / weightSum)) });
             var group = new System.Windows.Documents.TableRowGroup();
             var header = new System.Windows.Documents.TableRow();
             foreach (var text in visibleColumns)

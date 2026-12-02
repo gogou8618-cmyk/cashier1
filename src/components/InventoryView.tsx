@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ClipboardList, Edit3, Eye, History, Lock, Plus, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { AlertTriangle, ClipboardList, Edit3, Eye, History, Plus, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
@@ -78,8 +78,6 @@ export const InventoryView: React.FC<Props> = ({
   const [adjDelta, setAdjDelta] = useState('');
   const [adjReason, setAdjReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
-
-  const isManager = String(session.role || '').toLowerCase() === 'manager';
 
   useEffect(() => {
     if (selectedBranch) {
@@ -302,7 +300,7 @@ export const InventoryView: React.FC<Props> = ({
           IsWeighed: pWeighed,
           MinStock: Number(pMinStock) || 3,
           IsActive: true,
-          OwnerEdit: !isManager,
+          OwnerEdit: true,
         },
       });
       setMessage(
@@ -464,18 +462,12 @@ export const InventoryView: React.FC<Props> = ({
               {tr(english, 'إغلاق', 'Close')}
             </button>
           </div>
-          {editingBarcode && isManager && (
-            <div className="flex items-center gap-2 p-3 rounded-xl glass-inset text-xs" style={{ color: 'var(--gold)' }}>
-              <Lock className="w-4 h-4 shrink-0" />
-              {tr(english, 'تعديل سعر البيع الموحّد متاح لصاحب الشركة من الفرع الرئيسي فقط.', 'Only the company owner can change the unified sale price of an existing product.')}
-            </div>
-          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
             <input required readOnly={!!editingBarcode} value={pBarcode} onChange={(e) => setPBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input read-only:opacity-65 font-mono" />
             <input value={pSku} onChange={(e) => setPSku(e.target.value)} placeholder={tr(english, 'SKU / كود المنتج', 'SKU / Product code')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input font-mono" />
             <input required type="number" min="0" step="any" value={pBuy} onChange={(e) => setPBuy(e.target.value)} placeholder={tr(english, 'سعر الشراء', 'Purchase price')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
-            <input required readOnly={!!editingBarcode && isManager} type="number" min="0" step="any" value={pSell} onChange={(e) => setPSell(e.target.value)} placeholder={tr(english, 'سعر البيع', 'Sale price')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input read-only:opacity-65" />
+            <input required type="number" min="0" step="any" value={pSell} onChange={(e) => setPSell(e.target.value)} placeholder={tr(english, 'سعر البيع', 'Sale price')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
             <input type="number" min="0" value={pMinStock} onChange={(e) => setPMinStock(e.target.value)} placeholder={tr(english, 'حد التنبيه (اختياري)', 'Min stock (optional)')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
           </div>
           <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>

@@ -3,6 +3,7 @@ import { Pencil, Plus, RefreshCw, Shield, Trash2, User } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, SessionData, UserSummary } from '../types';
+import { canManageUsers } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -36,9 +37,14 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
   // Confirm delete modal
   const [deletingUser, setDeletingUser] = useState<UserSummary | null>(null);
 
-  const isManager = String(session.role || '').toLowerCase() === 'manager';
+  const canManage = canManageUsers(session.role);
+  const isManager = !canManage;
 
   const load = useCallback(async () => {
+    if (!canManage) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -50,7 +56,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
     } finally {
       setLoading(false);
     }
-  }, [client, english]);
+  }, [canManage, client, english]);
 
   useEffect(() => {
     load();
@@ -131,6 +137,21 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
     if (low === 'manager') return { label: tr(english, 'مدير فرع (Manager)', 'Manager'), color: 'var(--cyan)' };
     return { label: tr(english, 'كاشير (Cashier)', 'Cashier'), color: 'var(--status-online)' };
   };
+
+  if (!canManage) {
+    return (
+      <div className="max-w-3xl mx-auto p-6">
+        <div className="rounded-2xl p-6 border glass-card text-center space-y-2">
+          <h2 className="text-lg font-extrabold" style={{ color: 'var(--gold)' }}>
+            {tr(english, 'إدارة المستخدمين لصاحب الشركة أو مدير النظام فقط', 'Users & Permissions restricted to Owner or Admin')}
+          </h2>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'صلاحية إضافة أو تعديل أو حذف الحسابات متاحة لصاحب الشركة (Owner) أو مدير النظام فقط.', 'Only Company Owners or System Admins can add, edit, or delete user accounts.')}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">

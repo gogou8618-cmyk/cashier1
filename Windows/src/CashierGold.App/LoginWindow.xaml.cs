@@ -126,9 +126,6 @@ public partial class LoginWindow : Window
                 db.SaveChanges();
             }
 
-            if (string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase))
-                user.Role = "Owner";
-
             Session.CurrentUser = user;
             DialogResult = true;
         }

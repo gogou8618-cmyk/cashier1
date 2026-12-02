@@ -20,7 +20,22 @@ function daysAgoIso(days: number, hour = 13, minute = 20): string {
 
 export async function seedIfEmpty(db: D1Database): Promise<void> {
   const existingUser = await db.prepare('SELECT username FROM owner_users LIMIT 1').first();
-  if (existingUser) return;
+  if (existingUser) {
+    const repairTime = new Date().toISOString();
+    await db
+      .prepare(
+        "UPDATE owner_users SET role='Manager', updated_at=? WHERE username='manager' AND company_code='MAIN' AND role='Owner' AND display_name='سارة المدير'"
+      )
+      .bind(repairTime)
+      .run();
+    await db
+      .prepare(
+        "UPDATE owner_users SET role='Admin', updated_at=? WHERE lower(username)='gold' AND company_code='SYSTEM' AND role<>'Admin'"
+      )
+      .bind(repairTime)
+      .run();
+    return;
+  }
 
   const now = new Date().toISOString();
   const oneHourAgo = new Date(Date.now() - 3600000).toISOString();
@@ -55,7 +70,7 @@ export async function seedIfEmpty(db: D1Database): Promise<void> {
   // 3. Company Owners & Staff (strictly isolated per company_code)
   const usersSeed = [
     { username: 'owner', company: 'MAIN', pass: 'owner1234', role: 'Owner', name: 'أحمد المالك', branch: null },
-    { username: 'manager', company: 'MAIN', pass: 'manager1234', role: 'Owner', name: 'سارة المدير', branch: 'BR2' },
+    { username: 'manager', company: 'MAIN', pass: 'manager1234', role: 'Manager', name: 'سارة المدير', branch: 'BR2' },
     { username: 'cashier1', company: 'MAIN', pass: 'cashier1234', role: 'Cashier', name: 'محمود الكاشير', branch: 'MAIN' },
     { username: 'owner_a', company: 'COMP_A', pass: 'compa1234', role: 'Owner', name: 'خالد — شركة الأمل', branch: null },
     { username: 'owner_b', company: 'COMP_B', pass: 'compb1234', role: 'Owner', name: 'طارق — شركة النور', branch: null },

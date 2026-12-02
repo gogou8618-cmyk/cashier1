@@ -4,6 +4,7 @@ import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, SessionData, StatusResponse } from '../types';
 import { formatDateTime, money } from '../utils/events';
+import { canManageBranches } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -32,9 +33,14 @@ export const BranchesView: React.FC<Props> = ({
   const [editingCode, setEditingCode] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
 
-  const isManager = String(session.role || '').toLowerCase() === 'manager';
+  const isAdmin = canManageBranches(session.role);
+  const isManager = !isAdmin;
 
   const load = useCallback(async () => {
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -45,7 +51,7 @@ export const BranchesView: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [client, english]);
+  }, [client, english, isAdmin]);
 
   useEffect(() => {
     load();
@@ -121,6 +127,21 @@ export const BranchesView: React.FC<Props> = ({
       // ignore
     }
   };
+
+  if (!isAdmin) {
+    return (
+      <div className="max-w-3xl mx-auto p-6">
+        <div className="rounded-2xl p-6 border glass-card text-center space-y-2">
+          <h2 className="text-lg font-extrabold" style={{ color: 'var(--gold)' }}>
+            {tr(english, 'صفحة الفروع خاصة بمدير النظام فقط', 'Branches are restricted to System Admin only')}
+          </h2>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'إدارة الفروع واعتماد الأسعار متاحة لحساب مدير النظام (Admin) فقط.', 'Branch management and price approvals are only available to System Admin.')}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">
@@ -355,7 +376,7 @@ export const BranchesView: React.FC<Props> = ({
       )}
 
       {keyModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl p-6 border glass-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }}>
             <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{keyModal.title}</h3>
             {keyModal.note && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{keyModal.note}</p>}

@@ -27,7 +27,8 @@ public partial class MainWindow : Window
         ApplyLanguage();
         HeaderUserName.Text = $"{Session.CurrentUser?.DisplayName ?? (LanguageManager.IsArabic ? "مدير النظام" : "System Administrator")} — {RoleName(Session.CurrentUser?.Role)}";
         ApplyPermissions();
-        Navigate(HomeBtn, new DashboardPage(), LanguageManager.IsArabic ? "الرئيسية" : "Dashboard");
+        if (Session.Can("Home")) Navigate(HomeBtn, new DashboardPage(), LanguageManager.IsArabic ? "الرئيسية" : "Dashboard");
+        else Navigate(PosBtn, new PosPage(), LanguageManager.IsArabic ? "الكاشير" : "Cashier");
         UpdateClock();
         clockTimer.Interval = TimeSpan.FromSeconds(1);
         clockTimer.Tick += (_, __) => UpdateClock();
@@ -106,10 +107,10 @@ public partial class MainWindow : Window
 
     static string RoleName(string? r) => LanguageManager.IsArabic ? r switch
     {
-        "Owner" => "صاحب شركة", "Admin" => "صاحب شركة", "Manager" => "مدير", "Cashier" => "كاشير", "Employee" => "كاشير", _ => r ?? ""
+        "Owner" => "صاحب شركة", "Admin" => "مدير النظام", "Manager" => "مدير", "Cashier" => "كاشير", "Employee" => "كاشير", _ => r ?? ""
     } : r switch
     {
-        "Owner" => "Owner", "Admin" => "Owner", "Manager" => "Manager", "Cashier" => "Cashier", "Employee" => "Cashier", _ => r ?? ""
+        "Owner" => "Owner", "Admin" => "System Admin", "Manager" => "Manager", "Cashier" => "Cashier", "Employee" => "Cashier", _ => r ?? ""
     };
 
     void ApplyPermissions()
@@ -125,7 +126,7 @@ public partial class MainWindow : Window
         ReportsBtn.Visibility = Session.Can("Reports") ? Visibility.Visible : Visibility.Collapsed;
         UsersBtn.Visibility = Session.Can("Users") ? Visibility.Visible : Visibility.Collapsed;
         SettingsBtn.Visibility = Session.Can("Settings") ? Visibility.Visible : Visibility.Collapsed;
-        BackupBtn.Visibility = Session.IsOwner && Session.IsLoggedIn ? Visibility.Visible : Visibility.Collapsed;
+        BackupBtn.Visibility = Session.Can("Backup") ? Visibility.Visible : Visibility.Collapsed;
         ReturnsBtn.Visibility = Session.Can("Returns") ? Visibility.Visible : Visibility.Collapsed;
         ShopPurchaseBtn.Visibility = Session.Can("ShopPurchase") ? Visibility.Visible : Visibility.Collapsed;
         TraderPaymentBtn.Visibility = Session.Can("TraderPayment") ? Visibility.Visible : Visibility.Collapsed;
@@ -149,22 +150,29 @@ public partial class MainWindow : Window
             PlaceholderService.RefreshAll(page);
         }), System.Windows.Threading.DispatcherPriority.Loaded);
     }
+    static bool RequireFeature(string feature)
+    {
+        if (Session.Can(feature)) return true;
+        LanguageManager.Box(LanguageManager.T("غير مصرح لك بفتح هذه الصفحة."));
+        return false;
+    }
+
     public void OpenDashboardAction(string action)
     {
         switch (action)
         {
-            case "sale": Navigate(PosBtn, new PosPage(), LanguageManager.IsArabic ? "الكاشير" : "Cashier"); break;
-            case "purchase": Navigate(PurchasesBtn, new PurchasesPage(), LanguageManager.IsArabic ? "المشتريات" : "Purchases"); break;
-            case "expense": Navigate(ShopPurchaseBtn, new ExpensePage(), LanguageManager.IsArabic ? "إضافة مصروف" : "Add expense"); break;
-            case "product": Navigate(StockBtn, new StockPage(), LanguageManager.IsArabic ? "المخزون" : "Inventory"); break;
-            case "lowstock": Navigate(StockBtn, new StockPage(true), LanguageManager.IsArabic ? "المخزون" : "Inventory"); break;
-            case "reports": Navigate(ReportsBtn, new ReportsPage(), LanguageManager.IsArabic ? "التقارير" : "Reports"); break;
+            case "sale": if (RequireFeature("POS")) Navigate(PosBtn, new PosPage(), LanguageManager.IsArabic ? "الكاشير" : "Cashier"); break;
+            case "purchase": if (RequireFeature("Purchases")) Navigate(PurchasesBtn, new PurchasesPage(), LanguageManager.IsArabic ? "المشتريات" : "Purchases"); break;
+            case "expense": if (RequireFeature("ShopPurchase")) Navigate(ShopPurchaseBtn, new ExpensePage(), LanguageManager.IsArabic ? "إضافة مصروف" : "Add expense"); break;
+            case "product": if (RequireFeature("Stock")) Navigate(StockBtn, new StockPage(), LanguageManager.IsArabic ? "المخزون" : "Inventory"); break;
+            case "lowstock": if (RequireFeature("Stock")) Navigate(StockBtn, new StockPage(true), LanguageManager.IsArabic ? "المخزون" : "Inventory"); break;
+            case "reports": if (RequireFeature("Reports")) Navigate(ReportsBtn, new ReportsPage(), LanguageManager.IsArabic ? "التقارير" : "Reports"); break;
         }
     }
 
-    void Home_Click(object s, RoutedEventArgs e) => Navigate(HomeBtn, new DashboardPage(), LanguageManager.IsArabic ? "الرئيسية" : "Dashboard");
-    void POS_Click(object s, RoutedEventArgs e) => Navigate(PosBtn, new PosPage(), LanguageManager.IsArabic ? "الكاشير" : "Cashier");
-    void CashierFlyoutHost_MouseEnter(object s, System.Windows.Input.MouseEventArgs e) => CashierFlyout.IsOpen = true;
+    void Home_Click(object s, RoutedEventArgs e) { if (RequireFeature("Home")) Navigate(HomeBtn, new DashboardPage(), LanguageManager.IsArabic ? "الرئيسية" : "Dashboard"); }
+    void POS_Click(object s, RoutedEventArgs e) { if (RequireFeature("POS")) Navigate(PosBtn, new PosPage(), LanguageManager.IsArabic ? "الكاشير" : "Cashier"); }
+    void CashierFlyoutHost_MouseEnter(object s, System.Windows.Input.MouseEventArgs e) { if (Session.Can("POS")) CashierFlyout.IsOpen = true; }
     void CashierFlyoutHost_MouseLeave(object s, System.Windows.Input.MouseEventArgs e)
     {
         Dispatcher.BeginInvoke(new Action(() =>
@@ -175,6 +183,7 @@ public partial class MainWindow : Window
     void StartShiftFlyout_Click(object s, RoutedEventArgs e)
     {
         CashierFlyout.IsOpen = false;
+        if (!RequireFeature("POS")) return;
         var pos = MainFrame.Content as PosPage ?? new PosPage();
         Navigate(PosBtn, pos, LanguageManager.IsArabic ? "الكاشير" : "Cashier");
         pos.StartShiftFromShell();
@@ -182,26 +191,27 @@ public partial class MainWindow : Window
     void CloseShiftFlyout_Click(object s, RoutedEventArgs e)
     {
         CashierFlyout.IsOpen = false;
+        if (!RequireFeature("POS")) return;
         var pos = MainFrame.Content as PosPage ?? new PosPage();
         Navigate(PosBtn, pos, LanguageManager.IsArabic ? "الكاشير" : "Cashier");
         pos.CloseShiftFromShell();
     }
-    void Stock_Click(object s, RoutedEventArgs e) => Navigate(StockBtn, new StockPage(), LanguageManager.IsArabic ? "المخزون" : "Inventory");
-    void Sales_Click(object s, RoutedEventArgs e) => Navigate(SalesBtn, new SalesPage(), LanguageManager.IsArabic ? "المبيعات" : "Sales");
-    void Returns_Click(object s, RoutedEventArgs e) => Navigate(ReturnsBtn, new ReturnsPage(), LanguageManager.IsArabic ? "المرتجعات" : "Returns");
-    void Purchases_Click(object s, RoutedEventArgs e) => Navigate(PurchasesBtn, new PurchasesPage(), LanguageManager.IsArabic ? "المشتريات" : "Purchases");
-    void Transfers_Click(object s, RoutedEventArgs e) => Navigate(TransfersBtn, new TransfersPage(), LanguageManager.IsArabic ? "التحويلات" : "Transfers");
-    void Branches_Click(object s, RoutedEventArgs e) => Navigate(BranchesBtn, new BranchesPage(), LanguageManager.IsArabic ? "الفروع" : "Branches");
-    void Reports_Click(object s, RoutedEventArgs e) => Navigate(ReportsBtn, new ReportsPage(), LanguageManager.IsArabic ? "التقارير" : "Reports");
-    void Users_Click(object s, RoutedEventArgs e) => Navigate(UsersBtn, new UsersPage(), LanguageManager.IsArabic ? "المستخدمون والصلاحيات" : "Users & Permissions");
-    void Settings_Click(object s, RoutedEventArgs e) => Navigate(SettingsBtn, new SettingsPage(), LanguageManager.IsArabic ? "الإعدادات والمزامنة" : "Settings & Sync");
+    void Stock_Click(object s, RoutedEventArgs e) { if (RequireFeature("Stock")) Navigate(StockBtn, new StockPage(), LanguageManager.IsArabic ? "المخزون" : "Inventory"); }
+    void Sales_Click(object s, RoutedEventArgs e) { if (RequireFeature("Sales")) Navigate(SalesBtn, new SalesPage(), LanguageManager.IsArabic ? "المبيعات" : "Sales"); }
+    void Returns_Click(object s, RoutedEventArgs e) { if (RequireFeature("Returns")) Navigate(ReturnsBtn, new ReturnsPage(), LanguageManager.IsArabic ? "المرتجعات" : "Returns"); }
+    void Purchases_Click(object s, RoutedEventArgs e) { if (RequireFeature("Purchases")) Navigate(PurchasesBtn, new PurchasesPage(), LanguageManager.IsArabic ? "المشتريات" : "Purchases"); }
+    void Transfers_Click(object s, RoutedEventArgs e) { if (RequireFeature("Transfers")) Navigate(TransfersBtn, new TransfersPage(), LanguageManager.IsArabic ? "التحويلات" : "Transfers"); }
+    void Branches_Click(object s, RoutedEventArgs e) { if (RequireFeature("Branches")) Navigate(BranchesBtn, new BranchesPage(), LanguageManager.IsArabic ? "الفروع" : "Branches"); }
+    void Reports_Click(object s, RoutedEventArgs e) { if (RequireFeature("Reports")) Navigate(ReportsBtn, new ReportsPage(), LanguageManager.IsArabic ? "التقارير" : "Reports"); }
+    void Users_Click(object s, RoutedEventArgs e) { if (RequireFeature("Users")) Navigate(UsersBtn, new UsersPage(), LanguageManager.IsArabic ? "المستخدمون والصلاحيات" : "Users & Permissions"); }
+    void Settings_Click(object s, RoutedEventArgs e) { if (RequireFeature("Settings")) Navigate(SettingsBtn, new SettingsPage(), LanguageManager.IsArabic ? "الإعدادات والمزامنة" : "Settings & Sync"); }
     void Backup_Click(object s, RoutedEventArgs e)
     {
-        if (!Session.IsLoggedIn || !Session.IsOwner) { LanguageManager.Box(LanguageManager.T("غير مصرح لك باستخدام النسخ الاحتياطي.")); return; }
+        if (!Session.Can("Backup")) { LanguageManager.Box(LanguageManager.T("غير مصرح لك باستخدام النسخ الاحتياطي.")); return; }
         Navigate(BackupBtn, new BackupPage(), LanguageManager.IsArabic ? "النسخة الاحتياطية" : "Backup & Restore");
     }
-    void ShopPurchase_Click(object s, RoutedEventArgs e) => Navigate(ShopPurchaseBtn, new ShopPurchasePage(), LanguageManager.IsArabic ? "شراء منتج للمحل" : "Shop purchase");
-    void TraderPayment_Click(object s, RoutedEventArgs e) => Navigate(TraderPaymentBtn, new TraderPaymentPage(), LanguageManager.IsArabic ? "دفع فاتورة لتاجر" : "Trader payment");
+    void ShopPurchase_Click(object s, RoutedEventArgs e) { if (RequireFeature("ShopPurchase")) Navigate(ShopPurchaseBtn, new ShopPurchasePage(), LanguageManager.IsArabic ? "شراء منتج للمحل" : "Shop purchase"); }
+    void TraderPayment_Click(object s, RoutedEventArgs e) { if (RequireFeature("TraderPayment")) Navigate(TraderPaymentBtn, new TraderPaymentPage(), LanguageManager.IsArabic ? "دفع فاتورة لتاجر" : "Trader payment"); }
 
     void UpdateClock()
     {
@@ -444,7 +454,7 @@ public partial class MainWindow : Window
         SetNavText(BackupBtn, ar ? "النسخة الاحتياطية" : "Backup & Restore");
         SetNavText(LogoutBtn, ar ? "تسجيل الخروج" : "Sign out"); FlyStartText.Text = ar ? "بدء شفت جديد" : "Start new shift"; FlyCloseText.Text = ar ? "تقفيل الشفت" : "Close shift"; PopupLogoutText.Text = ar ? "تسجيل الخروج" : "Sign out";
         BrandFooter.Text = "Design by Abdulrahman";
-        HeaderUserName.Text = Session.CurrentUser?.DisplayName ?? (ar ? "مدير" : "Admin");
+        HeaderUserName.Text = $"{Session.CurrentUser?.DisplayName ?? (ar ? "مدير النظام" : "System Administrator")} — {RoleName(Session.CurrentUser?.Role)}";
         SectionSubtitle.Text = ar ? "إدارة أعمالك من مكان واحد" : "Manage your business from one place";
         SetSync(ar ? "متصل" : "Online", true);
         MenuButton.ToolTip = ar ? "القائمة" : "Menu";

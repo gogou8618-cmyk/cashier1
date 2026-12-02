@@ -24,7 +24,14 @@ import { tr } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData, StatusResponse, SyncLogEntry, UserSummary } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../../utils/mobileOps';
+import { canAccessSettings, canManageBranches, canManageUsers } from '../../utils/permissions';
 import { DesktopIcon } from '../DesktopIcon';
+import {
+  connectSerialCashDrawer,
+  isWebSerialSupported,
+  openCashDrawerAfterSale,
+  triggerCleanPrint,
+} from '../../utils/posHardware';
 import { DEFAULT_RECEIPT_SETTINGS, loadReceiptSettings, saveReceiptSettings, type WindowsReceiptSettings } from './receiptConfig';
 
 interface InventoryReportRow {
@@ -115,10 +122,9 @@ export const DesktopReportsPanel: React.FC<{
   const [inventoryDialogRows, setInventoryDialogRows] = useState<InventoryReportRow[] | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
+  void darkTheme;
 
   const recomputeSales = useCallback(
     (ops: MobileEvent[], f: string, t: string) => {
@@ -313,7 +319,7 @@ export const DesktopReportsPanel: React.FC<{
       </div>
 
       {/* Filter & Actions Bar */}
-      <div className="rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 glass-card" style={{ borderColor: cardBorder }}>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 text-xs">
             <span>{tr(english, 'من:', 'From:')}</span>
@@ -321,8 +327,7 @@ export const DesktopReportsPanel: React.FC<{
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="h-9 rounded-xl border px-2.5 text-xs outline-none"
-              style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+              className="h-9 rounded-xl px-2.5 text-xs outline-none glass-input"
             />
           </div>
           <div className="flex items-center gap-1.5 text-xs">
@@ -331,8 +336,7 @@ export const DesktopReportsPanel: React.FC<{
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
-              className="h-9 rounded-xl border px-2.5 text-xs outline-none"
-              style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+              className="h-9 rounded-xl px-2.5 text-xs outline-none glass-input"
             />
           </div>
         </div>
@@ -352,8 +356,7 @@ export const DesktopReportsPanel: React.FC<{
               recomputeSales(allOps, fromDate, toDate);
               setPrintReportOpen(true);
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer win-btn-slate"
           >
             <Printer className="w-4 h-4" style={{ color: '#5CE1F6' }} />
             <span>{tr(english, 'طباعة التقرير', 'Print report')}</span>
@@ -363,7 +366,7 @@ export const DesktopReportsPanel: React.FC<{
 
       {/* 3 KPI Cards matching ReportsPage.xaml UniformGrid Columns="3" */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div className="rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'إجمالي المبيعات', 'Total sales')}</span>
             <DesktopIcon name="cash" size={26} />
@@ -373,7 +376,7 @@ export const DesktopReportsPanel: React.FC<{
           </div>
         </div>
 
-        <div className="rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'عدد الفواتير', 'Invoices')}</span>
             <DesktopIcon name="report" size={26} />
@@ -381,7 +384,7 @@ export const DesktopReportsPanel: React.FC<{
           <div className="text-2xl font-extrabold tabular-nums mt-3">{invoiceCount}</div>
         </div>
 
-        <div className="rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'متوسط الفاتورة', 'Average invoice')}</span>
             <DesktopIcon name="chart" size={26} />
@@ -392,7 +395,7 @@ export const DesktopReportsPanel: React.FC<{
         </div>
       </div>
 
-      <div className="rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
         <h3 className="text-base font-bold">{tr(english, 'قراءة التقرير', 'Reading the report')}</h3>
         <p className="text-xs mt-1.5" style={{ color: mutedColor }}>
           {tr(english, 'استخدم الفترة الزمنية بالأعلى لإعادة حساب المؤشرات المعروضة.', 'Use the date range above to recalculate displayed KPIs.')}
@@ -400,7 +403,7 @@ export const DesktopReportsPanel: React.FC<{
       </div>
 
       {/* الجرد Card matching ReportsPage.xaml lines 7-17 */}
-      <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-3 glass-card" style={{ borderColor: cardBorder }}>
         <div>
           <h3 className="text-lg font-bold">{tr(english, 'الجرد', 'Inventory Audit')}</h3>
           <p className="text-xs mt-1" style={{ color: mutedColor }}>
@@ -418,8 +421,7 @@ export const DesktopReportsPanel: React.FC<{
               type="date"
               value={invFrom}
               onChange={(e) => setInvFrom(e.target.value)}
-              className="h-9 rounded-xl border px-2.5 text-xs outline-none"
-              style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+              className="h-9 rounded-xl px-2.5 text-xs outline-none glass-input"
             />
           </div>
           <div className="flex items-center gap-1.5 text-xs">
@@ -428,8 +430,7 @@ export const DesktopReportsPanel: React.FC<{
               type="date"
               value={invTo}
               onChange={(e) => setInvTo(e.target.value)}
-              className="h-9 rounded-xl border px-2.5 text-xs outline-none"
-              style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+              className="h-9 rounded-xl px-2.5 text-xs outline-none glass-input"
             />
           </div>
           <button
@@ -445,8 +446,8 @@ export const DesktopReportsPanel: React.FC<{
 
       {/* Printable Financial Summary Modal */}
       {printReportOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setPrintReportOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 bg-white text-slate-900" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-4" onClick={() => setPrintReportOpen(false)}>
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 p-5 space-y-3 bg-white/95 backdrop-blur-md text-slate-900 shadow-2xl cg-print-target" onClick={(e) => e.stopPropagation()}>
             <div className="text-center border-b border-slate-200 pb-3">
               <div className="text-lg font-extrabold">{tr(english, 'تقرير المبيعات', 'Sales Report')}</div>
               <div className="text-xs text-slate-500 mt-0.5">{fromDate} — {toDate}</div>
@@ -465,11 +466,11 @@ export const DesktopReportsPanel: React.FC<{
                 <span className="font-bold tabular-nums">{money(averageInvoice)} {currSuffix}</span>
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 cg-no-print">
               <button type="button" onClick={() => setPrintReportOpen(false)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">
                 {tr(english, 'إغلاق', 'Close')}
               </button>
-              <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+              <button type="button" onClick={() => triggerCleanPrint()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
                 <Printer className="w-4 h-4" />
                 <span>{tr(english, 'طباعة', 'Print')}</span>
               </button>
@@ -480,14 +481,14 @@ export const DesktopReportsPanel: React.FC<{
 
       {/* InventoryReportDialog Modal (matching InventoryReportDialog.cs 9 columns) */}
       {inventoryDialogRows && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setInventoryDialogRows(null)}>
-          <div className="w-full max-w-5xl rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setInventoryDialogRows(null)}>
+          <div className="w-full max-w-5xl rounded-2xl border p-5 space-y-3 glass-modal cg-print-target" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <DesktopIcon name="report" size={22} />
                 <h3 className="text-lg font-bold">{tr(english, 'تقرير الجرد', 'Inventory Report')}</h3>
               </div>
-              <button type="button" onClick={() => setInventoryDialogRows(null)} className="cursor-pointer opacity-75 hover:opacity-100">
+              <button type="button" onClick={() => setInventoryDialogRows(null)} className="cursor-pointer opacity-75 hover:opacity-100 cg-no-print">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -495,9 +496,9 @@ export const DesktopReportsPanel: React.FC<{
               {tr(english, `من ${invFrom} إلى ${invTo}`, `From ${invFrom} to ${invTo}`)}
             </div>
 
-            <div className="rounded-xl border overflow-x-auto max-h-[430px]" style={{ borderColor: cardBorder }}>
-              <table className="w-full text-xs">
-                <thead className="sticky top-0" style={{ backgroundColor: insetBg }}>
+            <div className="rounded-xl border overflow-x-auto max-h-[430px] glass-inset" style={{ borderColor: cardBorder }}>
+              <table className="w-full text-xs glass-table">
+                <thead className="sticky top-0 backdrop-blur-md">
                   <tr>
                     <th className="p-2.5 text-start">{tr(english, 'المنتج', 'Product')}</th>
                     <th className="p-2.5 text-start">{tr(english, 'المخزن', 'Warehouse')}</th>
@@ -510,9 +511,9 @@ export const DesktopReportsPanel: React.FC<{
                     <th className="p-2.5 text-center">{tr(english, 'آخر المدة', 'Closing')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y" style={{ borderColor: cardBorder }}>
+                <tbody className="divide-y divide-slate-400/15">
                   {inventoryDialogRows.map((r) => (
-                    <tr key={r.barcode} className="hover:bg-white/5">
+                    <tr key={r.barcode}>
                       <td className="p-2.5 font-semibold">{r.name}</td>
                       <td className="p-2.5" style={{ color: mutedColor }}>{r.warehouseName}</td>
                       <td className="p-2.5 text-center tabular-nums">{qtyFmt(r.opening, r.isWeighed)}</td>
@@ -535,11 +536,11 @@ export const DesktopReportsPanel: React.FC<{
               </table>
             </div>
 
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setInventoryDialogRows(null)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+            <div className="flex justify-end gap-2 cg-no-print">
+              <button type="button" onClick={() => setInventoryDialogRows(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إغلاق', 'Close')}
               </button>
-              <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+              <button type="button" onClick={() => triggerCleanPrint()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
                 <Printer className="w-4 h-4" />
                 <span>{tr(english, 'طباعة', 'Print')}</span>
               </button>
@@ -598,14 +599,14 @@ export const DesktopBranchesPanel: React.FC<{
   const [editModal, setEditModal] = useState<{ code: string; name: string; active: boolean; msg?: string } | null>(null);
   const [keyDialog, setKeyDialog] = useState<{ code: string; name: string; key: string; pairing: string; note: string } | null>(null);
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
+  void darkTheme;
 
-  const isOwner = (session.role || '').toLowerCase() === 'owner' || (session.role || '').toLowerCase() === 'admin';
+  const isAdmin = canManageBranches(session.role);
 
   const refreshAll = useCallback(async () => {
+    if (!isAdmin) return;
     setBusy(true);
     try {
       const [st, logRes] = await Promise.all([
@@ -637,11 +638,11 @@ export const DesktopBranchesPanel: React.FC<{
     } finally {
       setBusy(false);
     }
-  }, [client, english, serverUrl, session.accessToken]);
+  }, [client, english, isAdmin, serverUrl, session.accessToken]);
 
   useEffect(() => {
-    refreshAll();
-  }, [refreshAll]);
+    if (isAdmin) refreshAll();
+  }, [isAdmin, refreshAll]);
 
   const suggestNextCode = () => {
     let max = 1;
@@ -659,8 +660,8 @@ export const DesktopBranchesPanel: React.FC<{
   });
 
   const decidePrice = async (id: number, verb: 'approve' | 'reject') => {
-    if (!isOwner) {
-      setBranchNote(tr(english, 'اعتماد الأسعار لصاحب الشركة فقط.', 'Price approval is restricted to owner.'));
+    if (!isAdmin) {
+      setBranchNote(tr(english, 'اعتماد الأسعار لمدير النظام فقط.', 'Price approval is restricted to System Admin.'));
       return;
     }
     try {
@@ -680,6 +681,20 @@ export const DesktopBranchesPanel: React.FC<{
   const reqPct = Math.min(100, (todayReq / reqLimit) * 100);
   const bytesIn = statusData?.usage?.month?.bytesIn ?? 0;
   const bytesOut = statusData?.usage?.month?.bytesOut ?? 0;
+
+  if (!isAdmin) {
+    return (
+      <div className="p-6">
+        <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
+          <Lock className="w-8 h-8 mx-auto text-amber-400" />
+          <h2 className="text-lg font-bold">{tr(english, 'صفحة الفروع خاصة بمدير النظام فقط', 'Branches are restricted to System Admin only')}</h2>
+          <p className="text-xs" style={{ color: mutedColor }}>
+            {tr(english, 'إدارة الفروع وتغيير مفاتيحها واعتماد الأسعار متاحة لمدير النظام (Admin) فقط.', 'Managing branches, rotating keys, and approving prices require System Admin.')}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 space-y-4">
@@ -704,10 +719,10 @@ export const DesktopBranchesPanel: React.FC<{
       {/* Top 3 Cards matching BranchesPage.xaml lines 9-55 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         {/* Card 1: Server connection settings */}
-        <div className="rounded-2xl border p-4 space-y-2.5" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 space-y-2.5 glass-card" style={{ borderColor: cardBorder }}>
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-base font-bold">{tr(english, 'إعدادات الاتصال بالخادم', 'Server connection')}</h3>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-500/20">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold glass-inset">
               <span className={`w-2.5 h-2.5 rounded-full ${connState === 'ok' ? 'bg-emerald-400' : connState === 'fail' ? 'bg-rose-500' : 'bg-slate-400'}`} />
               <span>{connState === 'ok' ? tr(english, 'متصل', 'Connected') : connState === 'fail' ? tr(english, 'غير متصل', 'Disconnected') : tr(english, 'غير مختبر', 'Untested')}</span>
             </span>
@@ -720,8 +735,7 @@ export const DesktopBranchesPanel: React.FC<{
             value={serverUrl}
             onChange={(e) => setServerUrl(e.target.value)}
             placeholder="https://...workers.dev"
-            className="w-full h-9 rounded-xl border px-3 text-xs outline-none"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="w-full h-9 rounded-xl px-3 text-xs outline-none glass-input"
           />
 
           <div className="text-xs font-semibold">{tr(english, 'مفتاح الاتصال', 'Sync Key')}</div>
@@ -731,14 +745,12 @@ export const DesktopBranchesPanel: React.FC<{
               type={showKey ? 'text' : 'password'}
               value={syncKey}
               onChange={(e) => setSyncKey(e.target.value)}
-              className="flex-1 h-9 rounded-xl border px-3 text-xs outline-none"
-              style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+              className="flex-1 h-9 rounded-xl px-3 text-xs outline-none glass-input"
             />
             <button
               type="button"
               onClick={() => setShowKey((v) => !v)}
-              className="h-9 w-9 rounded-xl border flex items-center justify-center cursor-pointer"
-              style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+              className="h-9 w-9 rounded-xl flex items-center justify-center cursor-pointer btn-glass"
             >
               {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
@@ -747,7 +759,7 @@ export const DesktopBranchesPanel: React.FC<{
           <div className="grid grid-cols-2 gap-2">
             <div>
               <div className="text-[11px] mb-1">{tr(english, 'مهلة الاتصال', 'Timeout')}</div>
-              <select value={timeoutSec} onChange={(e) => setTimeoutSec(e.target.value)} className="w-full h-9 rounded-xl border px-2 text-xs" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+              <select value={timeoutSec} onChange={(e) => setTimeoutSec(e.target.value)} className="w-full h-9 rounded-xl px-2 text-xs outline-none glass-input">
                 <option value="5">5s</option>
                 <option value="8">8s</option>
                 <option value="15">15s</option>
@@ -757,7 +769,7 @@ export const DesktopBranchesPanel: React.FC<{
             </div>
             <div>
               <div className="text-[11px] mb-1">{tr(english, 'محاولات إعادة الاتصال', 'Retries')}</div>
-              <select value={retryCount} onChange={(e) => setRetryCount(e.target.value)} className="w-full h-9 rounded-xl border px-2 text-xs" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+              <select value={retryCount} onChange={(e) => setRetryCount(e.target.value)} className="w-full h-9 rounded-xl px-2 text-xs outline-none glass-input">
                 <option value="0">0</option>
                 <option value="1">1</option>
                 <option value="2">2</option>
@@ -781,7 +793,7 @@ export const DesktopBranchesPanel: React.FC<{
         </div>
 
         {/* Card 2: Sync settings */}
-        <div className="rounded-2xl border p-4 space-y-2.5" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 space-y-2.5 glass-card" style={{ borderColor: cardBorder }}>
           <h3 className="text-base font-bold">{tr(english, 'إعدادات المزامنة', 'Sync settings')}</h3>
           <label className="flex items-center gap-2 text-xs opacity-75">
             <input type="checkbox" checked readOnly />
@@ -789,7 +801,7 @@ export const DesktopBranchesPanel: React.FC<{
           </label>
           <div>
             <div className="text-xs mb-1">{tr(english, 'تكرار المزامنة', 'Sync interval')}</div>
-            <select disabled value="1" className="w-full h-9 rounded-xl border px-2 text-xs opacity-75" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+            <select disabled value="1" className="w-full h-9 rounded-xl px-2 text-xs opacity-75 outline-none glass-input">
               <option value="1">{tr(english, 'كل دقيقة', 'Every minute')}</option>
             </select>
           </div>
@@ -821,7 +833,7 @@ export const DesktopBranchesPanel: React.FC<{
         </div>
 
         {/* Card 3: Shared Catalog Checklist */}
-        <div className="rounded-2xl border p-4 space-y-2 text-xs" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 space-y-2 text-xs glass-card" style={{ borderColor: cardBorder }}>
           <h3 className="text-base font-bold mb-1">{tr(english, 'البيانات المشتركة بين الفروع', 'Shared branch catalog')}</h3>
           <div className="text-emerald-400">✓ {tr(english, 'كتالوج المنتجات', 'Product catalog')}</div>
           <div className="text-emerald-400">✓ {tr(english, 'الباركود', 'Barcodes')}</div>
@@ -831,14 +843,14 @@ export const DesktopBranchesPanel: React.FC<{
           <div className="text-emerald-400">✓ {tr(english, 'المنتجات الجديدة', 'New products')}</div>
           <div className="text-emerald-400">✓ {tr(english, 'تعديلات المنتجات', 'Product updates')}</div>
           <div className="text-emerald-400">✓ {tr(english, 'سجل تغييرات الأسعار (على الخادم)', 'Server price audit log')}</div>
-          <div className="rounded-xl p-2.5 mt-2 text-[11px] leading-relaxed" style={{ backgroundColor: 'rgba(201, 162, 77, 0.14)' }}>
+          <div className="rounded-xl p-2.5 mt-2 text-[11px] leading-relaxed glass-inset" style={{ borderColor: 'color-mix(in srgb, var(--gold) 32%, var(--border))' }}>
             {tr(english, 'تعديل أسعار البيع الموحدة واعتماد المنتجات الجديدة — متاح فقط لصاحب الشركة. أي تعديل من فرع يبقى معلقًا حتى يعتمده المالك.', 'Unified price edits and new product approvals are restricted to the company owner.')}
           </div>
         </div>
       </div>
 
       {/* Linked Branches Card */}
-      <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-3 glass-card" style={{ borderColor: cardBorder }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-bold">{tr(english, 'الفروع المرتبطة', 'Linked branches')}</h3>
           <input
@@ -846,8 +858,7 @@ export const DesktopBranchesPanel: React.FC<{
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={tr(english, 'ابحث عن فرع...', 'Search branch...')}
-            className="flex-1 min-w-[200px] max-w-md h-9 rounded-xl border px-3 text-xs outline-none"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="flex-1 min-w-[200px] max-w-md h-9 rounded-xl px-3 text-xs outline-none glass-input"
           />
           <button
             type="button"
@@ -859,9 +870,9 @@ export const DesktopBranchesPanel: React.FC<{
           </button>
         </div>
 
-        <div className="rounded-xl border overflow-x-auto" style={{ borderColor: cardBorder }}>
-          <table className="w-full text-xs">
-            <thead style={{ backgroundColor: insetBg }}>
+        <div className="rounded-xl border overflow-x-auto glass-inset" style={{ borderColor: cardBorder }}>
+          <table className="w-full text-xs glass-table">
+            <thead>
               <tr>
                 <th className="p-2.5 text-start">{tr(english, 'اسم الفرع', 'Branch name')}</th>
                 <th className="p-2.5 text-center">{tr(english, 'الكود', 'Code')}</th>
@@ -871,11 +882,11 @@ export const DesktopBranchesPanel: React.FC<{
                 <th className="p-2.5 text-center">{tr(english, 'الإجراءات', 'Actions')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y" style={{ borderColor: cardBorder }}>
+            <tbody className="divide-y divide-slate-400/15">
               {filteredBranches.map((b) => {
                 const online = b.active && b.online;
                 return (
-                  <tr key={b.code} className="hover:bg-white/5">
+                  <tr key={b.code}>
                     <td className="p-2.5 font-bold cursor-pointer hover:underline" onClick={() => onOpenBranch(b.code)}>
                       {b.name} {!b.active && tr(english, '(موقوف)', '(Inactive)')}
                     </td>
@@ -897,8 +908,7 @@ export const DesktopBranchesPanel: React.FC<{
                         <button
                           type="button"
                           onClick={() => refreshAll()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
-                          style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass"
                         >
                           <RefreshCw className="w-3 h-3" />
                           <span>{tr(english, 'مزامنة الآن', 'Sync now')}</span>
@@ -906,8 +916,7 @@ export const DesktopBranchesPanel: React.FC<{
                         <button
                           type="button"
                           onClick={() => setEditModal({ code: b.code, name: b.name, active: b.active })}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
-                          style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass"
                         >
                           <span>{tr(english, 'إعدادات', 'Settings')}</span>
                         </button>
@@ -923,17 +932,17 @@ export const DesktopBranchesPanel: React.FC<{
       </div>
 
       {/* Price Approvals Card */}
-      <div className="rounded-2xl border p-4 space-y-2.5" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-2.5 glass-card" style={{ borderColor: cardBorder }}>
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-bold">{tr(english, 'طلبات اعتماد الأسعار والمنتجات الجديدة', 'Pending price & product approvals')}</h3>
-          <button type="button" onClick={refreshAll} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+          <button type="button" onClick={refreshAll} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass">
             <RefreshCw className="w-3.5 h-3.5" />
             <span>{tr(english, 'تحديث', 'Refresh')}</span>
           </button>
         </div>
-        <div className="rounded-xl border overflow-x-auto" style={{ borderColor: cardBorder }}>
-          <table className="w-full text-xs">
-            <thead style={{ backgroundColor: insetBg }}>
+        <div className="rounded-xl border overflow-x-auto glass-inset" style={{ borderColor: cardBorder }}>
+          <table className="w-full text-xs glass-table">
+            <thead>
               <tr>
                 <th className="p-2.5 text-start">{tr(english, 'الباركود', 'Barcode')}</th>
                 <th className="p-2.5 text-start">{tr(english, 'المنتج', 'Product')}</th>
@@ -943,7 +952,7 @@ export const DesktopBranchesPanel: React.FC<{
                 <th className="p-2.5 text-center">{tr(english, 'القرار', 'Decision')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y" style={{ borderColor: cardBorder }}>
+            <tbody className="divide-y divide-slate-400/15">
               {prices.map((pr) => (
                 <tr key={pr.id}>
                   <td className="p-2.5 font-mono">{pr.barcode}</td>
@@ -976,23 +985,23 @@ export const DesktopBranchesPanel: React.FC<{
       </div>
 
       {/* Sync Log Card */}
-      <div className="rounded-2xl border p-4 space-y-2.5" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-2.5 glass-card" style={{ borderColor: cardBorder }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-bold">{tr(english, 'سجل المزامنة والأخطاء', 'Sync & error log')}</h3>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={refreshAll} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+            <button type="button" onClick={refreshAll} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass">
               <RefreshCw className="w-3.5 h-3.5" />
               <span>{tr(english, 'إعادة محاولة الفاشل', 'Retry failed')}</span>
             </button>
-            <button type="button" onClick={refreshAll} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+            <button type="button" onClick={refreshAll} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass">
               <RefreshCw className="w-3.5 h-3.5" />
               <span>{tr(english, 'تحديث', 'Refresh')}</span>
             </button>
           </div>
         </div>
-        <div className="rounded-xl border overflow-x-auto max-h-64" style={{ borderColor: cardBorder }}>
-          <table className="w-full text-xs">
-            <thead className="sticky top-0" style={{ backgroundColor: insetBg }}>
+        <div className="rounded-xl border overflow-x-auto max-h-64 glass-inset" style={{ borderColor: cardBorder }}>
+          <table className="w-full text-xs glass-table">
+            <thead className="sticky top-0 backdrop-blur-md">
               <tr>
                 <th className="p-2 text-start">{tr(english, 'التاريخ والوقت', 'Date & Time')}</th>
                 <th className="p-2 text-center">{tr(english, 'الفرع', 'Branch')}</th>
@@ -1003,7 +1012,7 @@ export const DesktopBranchesPanel: React.FC<{
                 <th className="p-2 text-start">{tr(english, 'التفاصيل', 'Details')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y" style={{ borderColor: cardBorder }}>
+            <tbody className="divide-y divide-slate-400/15">
               {logs.map((l) => (
                 <tr key={l.id}>
                   <td className="p-2" style={{ color: mutedColor }}>{formatDateTime12(l.ts, english)}</td>
@@ -1029,7 +1038,7 @@ export const DesktopBranchesPanel: React.FC<{
 
       {/* Bottom 2-Col: Service Usage + Branch Independence */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="rounded-2xl border p-4 space-y-2 text-xs" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 space-y-2 text-xs glass-card" style={{ borderColor: cardBorder }}>
           <h3 className="text-base font-bold">{tr(english, 'الخدمة المركزية والاستهلاك', 'Central service & usage')}</h3>
           <div>{tr(english, 'حالة الخدمة المركزية: ', 'Central service: ')}{connState === 'ok' ? tr(english, 'متصلة', 'Connected') : tr(english, 'غير متصلة', 'Offline')}</div>
           <div>
@@ -1039,13 +1048,13 @@ export const DesktopBranchesPanel: React.FC<{
             {tr(english, 'آخر مزامنة عامة: ', 'Last general sync: ')}{statusData?.lastGeneralSync ? formatDateTime12(statusData.lastGeneralSync, english) : '—'}
           </div>
           <div>{tr(english, `طلبات اليوم: ${todayReq} / ${reqLimit} (${reqPct.toFixed(1)}%)`, `Today's requests: ${todayReq} / ${reqLimit} (${reqPct.toFixed(1)}%)`)}</div>
-          <div className="w-full h-2 rounded-full overflow-hidden" style={{ backgroundColor: insetBg }}>
+          <div className="w-full h-2 rounded-full overflow-hidden glass-inset">
             <div className="h-full rounded-full" style={{ width: `${reqPct}%`, backgroundColor: '#5CE1F6' }} />
           </div>
           <div>{tr(english, `البيانات المتبادلة هذا الشهر: ↑ ${formatBytes(bytesIn)}  ↓ ${formatBytes(bytesOut)}`, `Monthly traffic: ↑ ${formatBytes(bytesIn)}  ↓ ${formatBytes(bytesOut)}`)}</div>
         </div>
 
-        <div className="rounded-2xl border p-4 space-y-1.5 text-xs" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 space-y-1.5 text-xs glass-card" style={{ borderColor: cardBorder }}>
           <h3 className="text-base font-bold mb-1">{tr(english, 'استقلال الفروع والأمان', 'Branch isolation & security')}</h3>
           <div className="text-emerald-400">✓ {tr(english, 'المخزون والمشتريات والمبيعات والمرتجعات والمصروفات والخزينة والشيفتات وحسابات الموردين تبقى محلية في كل فرع ولا تُوزَّع على الفروع الأخرى.', 'Inventory, sales, shifts, expenses & cash stay isolated per branch.')}</div>
           <div className="text-emerald-400">✓ {tr(english, 'كل فرع له مفتاح خاص؛ الخادم يرفض أي إرسال أو قراءة باسم فرع آخر.', 'Each branch has a dedicated key enforced by the server.')}</div>
@@ -1056,24 +1065,24 @@ export const DesktopBranchesPanel: React.FC<{
 
       {/* Add Branch Modal */}
       {addModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setAddModal(null)}>
-          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setAddModal(null)}>
+          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, 'إضافة فرع جديد', 'Add new branch')}</h3>
             <div>
               <label className="block text-xs font-semibold mb-1">{tr(english, 'كود الفرع (اتولد تلقائي ويمكنك تعديله)', 'Branch code')}</label>
-              <input dir="ltr" type="text" value={addModal.code} onChange={(e) => setAddModal({ ...addModal, code: e.target.value.toUpperCase() })} className="w-full h-10 rounded-xl border px-3 text-center font-mono text-sm" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input dir="ltr" type="text" value={addModal.code} onChange={(e) => setAddModal({ ...addModal, code: e.target.value.toUpperCase() })} className="w-full h-10 rounded-xl px-3 text-center font-mono text-sm outline-none glass-input" />
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">{tr(english, 'اسم الفرع', 'Branch name')}</label>
-              <input type="text" value={addModal.name} onChange={(e) => setAddModal({ ...addModal, name: e.target.value })} placeholder={tr(english, 'مثال: فرع المعادي', 'e.g. Maadi Branch')} className="w-full h-10 rounded-xl border px-3 text-sm" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" value={addModal.name} onChange={(e) => setAddModal({ ...addModal, name: e.target.value })} placeholder={tr(english, 'مثال: فرع المعادي', 'e.g. Maadi Branch')} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">{tr(english, 'العنوان (اختياري)', 'Address (optional)')}</label>
-              <input type="text" value={addModal.address} onChange={(e) => setAddModal({ ...addModal, address: e.target.value })} className="w-full h-10 rounded-xl border px-3 text-sm" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" value={addModal.address} onChange={(e) => setAddModal({ ...addModal, address: e.target.value })} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
             </div>
             {addModal.error && <div className="text-xs font-bold text-rose-400">{addModal.error}</div>}
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setAddModal(null)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>{tr(english, 'إلغاء', 'Cancel')}</button>
+              <button type="button" onClick={() => setAddModal(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">{tr(english, 'إلغاء', 'Cancel')}</button>
               <button
                 type="button"
                 onClick={async () => {
@@ -1102,16 +1111,16 @@ export const DesktopBranchesPanel: React.FC<{
 
       {/* Edit Branch Modal */}
       {editModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setEditModal(null)}>
-          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setEditModal(null)}>
+          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, `إعدادات الفرع ${editModal.code}`, `Branch Settings (${editModal.code})`)}</h3>
             <div>
               <label className="block text-xs font-semibold mb-1">{tr(english, 'كود الفرع (ثابت)', 'Branch Code')}</label>
-              <input dir="ltr" readOnly value={editModal.code} className="w-full h-10 rounded-xl border px-3 text-sm opacity-75" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input dir="ltr" readOnly value={editModal.code} className="w-full h-10 rounded-xl px-3 text-sm opacity-75 outline-none glass-input" />
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">{tr(english, 'اسم الفرع', 'Branch Name')}</label>
-              <input type="text" value={editModal.name} onChange={(e) => setEditModal({ ...editModal, name: e.target.value })} className="w-full h-10 rounded-xl border px-3 text-sm" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" value={editModal.name} onChange={(e) => setEditModal({ ...editModal, name: e.target.value })} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
             </div>
             <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
               <input type="checkbox" checked={editModal.active} onChange={(e) => setEditModal({ ...editModal, active: e.target.checked })} />
@@ -1146,12 +1155,11 @@ export const DesktopBranchesPanel: React.FC<{
                     setEditModal({ ...editModal, msg: err instanceof Error ? err.message : tr(english, 'فشل التغيير', 'Failed') });
                   }
                 }}
-                className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer"
-                style={{ borderColor: cardBorder }}
+                className="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass"
               >
                 {tr(english, 'تغيير مفتاح الفرع', 'Rotate key')}
               </button>
-              <button type="button" onClick={() => setEditModal(null)} className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => setEditModal(null)} className="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إغلاق', 'Close')}
               </button>
             </div>
@@ -1161,8 +1169,8 @@ export const DesktopBranchesPanel: React.FC<{
 
       {/* ShowKeyDialog Pairing Modal */}
       {keyDialog && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setKeyDialog(null)}>
-          <div className="w-full max-w-lg rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setKeyDialog(null)}>
+          <div className="w-full max-w-lg rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2">
               <Lock className="w-5 h-5" style={{ color: '#EAB949' }} />
               <h3 className="text-lg font-bold">{tr(english, `مفتاح الفرع ${keyDialog.code}`, `Branch Key ${keyDialog.code}`)}</h3>
@@ -1171,21 +1179,21 @@ export const DesktopBranchesPanel: React.FC<{
             <div className="text-xs" style={{ color: mutedColor }}>
               {tr(english, '① الطريقة السريعة: انسخ كود الربط السريع ده والصقه في صفحة الإعدادات واضغط "ربط تلقائي":', '1) Quick Pairing Code:')}
             </div>
-            <textarea dir="ltr" readOnly rows={3} value={keyDialog.pairing} className="w-full rounded-xl border p-2.5 text-[11px] font-mono" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+            <textarea dir="ltr" readOnly rows={3} value={keyDialog.pairing} className="w-full rounded-xl p-2.5 text-[11px] font-mono outline-none glass-input" />
             <div className="text-xs" style={{ color: mutedColor }}>
               {tr(english, '② أو المفتاح الخام للربط اليدوي:', '2) Raw Key:')}
             </div>
-            <input dir="ltr" readOnly value={keyDialog.key} className="w-full h-9 rounded-xl border px-3 text-xs font-mono" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+            <input dir="ltr" readOnly value={keyDialog.key} className="w-full h-9 rounded-xl px-3 text-xs font-mono outline-none glass-input" />
             <div className="flex flex-wrap gap-2 pt-1">
               <button type="button" onClick={() => navigator.clipboard?.writeText(keyDialog.pairing)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
                 <Copy className="w-3.5 h-3.5" />
                 <span>{tr(english, 'نسخ كود الربط السريع', 'Copy pairing code')}</span>
               </button>
-              <button type="button" onClick={() => navigator.clipboard?.writeText(keyDialog.key)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => navigator.clipboard?.writeText(keyDialog.key)} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 <Copy className="w-3.5 h-3.5" />
                 <span>{tr(english, 'نسخ المفتاح فقط', 'Copy key only')}</span>
               </button>
-              <button type="button" onClick={() => setKeyDialog(null)} className="ms-auto px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => setKeyDialog(null)} className="ms-auto px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إغلاق', 'Close')}
               </button>
             </div>
@@ -1223,12 +1231,17 @@ export const DesktopUsersPanel: React.FC<{
 
   const [deleteConfirm, setDeleteConfirm] = useState<UserSummary | null>(null);
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
+  void darkTheme;
+
+  const canManage = canManageUsers(session.role);
 
   const loadUsers = useCallback(async () => {
+    if (!canManage) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const [uRes, sRes] = await Promise.all([client.users(), client.status()]);
@@ -1239,7 +1252,7 @@ export const DesktopUsersPanel: React.FC<{
     } finally {
       setLoading(false);
     }
-  }, [client, english]);
+  }, [canManage, client, english]);
 
   useEffect(() => {
     loadUsers();
@@ -1247,9 +1260,23 @@ export const DesktopUsersPanel: React.FC<{
 
   const isSystemAdmin = (u: UserSummary) => u.username.toLowerCase() === 'gold' || u.role.toLowerCase() === 'admin';
 
+  if (!canManage) {
+    return (
+      <div className="p-6">
+        <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
+          <Lock className="w-8 h-8 mx-auto text-amber-400" />
+          <h2 className="text-lg font-bold">{tr(english, 'المستخدمون والصلاحيات لصاحب الشركة أو مدير النظام فقط', 'Users & Permissions is restricted to Owner or Admin')}</h2>
+          <p className="text-xs" style={{ color: mutedColor }}>
+            {tr(english, 'إضافة وحذف وتعديل الحسابات متاح لصاحب الشركة أو مدير النظام فقط.', 'Only Company Owners or System Admins can add, edit, or delete user accounts.')}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 space-y-4">
-      <div className="rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 glass-card" style={{ borderColor: cardBorder }}>
         <div>
           <h1 className="text-3xl font-bold">{tr(english, 'المستخدمون والصلاحيات', 'Users & Permissions')}</h1>
           <p className="text-xs mt-1" style={{ color: mutedColor }}>
@@ -1277,8 +1304,7 @@ export const DesktopUsersPanel: React.FC<{
           <button
             type="button"
             onClick={loadUsers}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             <span>{tr(english, 'تحديث', 'Refresh')}</span>
@@ -1288,9 +1314,9 @@ export const DesktopUsersPanel: React.FC<{
 
       {msg && <div className="text-xs font-bold text-amber-400 px-1">{msg}</div>}
 
-      <div className="rounded-2xl border overflow-hidden" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
-        <table className="w-full text-xs">
-          <thead style={{ backgroundColor: insetBg }}>
+      <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
+        <table className="w-full text-xs glass-table">
+          <thead>
             <tr>
               <th className="p-3 text-start">{tr(english, 'اسم المستخدم', 'Username')}</th>
               <th className="p-3 text-start">{tr(english, 'الاسم', 'Display Name')}</th>
@@ -1300,11 +1326,11 @@ export const DesktopUsersPanel: React.FC<{
               <th className="p-3 text-center w-20">{tr(english, 'حذف', 'Delete')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y" style={{ borderColor: cardBorder }}>
+          <tbody className="divide-y divide-slate-400/15">
             {users.map((u) => {
               const locked = isSystemAdmin(u);
               return (
-                <tr key={u.username} className="hover:bg-white/5">
+                <tr key={u.username}>
                   <td className="p-3 font-mono font-bold">{u.username}</td>
                   <td className="p-3 font-semibold">{u.display_name || u.username}</td>
                   <td className="p-3 text-center">{u.role}</td>
@@ -1358,8 +1384,8 @@ export const DesktopUsersPanel: React.FC<{
 
       {/* Add/Edit User Modal matching UserEditor in UsersPage.xaml.cs */}
       {editor && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setEditor(null)}>
-          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setEditor(null)}>
+          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">
               {editor.mode === 'add' ? tr(english, 'إضافة مستخدم', 'Add User') : tr(english, 'تعديل مستخدم', 'Edit User')}
             </h3>
@@ -1370,8 +1396,7 @@ export const DesktopUsersPanel: React.FC<{
                 readOnly={editor.mode === 'edit'}
                 value={editor.username}
                 onChange={(e) => setEditor({ ...editor, username: e.target.value })}
-                className="w-full h-10 rounded-xl border px-3 text-sm"
-                style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input"
               />
             </div>
             <div>
@@ -1380,8 +1405,7 @@ export const DesktopUsersPanel: React.FC<{
                 type="text"
                 value={editor.displayName}
                 onChange={(e) => setEditor({ ...editor, displayName: e.target.value })}
-                className="w-full h-10 rounded-xl border px-3 text-sm"
-                style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input"
               />
             </div>
             <div>
@@ -1392,13 +1416,12 @@ export const DesktopUsersPanel: React.FC<{
                 type="password"
                 value={editor.password}
                 onChange={(e) => setEditor({ ...editor, password: e.target.value })}
-                className="w-full h-10 rounded-xl border px-3 text-sm"
-                style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">{tr(english, 'الصلاحية', 'Role')}</label>
-              <select value={editor.role} onChange={(e) => setEditor({ ...editor, role: e.target.value })} className="w-full h-10 rounded-xl border px-3 text-sm" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+              <select value={editor.role} onChange={(e) => setEditor({ ...editor, role: e.target.value })} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input">
                 <option value="Cashier">Cashier</option>
                 <option value="Manager">Manager</option>
                 <option value="Owner">Owner</option>
@@ -1406,7 +1429,7 @@ export const DesktopUsersPanel: React.FC<{
             </div>
             <div>
               <label className="block text-xs font-semibold mb-1">{tr(english, 'الفرع', 'Branch')}</label>
-              <select value={editor.branchCode} onChange={(e) => setEditor({ ...editor, branchCode: e.target.value })} className="w-full h-10 rounded-xl border px-3 text-sm" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+              <select value={editor.branchCode} onChange={(e) => setEditor({ ...editor, branchCode: e.target.value })} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input">
                 {branches.map((b) => (
                   <option key={b.code} value={b.code}>{b.name} ({b.code})</option>
                 ))}
@@ -1414,7 +1437,7 @@ export const DesktopUsersPanel: React.FC<{
             </div>
             {editor.error && <div className="text-xs font-bold text-rose-400">{editor.error}</div>}
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditor(null)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => setEditor(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إلغاء', 'Cancel')}
               </button>
               <button
@@ -1422,6 +1445,10 @@ export const DesktopUsersPanel: React.FC<{
                 onClick={async () => {
                   if (!editor.username.trim() || (editor.mode === 'add' && !editor.password)) {
                     setEditor({ ...editor, error: tr(english, 'اسم المستخدم وكلمة المرور مطلوبان.', 'Username and password required.') });
+                    return;
+                  }
+                  if (editor.password && editor.password.length < 8) {
+                    setEditor({ ...editor, error: tr(english, 'كلمة المرور يجب أن تكون 8 أحرف على الأقل.', 'Password must be at least 8 characters.') });
                     return;
                   }
                   try {
@@ -1438,6 +1465,7 @@ export const DesktopUsersPanel: React.FC<{
                         displayName: editor.displayName.trim() || editor.username,
                         role: editor.role,
                         branchCode: editor.branchCode,
+                        ...(editor.password ? { password: editor.password } : {}),
                       });
                     }
                     setEditor(null);
@@ -1457,11 +1485,11 @@ export const DesktopUsersPanel: React.FC<{
 
       {/* Delete Confirm */}
       {deleteConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setDeleteConfirm(null)}>
-          <div className="w-full max-w-sm rounded-2xl border p-5 space-y-4" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setDeleteConfirm(null)}>
+          <div className="w-full max-w-sm rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-bold">{tr(english, `حذف المستخدم ${deleteConfirm.username}؟`, `Delete user ${deleteConfirm.username}?`)}</div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setDeleteConfirm(null)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => setDeleteConfirm(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'لا', 'No')}
               </button>
               <button
@@ -1509,22 +1537,35 @@ export const DesktopSettingsPanel: React.FC<{
   const [multiCashier, setMultiCashier] = useState(true);
   const [statusText, setStatusText] = useState('');
 
-  const [syncLogs, setSyncLogs] = useState<Array<{ timestamp: string; operation: string; state: string; details: string }>>([]);
+  const [syncLogs, setSyncLogs] = useState<Array<{ timestamp: string; operation: string; state: string; details: string }>>(() => {
+    try {
+      const raw = localStorage.getItem('cg_desktop_sync_logs_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
   const [receipt, setReceipt] = useState<WindowsReceiptSettings>(() => loadReceiptSettings());
   const [resetReceiptConfirm, setResetReceiptConfirm] = useState(false);
 
   const keyFileRef = useRef<HTMLInputElement | null>(null);
   const logoFileRef = useRef<HTMLInputElement | null>(null);
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
 
   const recordActivity = useCallback(
     (operation: string, state: string, details: string) => {
       const ts = formatDateTime12(new Date().toISOString(), english);
-      setSyncLogs((prev) => [{ timestamp: ts, operation, state, details }, ...prev].slice(0, 80));
+      setSyncLogs((prev) => {
+        const next = [{ timestamp: ts, operation, state, details }, ...prev].slice(0, 80);
+        try {
+          localStorage.setItem('cg_desktop_sync_logs_v1', JSON.stringify(next));
+        } catch {
+          // ignore storage limit
+        }
+        return next;
+      });
     },
     [english]
   );
@@ -1582,13 +1623,26 @@ export const DesktopSettingsPanel: React.FC<{
         type="text"
         value={String(receipt[k] ?? '')}
         onChange={(e) => setReceipt({ ...receipt, [k]: e.target.value })}
-        className="w-full h-9 rounded-xl border px-2.5 text-xs outline-none"
-        style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+        className="w-full h-9 rounded-xl px-2.5 text-xs outline-none glass-input"
       />
     </div>
   );
 
   const latestSync = syncLogs[0];
+
+  if (!canAccessSettings(session.role)) {
+    return (
+      <div className="p-6">
+        <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
+          <Lock className="w-8 h-8 mx-auto text-amber-400" />
+          <h2 className="text-lg font-bold">{tr(english, 'الإعدادات والمزامنة لصاحب الشركة أو مدير النظام فقط', 'Settings & Sync is restricted to Owner or Admin')}</h2>
+          <p className="text-xs" style={{ color: mutedColor }}>
+            {tr(english, 'هذا الحساب لا يملك صلاحية الوصول إلى صفحة الإعدادات والمزامنة.', 'This account does not have permission to access Settings & Sync.')}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 space-y-4">
@@ -1600,14 +1654,14 @@ export const DesktopSettingsPanel: React.FC<{
       </div>
 
       {/* Sync Config Card matching SettingsPage.xaml lines 8-36 */}
-      <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-3 glass-card" style={{ borderColor: cardBorder }}>
         <h2 className="text-lg font-bold">{tr(english, 'إعداد المزامنة بين الفروع', 'Multi-branch sync setup')}</h2>
         <p className="text-xs" style={{ color: mutedColor }}>
           {tr(english, 'اترك الرابط فارغاً للعمل Offline فقط. عند وضع رابط خادم Cashier Gold تتم مزامنة الأحداث تلقائياً عند توفر الإنترنت.', 'Leave URL blank for offline mode. Enter server URL to sync automatically.')}
         </p>
 
         {/* Quick Pairing Box */}
-        <div className="rounded-xl border p-3.5 space-y-2" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+        <div className="rounded-xl border p-3.5 space-y-2 glass-inset" style={{ borderColor: 'color-mix(in srgb, var(--gold) 35%, var(--border))' }}>
           <div className="text-xs font-extrabold" style={{ color: '#EAB949' }}>
             ⚡ {tr(english, 'ربط سريع من فرع آخر (أسهل طريقة)', 'Quick branch pairing')}
           </div>
@@ -1620,8 +1674,7 @@ export const DesktopSettingsPanel: React.FC<{
             value={pairingCode}
             onChange={(e) => setPairingCode(e.target.value)}
             placeholder="CGPAIR1:..."
-            className="w-full rounded-xl border p-2.5 text-xs font-mono outline-none"
-            style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+            className="w-full rounded-xl p-2.5 text-xs font-mono outline-none glass-input"
           />
           <button type="button" onClick={quickLink} className="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
             {tr(english, 'ربط تلقائي', 'Auto-link')}
@@ -1631,16 +1684,16 @@ export const DesktopSettingsPanel: React.FC<{
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div>
             <div className="font-semibold mb-1">{tr(english, 'رابط الخادم', 'Server URL')}</div>
-            <input dir="ltr" type="text" value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+            <input dir="ltr" type="text" value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
           </div>
           <div>
             <div className="font-semibold mb-1">{tr(english, 'كود الشركة', 'Company code')}</div>
-            <input dir="ltr" type="text" value={companyCode} onChange={(e) => setCompanyCode(e.target.value.toUpperCase())} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+            <input dir="ltr" type="text" value={companyCode} onChange={(e) => setCompanyCode(e.target.value.toUpperCase())} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
           </div>
           <div>
             <div className="font-semibold mb-1">{tr(english, 'مفتاح المزامنة', 'Sync key')}</div>
             <div className="flex items-center gap-2">
-              <input dir="ltr" type="password" value={syncKey} onChange={(e) => setSyncKey(e.target.value)} className="flex-1 h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input dir="ltr" type="password" value={syncKey} onChange={(e) => setSyncKey(e.target.value)} className="flex-1 h-9 rounded-xl px-3 outline-none glass-input" />
               <input
                 ref={keyFileRef}
                 type="file"
@@ -1657,7 +1710,7 @@ export const DesktopSettingsPanel: React.FC<{
                   e.target.value = '';
                 }}
               />
-              <button type="button" onClick={() => keyFileRef.current?.click()} className="inline-flex items-center gap-1 px-3 h-9 rounded-xl border text-xs font-bold cursor-pointer" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+              <button type="button" onClick={() => keyFileRef.current?.click()} className="inline-flex items-center gap-1 px-3 h-9 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span>{tr(english, 'استيراد من ملف', 'Import file')}</span>
               </button>
@@ -1665,11 +1718,11 @@ export const DesktopSettingsPanel: React.FC<{
           </div>
           <div>
             <div className="font-semibold mb-1">{tr(english, 'كود الفرع', 'Branch code')}</div>
-            <input dir="ltr" type="text" value={branchCode} onChange={(e) => setBranchCode(e.target.value.toUpperCase())} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+            <input dir="ltr" type="text" value={branchCode} onChange={(e) => setBranchCode(e.target.value.toUpperCase())} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
           </div>
           <div className="md:col-span-2">
             <div className="font-semibold mb-1">{tr(english, 'معرّف الجهاز', 'Device ID')}</div>
-            <input dir="ltr" readOnly value={deviceId} className="w-full h-9 rounded-xl border px-3 opacity-75" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+            <input dir="ltr" readOnly value={deviceId} className="w-full h-9 rounded-xl px-3 opacity-75 outline-none glass-input" />
           </div>
         </div>
 
@@ -1687,6 +1740,12 @@ export const DesktopSettingsPanel: React.FC<{
           <button
             type="button"
             onClick={() => {
+              onSessionUpdate({
+                ...session,
+                serverUrl: serverUrl.trim() || window.location.origin,
+                companyCode: companyCode.trim().toUpperCase() || session.companyCode,
+                branchCode: branchCode.trim().toUpperCase() || session.branchCode,
+              });
               setStatusText(tr(english, 'تم حفظ الإعدادات.', 'Settings saved.'));
               recordActivity(tr(english, 'حفظ الإعدادات', 'Save settings'), tr(english, 'نجاح', 'Success'), `${companyCode} / ${branchCode}`);
             }}
@@ -1701,15 +1760,14 @@ export const DesktopSettingsPanel: React.FC<{
               recordActivity(tr(english, 'مزامنة الآن', 'Sync now'), tr(english, 'انتهت', 'Done'), `${companyCode} / ${branchCode}`);
               setStatusText(tr(english, 'تمت مزامنة البيانات مع الخادم.', 'Synced with server.'));
             }}
-            className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass"
           >
             {tr(english, 'مزامنة الآن', 'Sync now')}
           </button>
-          <button type="button" onClick={testConnection} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+          <button type="button" onClick={testConnection} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
             {tr(english, 'اختبار الاتصال', 'Test connection')}
           </button>
-          <button type="button" onClick={onToggleTheme} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ backgroundColor: insetBg, borderColor: '#EAB949', color: '#EAB949' }}>
+          <button type="button" onClick={onToggleTheme} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass" style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))', color: 'var(--gold)' }}>
             {darkTheme ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             <span>{darkTheme ? tr(english, 'الوضع الفاتح', 'Light mode') : tr(english, 'الوضع الداكن', 'Dark mode')}</span>
           </button>
@@ -1718,36 +1776,36 @@ export const DesktopSettingsPanel: React.FC<{
       </div>
 
       {/* Sync Monitor 4 Cards + Log Table matching SettingsPage.xaml lines 38-51 */}
-      <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-3 glass-card" style={{ borderColor: cardBorder }}>
         <h3 className="text-lg font-bold" style={{ color: '#EAB949' }}>{tr(english, 'متابعة الاتصال والمزامنة', 'Sync monitor')}</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-          <div className="rounded-xl border p-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+          <div className="rounded-xl border p-3 glass-inset" style={{ borderColor: cardBorder }}>
             <div style={{ color: mutedColor }}>{tr(english, 'اتصال الخادم', 'Server')}</div>
             <div className="font-bold text-sm mt-1" style={{ color: '#EAB949' }}>{serverUrl ? tr(english, 'جاهز للاختبار', 'Configured') : tr(english, 'غير مهيأ', 'Not configured')}</div>
           </div>
-          <div className="rounded-xl border p-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+          <div className="rounded-xl border p-3 glass-inset" style={{ borderColor: cardBorder }}>
             <div style={{ color: mutedColor }}>{tr(english, 'إعداد الفرع', 'Branch config')}</div>
             <div className="font-bold text-sm mt-1 text-emerald-400">{tr(english, 'بيانات الفرع موجودة', 'Configured')}</div>
             <div className="text-[11px]" style={{ color: mutedColor }}>{companyCode} | {branchCode}</div>
           </div>
-          <div className="rounded-xl border p-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+          <div className="rounded-xl border p-3 glass-inset" style={{ borderColor: cardBorder }}>
             <div style={{ color: mutedColor }}>{tr(english, 'آخر مزامنة', 'Last sync')}</div>
             <div className="font-bold text-sm mt-1">{latestSync?.timestamp || tr(english, 'لا توجد عملية مسجلة', 'None')}</div>
           </div>
-          <div className="rounded-xl border p-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+          <div className="rounded-xl border p-3 glass-inset" style={{ borderColor: cardBorder }}>
             <div style={{ color: mutedColor }}>{tr(english, 'حالة المزامنة', 'Sync state')}</div>
             <div className="font-bold text-sm mt-1 text-amber-400">{latestSync?.state || tr(english, 'في انتظار المزامنة', 'Waiting')}</div>
           </div>
         </div>
 
-        <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
-          <div className="grid grid-cols-12 px-3 py-2 text-[11px] font-bold" style={{ backgroundColor: insetBg }}>
+        <div className="rounded-xl border overflow-hidden glass-inset" style={{ borderColor: cardBorder }}>
+          <div className="grid grid-cols-12 px-3 py-2 text-[11px] font-bold border-b" style={{ borderColor: cardBorder }}>
             <span className="col-span-3">{tr(english, 'التاريخ والوقت', 'Date & Time')}</span>
             <span className="col-span-3">{tr(english, 'العملية', 'Operation')}</span>
             <span className="col-span-2">{tr(english, 'الحالة', 'Status')}</span>
             <span className="col-span-4">{tr(english, 'التفاصيل', 'Details')}</span>
           </div>
-          <div className="divide-y max-h-40 overflow-y-auto" style={{ borderColor: cardBorder }}>
+          <div className="divide-y divide-slate-400/15 max-h-40 overflow-y-auto">
             {syncLogs.map((l, i) => (
               <div key={i} className="grid grid-cols-12 px-3 py-2 text-[11px]">
                 <span className="col-span-3 truncate" style={{ color: mutedColor }}>{l.timestamp}</span>
@@ -1764,7 +1822,7 @@ export const DesktopSettingsPanel: React.FC<{
       </div>
 
       {/* Receipt Designer matching SettingsPage.xaml lines 53-120 */}
-      <div className="rounded-2xl border p-4 space-y-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-4 glass-card" style={{ borderColor: cardBorder }}>
         <div>
           <h2 className="text-xl font-bold">{tr(english, 'بيانات الفاتورة والرسيت', 'Receipt & Invoice Designer')}</h2>
           <p className="text-xs mt-1" style={{ color: mutedColor }}>
@@ -1778,35 +1836,35 @@ export const DesktopSettingsPanel: React.FC<{
             <h3 className="text-base font-bold">{tr(english, 'بيانات المحل', 'Store Info')}</h3>
             <div>
               <div className="font-semibold mb-1">{tr(english, 'اسم المحل', 'Store name')}</div>
-              <input type="text" value={receipt.storeName} onChange={(e) => setReceipt({ ...receipt, storeName: e.target.value })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" value={receipt.storeName} onChange={(e) => setReceipt({ ...receipt, storeName: e.target.value })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
             </div>
             <div>
               <div className="font-semibold mb-1">{tr(english, 'العنوان', 'Address')}</div>
-              <input type="text" value={receipt.storeAddress} onChange={(e) => setReceipt({ ...receipt, storeAddress: e.target.value })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" value={receipt.storeAddress} onChange={(e) => setReceipt({ ...receipt, storeAddress: e.target.value })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
             </div>
             <div>
               <div className="font-semibold mb-1">{tr(english, 'رقم الهاتف', 'Phone')}</div>
-              <input type="text" value={receipt.storePhone} onChange={(e) => setReceipt({ ...receipt, storePhone: e.target.value })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" value={receipt.storePhone} onChange={(e) => setReceipt({ ...receipt, storePhone: e.target.value })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
             </div>
             <div>
               <div className="font-semibold mb-1">{tr(english, 'عنوان الفاتورة', 'Receipt title')}</div>
-              <input type="text" value={receipt.receiptTitle} onChange={(e) => setReceipt({ ...receipt, receiptTitle: e.target.value })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" value={receipt.receiptTitle} onChange={(e) => setReceipt({ ...receipt, receiptTitle: e.target.value })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
             </div>
             <div>
               <div className="font-semibold mb-1">{tr(english, 'العنوان الفرعي', 'Subtitle')}</div>
-              <input type="text" value={receipt.receiptSubtitle} onChange={(e) => setReceipt({ ...receipt, receiptSubtitle: e.target.value })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" value={receipt.receiptSubtitle} onChange={(e) => setReceipt({ ...receipt, receiptSubtitle: e.target.value })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
             </div>
             <div>
               <div className="font-semibold mb-1">{tr(english, 'ملاحظة أعلى الفاتورة', 'Header note')}</div>
-              <textarea rows={2} value={receipt.headerNote} onChange={(e) => setReceipt({ ...receipt, headerNote: e.target.value })} className="w-full rounded-xl border p-2.5" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <textarea rows={2} value={receipt.headerNote} onChange={(e) => setReceipt({ ...receipt, headerNote: e.target.value })} className="w-full rounded-xl p-2.5 outline-none glass-input" />
             </div>
             <div>
               <div className="font-semibold mb-1">{tr(english, 'رسالة أسفل الفاتورة', 'Footer note')}</div>
-              <textarea rows={2} value={receipt.footerNote} onChange={(e) => setReceipt({ ...receipt, footerNote: e.target.value })} className="w-full rounded-xl border p-2.5" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <textarea rows={2} value={receipt.footerNote} onChange={(e) => setReceipt({ ...receipt, footerNote: e.target.value })} className="w-full rounded-xl p-2.5 outline-none glass-input" />
             </div>
             <div>
               <div className="font-semibold mb-1">{tr(english, 'العملة', 'Currency')}</div>
-              <input type="text" value={receipt.currency} onChange={(e) => setReceipt({ ...receipt, currency: e.target.value })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" value={receipt.currency} onChange={(e) => setReceipt({ ...receipt, currency: e.target.value })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
             </div>
           </div>
 
@@ -1855,22 +1913,55 @@ export const DesktopSettingsPanel: React.FC<{
           </div>
         </div>
 
-        {/* Paper Size Row */}
-        <div className="border-t pt-3 space-y-2.5" style={{ borderColor: cardBorder }}>
-          <h3 className="text-base font-bold">{tr(english, 'حجم الطباعة', 'Print size')}</h3>
+        {/* Paper Size + Thermal Printer & Cash Drawer Section */}
+        <div className="border-t pt-3 space-y-3" style={{ borderColor: cardBorder }}>
+          <h3 className="text-base font-bold">{tr(english, 'حجم الطباعة ودرج الكاشير', 'Print Size & Cash Drawer')}</h3>
           <div className="flex flex-wrap gap-3 text-xs">
             <div className="w-36">
               <div className="mb-1">{tr(english, 'عرض الورق (مم)', 'Paper width (mm)')}</div>
-              <input type="number" value={receipt.paperWidthMm} onChange={(e) => setReceipt({ ...receipt, paperWidthMm: Number(e.target.value) || 80 })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="number" value={receipt.paperWidthMm} onChange={(e) => setReceipt({ ...receipt, paperWidthMm: Number(e.target.value) || 80 })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
             </div>
             <div className="w-36">
               <div className="mb-1">{tr(english, 'حجم الخط', 'Font size')}</div>
-              <input type="number" value={receipt.fontSize} onChange={(e) => setReceipt({ ...receipt, fontSize: Number(e.target.value) || 12 })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="number" value={receipt.fontSize} onChange={(e) => setReceipt({ ...receipt, fontSize: Number(e.target.value) || 12 })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
             </div>
             <div className="w-40">
               <div className="mb-1">{tr(english, 'حجم عنوان الفاتورة', 'Header font size')}</div>
-              <input type="number" value={receipt.headerFontSize} onChange={(e) => setReceipt({ ...receipt, headerFontSize: Number(e.target.value) || 16 })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="number" value={receipt.headerFontSize} onChange={(e) => setReceipt({ ...receipt, headerFontSize: Number(e.target.value) || 16 })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
             </div>
+            <div className="w-60">
+              <div className="mb-1">{tr(english, 'اسم طابعة الإيصالات (اختياري)', 'Receipt printer name (optional)')}</div>
+              <input
+                type="text"
+                value={receipt.printerName}
+                onChange={(e) => setReceipt({ ...receipt, printerName: e.target.value })}
+                placeholder={tr(english, 'افتراضي ويندوز', 'Windows default')}
+                className="w-full h-9 rounded-xl px-3 outline-none glass-input"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs pt-1">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={receipt.autoOpenCashDrawer}
+                onChange={(e) => setReceipt({ ...receipt, autoOpenCashDrawer: e.target.checked })}
+              />
+              <span className="font-semibold">
+                {tr(english, 'فتح درج الكاشير تلقائياً بعد إتمام الدفع (عند اختيار نعم أو لا)', 'Auto-open cash drawer after Pay (both Yes and No)')}
+              </span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={receipt.directPrintReceipt}
+                onChange={(e) => setReceipt({ ...receipt, directPrintReceipt: e.target.checked })}
+              />
+              <span className="font-semibold">
+                {tr(english, 'طباعة الإيصال مباشرة للطابعة بدون نافذة اختيار الطابعة (Windows)', 'Print directly to receipt printer without Print Dialog (Windows)')}
+              </span>
+            </label>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1878,18 +1969,44 @@ export const DesktopSettingsPanel: React.FC<{
               type="button"
               onClick={() => {
                 saveReceiptSettings(receipt);
-                setStatusText(tr(english, 'تم حفظ تصميم وبيانات الفاتورة بنجاح.', 'Receipt settings saved successfully.'));
+                setStatusText(tr(english, 'تم حفظ تصميم الفاتورة وإعدادات الطابعة ودرج الكاشير.', 'Receipt, printer & cash drawer settings saved.'));
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>{tr(english, 'حفظ تصميم الفاتورة', 'Save receipt design')}</span>
             </button>
+            {isWebSerialSupported() && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await connectSerialCashDrawer();
+                  setStatusText(res.message);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass"
+              >
+                <span>{tr(english, 'ربط درج الكاشير (USB / COM)', 'Connect USB/COM Drawer')}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                saveReceiptSettings(receipt);
+                const res = await openCashDrawerAfterSale({ ...receipt, autoOpenCashDrawer: true });
+                setStatusText(
+                  res.triggered
+                    ? tr(english, 'تم إرسال نبضة فتح درج الكاشير بنجاح.', 'Cash drawer open pulse sent.')
+                    : tr(english, 'تم تجهيز أمر فتح الدرج. للفتح الفعلي من المتصفح اربط منفذ USB/COM أو استخدم نسخة Windows.', 'Drawer trigger ready (pair USB/COM port or run on Windows Desktop).')
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass"
+            >
+              <span>{tr(english, 'تجربة فتح الدرج', 'Test Open Drawer')}</span>
+            </button>
             <button
               type="button"
               onClick={() => setResetReceiptConfirm(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer"
-              style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass"
             >
               <RotateCcw className="w-4 h-4" />
               <span>{tr(english, 'إرجاع الإعدادات الافتراضية', 'Reset defaults')}</span>
@@ -1899,7 +2016,7 @@ export const DesktopSettingsPanel: React.FC<{
       </div>
 
       {/* Store Logo Upload Card */}
-      <div className="rounded-2xl border p-4 space-y-2.5" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-2.5 glass-card" style={{ borderColor: cardBorder }}>
         <h3 className="text-lg font-bold">{tr(english, 'شعار المحل على الفاتورة', 'Receipt Store Logo')}</h3>
         <p className="text-xs" style={{ color: mutedColor }}>
           {tr(english, 'اختيار الشعار متاح للأدمن فقط، وسيتم استخدامه في تصميم الفاتورة.', 'Choosing a logo updates printed receipt previews.')}
@@ -1941,7 +2058,7 @@ export const DesktopSettingsPanel: React.FC<{
       </div>
 
       {/* UI Notes Card */}
-      <div className="rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
         <h3 className="text-base font-bold">{tr(english, 'ملاحظات الواجهة', 'UI Notes')}</h3>
         <p className="text-xs mt-1" style={{ color: mutedColor }}>
           {tr(english, 'تعديلات الرسيت هنا تخص الطباعة فقط، ولا تغيّر بيانات البيع أو الحسابات. يمكنك إظهار وإخفاء الحقول وتغيير النصوص من نفس الصفحة.', 'Receipt settings affect print layout only and do not modify accounting totals.')}
@@ -1949,11 +2066,11 @@ export const DesktopSettingsPanel: React.FC<{
       </div>
 
       {resetReceiptConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setResetReceiptConfirm(false)}>
-          <div className="w-full max-w-sm rounded-2xl border p-5 space-y-4" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setResetReceiptConfirm(false)}>
+          <div className="w-full max-w-sm rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-bold">{tr(english, 'هل أنت متأكد من إرجاع إعدادات الرسيت الافتراضية؟', 'Reset receipt settings to defaults?')}</div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setResetReceiptConfirm(false)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => setResetReceiptConfirm(false)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'لا', 'No')}
               </button>
               <button

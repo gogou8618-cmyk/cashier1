@@ -40,7 +40,7 @@ public partial class BranchesPage : Page
     JsonElement? _status;                    // آخر استجابة /api/admin/status
     List<BranchRow> _rows = new();
     static string T(string s) => LanguageManager.T(s);
-    bool OwnerCanManage => Session.IsOwner && _role == "owner";
+    bool OwnerCanManage => Session.IsAdmin && _role == "owner";
 
     public BranchesPage()
     {
@@ -66,9 +66,9 @@ public partial class BranchesPage : Page
         Pick(TimeoutCombo, s.TimeoutSeconds, 1); Pick(RetryCombo, s.RetryCount, 2); Pick(IntervalCombo, s.SyncIntervalMinutes, 0);
         AutoCheck.IsChecked = true; AutoCheck.IsEnabled = false; IntervalCombo.SelectedIndex = 0; IntervalCombo.IsEnabled = false; StartupCheck.IsChecked = s.SyncOnStartup; CloseCheck.IsChecked = s.SyncOnClose; NotifyCheck.IsChecked = s.NotifySyncStatus;
         LastOkText.Text = string.IsNullOrWhiteSpace(s.LastSuccessfulSync) ? T("آخر اتصال/مزامنة ناجحة: لم يحدث بعد") : T("آخر اتصال/مزامنة ناجحة: ") + s.LastSuccessfulSync;
-        var can = Session.IsOwner;
+        var can = Session.IsAdmin;
         SaveBtn.IsEnabled = can; AddBranchBtn.IsEnabled = can;
-        BranchNote.Text = can ? "" : T("إدارة الفروع واعتماد الأسعار وتغيير إعدادات الاتصال لصاحب الشركة فقط.");
+        BranchNote.Text = can ? "" : T("إدارة الفروع واعتماد الأسعار وتغيير إعدادات الاتصال لمدير النظام (Admin) فقط.");
         foreach (var c in new Control[] { ServerUrlBox, KeyBox, KeyPlain, TimeoutCombo, RetryCombo, IntervalCombo, AutoCheck, StartupCheck, CloseCheck, NotifyCheck }) c.IsEnabled = can;
     }
 
@@ -90,7 +90,7 @@ public partial class BranchesPage : Page
 
     void SaveSettings_Click(object s, RoutedEventArgs e)
     {
-        if (!Session.IsOwner) { LanguageManager.Box(T("هذه الإعدادات لصاحب الشركة فقط.")); return; }
+        if (!Session.IsAdmin) { LanguageManager.Box(T("هذه الإعدادات لمدير النظام (Admin) فقط.")); return; }
         if (!ReadUrl(out var url)) return;
         var x = AppSettingsStore.Load();
         x.ServerUrl = url; x.SyncKey = CurrentKey;
@@ -142,7 +142,7 @@ public partial class BranchesPage : Page
                 var p = await CentralClient.SendAsync(HttpMethod.Get, "/api/admin/prices?status=pending", null, cfg);
                 if (p.status == 200) LoadPrices(JsonDocument.Parse(p.body).RootElement);
             }
-            else PriceNote.Text = T(Session.IsOwner ? "عرض واعتماد الأسعار يحتاج الاتصال بمفتاح صاحب الشركة." : "اعتماد الأسعار لصاحب الشركة فقط.");
+            else PriceNote.Text = T(Session.IsAdmin ? "عرض واعتماد الأسعار يحتاج الاتصال بمفتاح مدير النظام." : "اعتماد الأسعار لمدير النظام (Admin) فقط.");
             LoadLocalBranches(); RenderService(); LoadPendingAndLog();
         }
         catch (Exception ex) { ConnMessage.Text = ex.Message; }
@@ -284,7 +284,7 @@ public partial class BranchesPage : Page
 
     async void AddBranch_Click(object s, RoutedEventArgs e)
     {
-        if (!Session.IsOwner) { LanguageManager.Box(T("إضافة الفروع لصاحب الشركة فقط.")); return; }
+        if (!Session.IsAdmin) { LanguageManager.Box(T("إضافة الفروع لمدير النظام (Admin) فقط.")); return; }
 
         var body = new StackPanel { Margin = new Thickness(26, 16, 26, 0), FlowDirection = LanguageManager.Direction };
         body.Children.Add(new TextBlock { Text = T("كود الفرع (اتولد تلقائي ويمكنك تعديله)"), FontWeight = FontWeights.SemiBold });
@@ -345,7 +345,7 @@ public partial class BranchesPage : Page
 
     async void RowEdit_Click(object s, RoutedEventArgs e)
     {
-        if (!OwnerCanManage || s is not Button btn || btn.Tag is not string code) { LanguageManager.Box(T("إدارة الفروع تحتاج صاحب شركة ومفتاح مالك متصل بالخادم.")); return; }
+        if (!OwnerCanManage || s is not Button btn || btn.Tag is not string code) { LanguageManager.Box(T("إدارة الفروع تحتاج مدير النظام (Admin) ومفتاح مالك متصل بالخادم.")); return; }
         Branch? local;
         using (var db = new AppDbContext()) local = db.Branches.AsNoTracking().FirstOrDefault(x => x.Code == code);
         var w = MakeDialog("إعدادات الفرع " + code, 440, out var p);
@@ -402,7 +402,7 @@ public partial class BranchesPage : Page
     }
     async Task DecideAsync(object s, string verb)
     {
-        if (!OwnerCanManage) { LanguageManager.Box(T("اعتماد الأسعار لصاحب الشركة فقط (ومفتاح المالك).")); return; }
+        if (!OwnerCanManage) { LanguageManager.Box(T("اعتماد الأسعار لمدير النظام (Admin) فقط.")); return; }
         if (s is not Button b || b.Tag == null) return;
         var r = await CentralClient.SendAsync(HttpMethod.Post, $"/api/admin/prices/{b.Tag}/{verb}");
         if (r.status != 200) LanguageManager.Box(T("تعذّر تنفيذ القرار: ") + (r.status == 0 ? r.body : r.status.ToString()));

@@ -4,6 +4,7 @@ import { createClient, logout } from '../api';
 import { tr } from '../i18n';
 import type { SessionData, StatusResponse, SyncLogEntry } from '../types';
 import { formatDateTime } from '../utils/events';
+import { canAccessSettings } from '../utils/permissions';
 import { DesktopIcon } from './DesktopIcon';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -24,7 +25,13 @@ export const SettingsView: React.FC<Props> = ({ session, english, onSessionUpdat
   const [error, setError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
+  const allowed = canAccessSettings(session.role);
+
   const load = useCallback(async () => {
+    if (!allowed) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -42,7 +49,7 @@ export const SettingsView: React.FC<Props> = ({ session, english, onSessionUpdat
     } finally {
       setLoading(false);
     }
-  }, [client, english]);
+  }, [allowed, client, english]);
 
   useEffect(() => {
     load();
@@ -54,6 +61,21 @@ export const SettingsView: React.FC<Props> = ({ session, english, onSessionUpdat
     setSigningOut(false);
     onLoggedOut();
   };
+
+  if (!allowed) {
+    return (
+      <div className="max-w-3xl mx-auto p-6">
+        <div className="rounded-2xl p-6 border glass-card text-center space-y-2">
+          <h2 className="text-lg font-extrabold" style={{ color: 'var(--gold)' }}>
+            {tr(english, 'الإعدادات والمزامنة لصاحب الشركة أو مدير النظام فقط', 'Settings & Sync is restricted to Owner or Admin')}
+          </h2>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {tr(english, 'هذا الحساب لا يملك صلاحية الوصول إلى صفحة الإعدادات والمزامنة.', 'This account does not have permission to access Settings & Sync.')}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto p-4 md:p-6 space-y-5">

@@ -508,7 +508,7 @@ export const SalesView: React.FC<Props> = ({
 
       {/* Desktop Shift Report Modal */}
       {detailShift && shiftComparison && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setDetailShift(null)}>
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setDetailShift(null)}>
           <div
             className="w-full max-w-xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
@@ -593,7 +593,7 @@ export const SalesView: React.FC<Props> = ({
 
       {/* Invoice Detail Modal */}
       {detailSale && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setDetailSale(null)}>
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setDetailSale(null)}>
           <div
             className="w-full max-w-2xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}

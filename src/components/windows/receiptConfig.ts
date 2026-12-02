@@ -44,6 +44,10 @@ export interface WindowsReceiptSettings {
   totalLabel: string;
   paidLabel: string;
   changeLabel: string;
+  printerName: string;
+  directPrintReceipt: boolean;
+  autoOpenCashDrawer: boolean;
+  drawerBridgeUrl: string;
 }
 
 export const DEFAULT_RECEIPT_SETTINGS: WindowsReceiptSettings = {
@@ -92,6 +96,10 @@ export const DEFAULT_RECEIPT_SETTINGS: WindowsReceiptSettings = {
   totalLabel: 'الإجمالي النهائي',
   paidLabel: 'المدفوع',
   changeLabel: 'الباقي',
+  printerName: '',
+  directPrintReceipt: true,
+  autoOpenCashDrawer: true,
+  drawerBridgeUrl: '',
 };
 
 const STORAGE_KEY = 'cg_win_receipt_settings_v1';

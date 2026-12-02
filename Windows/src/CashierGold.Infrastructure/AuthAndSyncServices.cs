@@ -12,23 +12,25 @@ public static class Session
     public static AppUser? CurrentUser { get; set; }
     public static bool IsLoggedIn => CurrentUser != null;
     public static bool Is(string role) => CurrentUser?.Role.Equals(role, StringComparison.OrdinalIgnoreCase) == true;
-    public static bool IsOwner => Is("Owner") || Is("Admin");
+    public static bool IsAdmin => Is("Admin") || (CurrentUser?.UserName.Equals("gold", StringComparison.OrdinalIgnoreCase) ?? false);
+    public static bool IsOwner => Is("Owner") || IsAdmin;
     public static bool IsManager => IsOwner || Is("Manager");
     public static bool Can(string feature) => feature switch
     {
-        "Home" => IsOwner,
+        "Home" => IsManager,
         "POS" => IsLoggedIn,
         "Returns" => IsLoggedIn,
-        "Stock" => IsLoggedIn,
+        "Stock" => IsManager,
         "Purchases" => IsLoggedIn,
-        "Transfers" => IsLoggedIn,
+        "Transfers" => IsManager,
         "ShopPurchase" => IsLoggedIn,
         "TraderPayment" => IsLoggedIn,
-        "Branches" => IsManager,
+        "Branches" => IsAdmin,
         "Sales" => IsManager,
-        "Reports" => IsOwner,
+        "Reports" => IsManager,
         "Settings" => IsOwner,
         "Users" => IsOwner,
+        "Backup" => IsOwner,
         _ => false
     };
 }

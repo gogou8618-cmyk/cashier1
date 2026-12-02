@@ -309,7 +309,7 @@ export function createClient(session: SessionData, onSessionUpdate: (s: SessionD
       }),
     updateUser: (
       username: string,
-      patch: { active?: boolean; displayName?: string; role?: string; branchCode?: string }
+      patch: { active?: boolean; displayName?: string; role?: string; branchCode?: string; password?: string }
     ) =>
       authedFetch<{ ok: boolean }>(
         session,

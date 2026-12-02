@@ -19,6 +19,8 @@ import { BranchesView } from './components/BranchesView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { UsersView } from './components/UsersView';
 import { SettingsView } from './components/SettingsView';
+import { DesktopPosPanel } from './components/windows/WindowsPosAndSales';
+import { canAccessRoute, getDefaultRoute, isOwnerOrAdmin } from './utils/permissions';
 
 interface MainPage {
   route: string;
@@ -29,6 +31,7 @@ interface MainPage {
 
 const MAIN_PAGES: MainPage[] = [
   { route: 'dashboard', arabic: 'الرئيسية', english: 'Home', iconName: 'home' },
+  { route: 'pos', arabic: 'الكاشير', english: 'Cashier', iconName: 'pos' },
   { route: 'sales', arabic: 'المبيعات', english: 'Sales', iconName: 'chart' },
   { route: 'returns', arabic: 'المرتجعات', english: 'Returns', iconName: 'returns' },
   { route: 'stock', arabic: 'المخزن', english: 'Inventory', iconName: 'stock' },
@@ -48,6 +51,9 @@ function getBranchStorageKey(companyCode?: string): string {
 
 function getInitialBranch(sess: SessionData | null): string {
   if (!sess) return '';
+  if (sess.branchCode && !/test/i.test(sess.branchCode) && !isOwnerOrAdmin(sess.role)) {
+    return sess.branchCode;
+  }
   const saved = localStorage.getItem(getBranchStorageKey(sess.companyCode));
   if (saved) return saved;
   if (sess.branchCode && !/test/i.test(sess.branchCode)) return sess.branchCode;
@@ -63,7 +69,7 @@ export function App() {
     return localStorage.getItem('cg_preview_mode') === 'mobile' ? 'mobile' : 'windows';
   });
   const [session, setSession] = useState<SessionData | null>(() => loadSession());
-  const [route, setRoute] = useState<string>('dashboard');
+  const [route, setRoute] = useState<string>(() => getDefaultRoute(loadSession()?.role));
   const [selectedBranch, setSelectedBranch] = useState<string>(() => getInitialBranch(loadSession()));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [english, setEnglish] = useState<boolean>(() => localStorage.getItem('cg_english') === 'true');
@@ -117,7 +123,7 @@ export function App() {
         onLoggedIn={(next) => {
           setSession(next);
           setSelectedBranch(getInitialBranch(next));
-          setRoute('dashboard');
+          setRoute(getDefaultRoute(next.role));
         }}
         onSignOut={handleSignOut}
         onSwitchToMobile={() => setPreviewMode('mobile')}
@@ -147,7 +153,7 @@ export function App() {
           onLoggedIn={(next) => {
             setSession(next);
             setSelectedBranch(getInitialBranch(next));
-            setRoute('dashboard');
+            setRoute(getDefaultRoute(next.role));
             setDrawerOpen(false);
           }}
         />
@@ -155,9 +161,14 @@ export function App() {
     );
   }
 
-  const currentPage = MAIN_PAGES.find((p) => p.route === route) ?? MAIN_PAGES[0];
+  const visiblePages = MAIN_PAGES.filter((p) => canAccessRoute(session.role, p.route));
+  const currentPage =
+    visiblePages.find((p) => p.route === route) ??
+    visiblePages.find((p) => p.route === getDefaultRoute(session.role)) ??
+    visiblePages[0];
 
   const navigate = (nextRoute: string) => {
+    if (!canAccessRoute(session.role, nextRoute)) return;
     setRoute(nextRoute);
     setDrawerOpen(false);
   };
@@ -171,10 +182,9 @@ export function App() {
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
-            className="relative z-10 h-full w-72 sm:w-80 flex flex-col p-5 border-e glass-modal"
+            className="relative z-10 h-full w-72 sm:w-80 flex flex-col p-5 border-e win-sidebar"
             style={{
-              backgroundColor: 'var(--sidebar)',
-              borderColor: 'color-mix(in srgb, var(--gold) 34%, var(--border))',
+              borderColor: 'rgba(92, 225, 246, 0.34)',
             }}
           >
             <div className="flex items-center justify-between gap-2 px-1 py-1.5">
@@ -217,7 +227,7 @@ export function App() {
             />
 
             <nav className="flex-1 overflow-y-auto space-y-1.5 pe-1">
-              {MAIN_PAGES.map((page) => {
+              {visiblePages.map((page) => {
                 const selected = page.route === currentPage.route;
                 return (
                   <button
@@ -342,6 +352,16 @@ export function App() {
             onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
             onOpenReports={() => navigate('analytics')}
+          />
+        )}
+        {currentPage.route === 'pos' && (
+          <DesktopPosPanel
+            session={session}
+            english={english}
+            darkTheme={darkTheme}
+            selectedBranch={selectedBranch}
+            onSelectBranch={handleSelectBranch}
+            onSessionUpdate={handleSessionUpdate}
           />
         )}
         {currentPage.route === 'sales' && (

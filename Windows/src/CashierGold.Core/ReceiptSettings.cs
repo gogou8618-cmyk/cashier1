@@ -53,4 +53,9 @@ public sealed class ReceiptSettings
     public double PaperWidthMm { get; set; } = 80;
     public double FontSize { get; set; } = 11;
     public double HeaderFontSize { get; set; } = 18;
+
+    // إعدادات طابعة الإيصالات ودرج الكاشير
+    public string PrinterName { get; set; } = "";
+    public bool DirectPrintReceipt { get; set; } = true;
+    public bool AutoOpenCashDrawer { get; set; } = true;
 }

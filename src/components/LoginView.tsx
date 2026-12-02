@@ -225,7 +225,8 @@ export const LoginView: React.FC<Props> = ({
         <p className="text-[11px] text-center mt-5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
           {tr(
             english,
-            'الدخول متاح فقط لصاحب المحل أو الأدمن، بنفس بيانات الدخول المستخدمة في برنامج الكاشير.'
+            'متاح الدخول لمدير النظام، صاحب الشركة، المدير، أو الكاشير حسب الصلاحيات المعتمدة.',
+            'Sign in with System Admin, Owner, Manager, or Cashier credentials per your role permissions.'
           )}
         </p>
 

@@ -5,6 +5,7 @@ import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { formatDateTime, formatQty, getNum, getStr, parsePurchaseEvent, type ParsedPurchase } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
+import { isOwnerOrAdmin } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -74,7 +75,7 @@ export const PurchasesView: React.FC<Props> = ({
   const [npSell, setNpSell] = useState('');
   const [npWeighed, setNpWeighed] = useState(false);
 
-  const isManager = String(session.role || '').toLowerCase() === 'manager';
+  const canOwnerEdit = isOwnerOrAdmin(session.role);
 
   useEffect(() => {
     if (selectedBranch) {
@@ -285,7 +286,7 @@ export const PurchasesView: React.FC<Props> = ({
           SalePrice: sell,
           IsWeighed: npWeighed,
           IsActive: true,
-          OwnerEdit: !isManager,
+          OwnerEdit: canOwnerEdit,
         },
       });
       setMessage(tr(english, 'تمت إضافة المنتج بنجاح.', 'Product added successfully.'));
@@ -556,7 +557,7 @@ export const PurchasesView: React.FC<Props> = ({
 
       {/* Purchase Detail Modal matching PurchasesHistory.cs */}
       {detailPurchase && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setDetailPurchase(null)}>
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setDetailPurchase(null)}>
           <div
             className="w-full max-w-2xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
@@ -603,7 +604,7 @@ export const PurchasesView: React.FC<Props> = ({
 
       {/* Quick Add New Product Modal matching desktop ProductEditor */}
       {showAddProd && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
           <form
             onSubmit={saveNewProduct}
             className="w-full max-w-md rounded-3xl p-6 border glass-modal space-y-3.5"

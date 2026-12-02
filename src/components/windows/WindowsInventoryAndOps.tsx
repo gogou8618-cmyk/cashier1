@@ -231,10 +231,9 @@ export const DesktopStockPanel: React.FC<{
     }
   };
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
+  void darkTheme;
 
   return (
     <div className="p-4 space-y-4">
@@ -246,7 +245,7 @@ export const DesktopStockPanel: React.FC<{
       </div>
 
       {/* Exact StockPage.xaml Toolbar */}
-      <div className="rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2 glass-card" style={{ borderColor: cardBorder }}>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -261,8 +260,7 @@ export const DesktopStockPanel: React.FC<{
           <button
             type="button"
             onClick={() => setShowStockReport(true)}
-            className="px-4 py-2 rounded-xl border text-xs font-bold text-white cursor-pointer hover:brightness-110"
-            style={{ background: 'linear-gradient(180deg, #1E344B 0%, #111F31 100%)', borderColor: '#3B5C82' }}
+            className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer win-btn-slate"
           >
             {tr(english, 'تقارير المخزن', 'Stock reports')}
           </button>
@@ -271,12 +269,11 @@ export const DesktopStockPanel: React.FC<{
           <button
             type="button"
             onClick={() => setLowStockOnly((v) => !v)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all"
-            style={{
-              backgroundColor: lowStockOnly ? 'rgba(244, 63, 94, 0.2)' : insetBg,
-              borderColor: lowStockOnly ? '#FB7185' : cardBorder,
-              color: lowStockOnly ? '#FB7185' : undefined,
-            }}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+              lowStockOnly
+                ? 'bg-rose-500/20 border-rose-400/70 text-rose-400 backdrop-blur-md'
+                : 'btn-glass'
+            }`}
           >
             <AlertTriangle className="w-4 h-4" style={{ color: '#F59E0B' }} />
             <span>{tr(english, 'الأصناف التي وصلت لحد التنبيه فقط', 'Low stock alert items only')}</span>
@@ -294,14 +291,12 @@ export const DesktopStockPanel: React.FC<{
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={tr(english, 'بحث في المخزن', 'Search inventory')}
-            className="w-60 h-9 rounded-xl border px-3 text-xs outline-none"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="w-60 h-9 rounded-xl px-3 text-xs outline-none glass-input"
           />
           <button
             type="button"
             onClick={loadStock}
-            className="px-4 h-9 rounded-xl border text-xs font-bold text-white cursor-pointer hover:brightness-110"
-            style={{ background: 'linear-gradient(180deg, #1E344B 0%, #111F31 100%)', borderColor: '#3B5C82' }}
+            className="px-4 h-9 rounded-xl text-xs font-bold cursor-pointer win-btn-slate"
           >
             {tr(english, 'بحث / تحديث', 'Search / Refresh')}
           </button>
@@ -311,8 +306,8 @@ export const DesktopStockPanel: React.FC<{
       {msg && <div className="text-xs font-bold" style={{ color: '#34D399' }}>{msg}</div>}
 
       {/* DataGrid matching StockPage.xaml columns */}
-      <div className="rounded-2xl border overflow-hidden" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
-        <div className="grid grid-cols-12 px-4 py-3 text-xs font-bold border-b" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
+        <div className="grid grid-cols-12 px-4 py-3 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
           <span className="col-span-2">{tr(english, 'الباركود', 'Barcode')}</span>
           <span className="col-span-1">SKU</span>
           <span className="col-span-3">{tr(english, 'المنتج', 'Product')}</span>
@@ -322,7 +317,7 @@ export const DesktopStockPanel: React.FC<{
           <span className="col-span-1 text-center">{tr(english, 'حركة الصنف', 'Movements')}</span>
           <span className="col-span-1 text-center">{tr(english, 'تعديل', 'Edit')}</span>
         </div>
-        <div className="divide-y max-h-[520px] overflow-y-auto" style={{ borderColor: cardBorder }}>
+        <div className="divide-y divide-slate-400/15 max-h-[520px] overflow-y-auto">
           {loading ? (
             <div className="py-10 text-center text-xs" style={{ color: mutedColor }}>{tr(english, 'جارٍ التحميل...', 'Loading...')}</div>
           ) : filtered.length === 0 ? (
@@ -331,7 +326,7 @@ export const DesktopStockPanel: React.FC<{
             filtered.map((r) => {
               const isLow = r.quantity <= r.minStock;
               return (
-                <div key={r.barcode} className="grid grid-cols-12 px-4 py-2.5 text-xs items-center">
+                <div key={r.barcode} className="grid grid-cols-12 px-4 py-2.5 text-xs items-center hover:bg-white/[0.04] transition-colors">
                   <span className="col-span-2 font-mono truncate">{r.barcode}</span>
                   <span className="col-span-1 font-mono truncate" style={{ color: mutedColor }}>{r.sku || '—'}</span>
                   <span className="col-span-3 font-bold truncate">{r.name}</span>
@@ -344,8 +339,7 @@ export const DesktopStockPanel: React.FC<{
                     <button
                       type="button"
                       onClick={() => setMovementsModal(r)}
-                      className="p-1.5 rounded-lg border cursor-pointer hover:brightness-110"
-                      style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                      className="p-1.5 rounded-lg cursor-pointer btn-glass"
                       title={tr(english, 'حركة الصنف', 'Movements')}
                     >
                       <Clock className="w-4 h-4" style={{ color: '#A78BFA' }} />
@@ -381,8 +375,8 @@ export const DesktopStockPanel: React.FC<{
 
       {/* StockReportDialog Modal */}
       {showStockReport && (
-        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" onClick={() => setShowStockReport(false)}>
-          <div className="w-full max-w-3xl rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setShowStockReport(false)}>
+          <div className="w-full max-w-3xl rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">{tr(english, 'تقارير المخزن', 'Stock reports')}</h3>
               <button type="button" onClick={() => setShowStockReport(false)} className="cursor-pointer"><X className="w-4 h-4" /></button>
@@ -390,14 +384,14 @@ export const DesktopStockPanel: React.FC<{
             <p className="text-xs" style={{ color: mutedColor }}>
               {tr(english, 'مرتّبة من الأقل كمية إلى الأكثر، عشان تلاحظ بسرعة إيه اللي قرب يخلص.', 'Sorted from lowest quantity to highest.')}
             </p>
-            <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
-              <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold" style={{ backgroundColor: insetBg }}>
+            <div className="rounded-xl border overflow-hidden glass-inset" style={{ borderColor: cardBorder }}>
+              <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold border-b" style={{ borderColor: cardBorder }}>
                 <span className="col-span-3">{tr(english, 'الباركود', 'Barcode')}</span>
                 <span className="col-span-4">{tr(english, 'المنتج', 'Product')}</span>
                 <span className="col-span-3">{tr(english, 'المخزن', 'Warehouse')}</span>
                 <span className="col-span-2 text-end">{tr(english, 'الكمية المتاحة', 'Available')}</span>
               </div>
-              <div className="divide-y max-h-96 overflow-y-auto" style={{ borderColor: cardBorder }}>
+              <div className="divide-y divide-slate-400/15 max-h-96 overflow-y-auto">
                 {sortedForReport.map((r) => {
                   const low = r.quantity <= r.minStock;
                   return (
@@ -414,7 +408,7 @@ export const DesktopStockPanel: React.FC<{
               </div>
             </div>
             <div className="flex justify-end">
-              <button type="button" onClick={() => setShowStockReport(false)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => setShowStockReport(false)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إغلاق', 'Close')}
               </button>
             </div>
@@ -424,8 +418,8 @@ export const DesktopStockPanel: React.FC<{
 
       {/* Item Movements Modal */}
       {movementsModal && (
-        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" onClick={() => setMovementsModal(null)}>
-          <div className="w-full max-w-3xl rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setMovementsModal(null)}>
+          <div className="w-full max-w-3xl rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-bold">{tr(english, 'حركة الصنف', 'Item movements')} — {movementsModal.name}</h3>
@@ -435,15 +429,15 @@ export const DesktopStockPanel: React.FC<{
               </div>
               <button type="button" onClick={() => setMovementsModal(null)} className="cursor-pointer"><X className="w-4 h-4" /></button>
             </div>
-            <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
-              <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold" style={{ backgroundColor: insetBg }}>
+            <div className="rounded-xl border overflow-hidden glass-inset" style={{ borderColor: cardBorder }}>
+              <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold border-b" style={{ borderColor: cardBorder }}>
                 <span className="col-span-3">{tr(english, 'التاريخ والوقت', 'Date & Time')}</span>
                 <span className="col-span-2">{tr(english, 'النوع', 'Type')}</span>
                 <span className="col-span-2">{tr(english, 'الكمية', 'Qty')}</span>
                 <span className="col-span-2">{tr(english, 'المرجع', 'Ref')}</span>
                 <span className="col-span-3">{tr(english, 'من / إلى', 'From / To')}</span>
               </div>
-              <div className="divide-y max-h-80 overflow-y-auto" style={{ borderColor: cardBorder }}>
+              <div className="divide-y divide-slate-400/15 max-h-80 overflow-y-auto">
                 {(movesByBarcode.get(movementsModal.barcode) ?? []).length === 0 ? (
                   <div className="py-8 text-center text-xs" style={{ color: mutedColor }}>{tr(english, 'لا توجد حركات مسجلة لهذا الصنف.', 'No movements recorded.')}</div>
                 ) : (
@@ -460,7 +454,7 @@ export const DesktopStockPanel: React.FC<{
               </div>
             </div>
             <div className="flex justify-end">
-              <button type="button" onClick={() => setMovementsModal(null)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => setMovementsModal(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إغلاق', 'Close')}
               </button>
             </div>
@@ -470,8 +464,8 @@ export const DesktopStockPanel: React.FC<{
 
       {/* ProductEditor Modal (Add / Edit) */}
       {editorModal && (
-        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" onClick={() => setEditorModal(null)}>
-          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setEditorModal(null)}>
+          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">
               {editorModal.mode === 'add' ? tr(english, 'إضافة منتج جديد', 'Add new product') : tr(english, 'تعديل المنتج', 'Edit product')}
             </h3>
@@ -483,8 +477,7 @@ export const DesktopStockPanel: React.FC<{
                   disabled={editorModal.mode === 'edit'}
                   value={editorModal.barcode}
                   onChange={(e) => setEditorModal({ ...editorModal, barcode: e.target.value })}
-                  className="w-full h-9 rounded-xl border px-3 outline-none"
-                  style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                  className="w-full h-9 rounded-xl px-3 outline-none glass-input"
                 />
               </div>
               <div>
@@ -493,8 +486,7 @@ export const DesktopStockPanel: React.FC<{
                   type="text"
                   value={editorModal.sku}
                   onChange={(e) => setEditorModal({ ...editorModal, sku: e.target.value })}
-                  className="w-full h-9 rounded-xl border px-3 outline-none"
-                  style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                  className="w-full h-9 rounded-xl px-3 outline-none glass-input"
                 />
               </div>
               <div>
@@ -503,8 +495,7 @@ export const DesktopStockPanel: React.FC<{
                   type="text"
                   value={editorModal.name}
                   onChange={(e) => setEditorModal({ ...editorModal, name: e.target.value })}
-                  className="w-full h-9 rounded-xl border px-3 outline-none"
-                  style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                  className="w-full h-9 rounded-xl px-3 outline-none glass-input"
                 />
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -514,8 +505,7 @@ export const DesktopStockPanel: React.FC<{
                     type="number"
                     value={editorModal.purchasePrice}
                     onChange={(e) => setEditorModal({ ...editorModal, purchasePrice: e.target.value })}
-                    className="w-full h-9 rounded-xl border px-2 text-center outline-none"
-                    style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                    className="w-full h-9 rounded-xl px-2 text-center outline-none glass-input"
                   />
                 </div>
                 <div>
@@ -524,8 +514,7 @@ export const DesktopStockPanel: React.FC<{
                     type="number"
                     value={editorModal.salePrice}
                     onChange={(e) => setEditorModal({ ...editorModal, salePrice: e.target.value })}
-                    className="w-full h-9 rounded-xl border px-2 text-center outline-none"
-                    style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                    className="w-full h-9 rounded-xl px-2 text-center outline-none glass-input"
                   />
                 </div>
                 <div>
@@ -534,8 +523,7 @@ export const DesktopStockPanel: React.FC<{
                     type="number"
                     value={editorModal.minStock}
                     onChange={(e) => setEditorModal({ ...editorModal, minStock: e.target.value })}
-                    className="w-full h-9 rounded-xl border px-2 text-center outline-none"
-                    style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                    className="w-full h-9 rounded-xl px-2 text-center outline-none glass-input"
                   />
                 </div>
               </div>
@@ -550,7 +538,7 @@ export const DesktopStockPanel: React.FC<{
             </div>
             {editorModal.error && <div className="text-xs font-bold text-rose-400">{editorModal.error}</div>}
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditorModal(null)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => setEditorModal(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إلغاء', 'Cancel')}
               </button>
               <button type="button" onClick={saveProduct} className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
@@ -599,7 +587,7 @@ export const DesktopPurchasesPanel: React.FC<{
   const [msg, setMsg] = useState<string | null>(null);
   const [histModal, setHistModal] = useState<{ entry: PurchaseHistEntry; edited: Array<{ barcode: string; name: string; quantity: string; original: number }> } | null>(null);
   const [showAddProd, setShowAddProd] = useState(false);
-  const [newProd, setNewProd] = useState({ barcode: '', name: '', purchasePrice: '0', salePrice: '0', minStock: '3' });
+  const [newProd, setNewProd] = useState({ barcode: '', name: '', purchasePrice: '', salePrice: '', minStock: '3', isWeighed: false, error: '' });
 
   const loadData = useCallback(async () => {
     try {
@@ -648,13 +636,19 @@ export const DesktopPurchasesPanel: React.FC<{
   }, [loadData]);
 
   const addRow = () => {
-    const code = barcode.trim();
-    const q = parseFloat(qty);
+    const clean = (v: string) =>
+      v
+        .trim()
+        .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+        .replace(/[٫،,]/g, '.');
+    const code = clean(barcode);
+    const q = parseFloat(clean(qty));
     if (!code || !Number.isFinite(q) || q <= 0) {
       setMsg(tr(english, 'أدخل الباركود والكمية.', 'Enter barcode and quantity.'));
       return;
     }
-    const p = catalog.find((x) => x.barcode === code || x.sku === code || x.name === code);
+    const lower = code.toLowerCase();
+    const p = catalog.find((x) => x.barcode.toLowerCase() === lower || x.sku.toLowerCase() === lower || x.name.toLowerCase() === lower);
     if (!p) {
       setMsg(tr(english, 'المنتج غير موجود. استخدم إضافة منتج جديد أولاً.', 'Product not found. Use Add new product first.'));
       return;
@@ -702,10 +696,9 @@ export const DesktopPurchasesPanel: React.FC<{
     }
   };
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
+  void darkTheme;
 
   return (
     <div className="p-4 space-y-4">
@@ -717,7 +710,7 @@ export const DesktopPurchasesPanel: React.FC<{
       </div>
 
       {/* Exact PurchasesPage.xaml Top Toolbar */}
-      <div className="rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-2 glass-card" style={{ borderColor: cardBorder }}>
         <div className="flex flex-wrap items-center gap-2">
           <input
             type="text"
@@ -725,8 +718,7 @@ export const DesktopPurchasesPanel: React.FC<{
             onChange={(e) => setBarcode(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && addRow()}
             placeholder={tr(english, 'الباركود', 'Barcode')}
-            className="w-56 h-10 rounded-xl border px-3 text-xs outline-none"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="w-56 h-10 rounded-xl px-3 text-xs outline-none glass-input"
           />
           <input
             type="number"
@@ -734,14 +726,12 @@ export const DesktopPurchasesPanel: React.FC<{
             onChange={(e) => setQty(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && addRow()}
             placeholder={tr(english, 'الكمية', 'Quantity')}
-            className="w-32 h-10 rounded-xl border px-3 text-xs outline-none"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="w-32 h-10 rounded-xl px-3 text-xs outline-none glass-input"
           />
           <button
             type="button"
             onClick={addRow}
-            className="px-4 h-10 rounded-xl border text-xs font-bold cursor-pointer"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="px-4 h-10 rounded-xl text-xs font-bold cursor-pointer win-btn-slate"
           >
             {tr(english, 'إضافة سطر', 'Add line')}
           </button>
@@ -765,15 +755,15 @@ export const DesktopPurchasesPanel: React.FC<{
       {msg && <div className="text-xs font-bold" style={{ color: '#5CE1F6' }}>{msg}</div>}
 
       {/* Editable Current Purchase Items Grid */}
-      <div className="rounded-2xl border overflow-hidden" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
-        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
+        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
           <span className="col-span-3">{tr(english, 'الباركود', 'Barcode')}</span>
           <span className="col-span-4">{tr(english, 'المنتج', 'Product')}</span>
           <span className="col-span-2 text-center">{tr(english, 'الكمية', 'Quantity')}</span>
           <span className="col-span-2 text-center">{tr(english, 'سعر الشراء للوحدة', 'Unit cost')}</span>
           <span className="col-span-1 text-end" />
         </div>
-        <div className="divide-y min-h-[160px] max-h-64 overflow-y-auto" style={{ borderColor: cardBorder }}>
+        <div className="divide-y divide-slate-400/15 min-h-[160px] max-h-64 overflow-y-auto">
           {rows.length === 0 ? (
             <div className="py-12 text-center text-xs" style={{ color: mutedColor }}>
               {tr(english, 'اكتب الباركود والكمية ثم اضغط Enter أو إضافة سطر', 'Enter barcode and quantity then press Enter')}
@@ -793,8 +783,7 @@ export const DesktopPurchasesPanel: React.FC<{
                       const val = parseFloat(e.target.value) || 0;
                       setRows((prev) => prev.map((x) => (x.barcode === r.barcode ? { ...x, unitPrice: val } : x)));
                     }}
-                    className="w-24 h-8 rounded-lg border px-2 text-center font-bold outline-none"
-                    style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                    className="w-24 h-8 rounded-lg px-2 text-center font-bold outline-none glass-input"
                   />
                 </div>
                 <div className="col-span-1 text-end">
@@ -813,10 +802,10 @@ export const DesktopPurchasesPanel: React.FC<{
       </div>
 
       {/* Purchase History Table matching PurchasesHistory.cs */}
-      <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-3 glass-card" style={{ borderColor: cardBorder }}>
         <h2 className="text-base font-bold">{tr(english, 'سجل فواتير المشتريات', 'Purchase invoices log')}</h2>
-        <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
-          <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold border-b" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+        <div className="rounded-xl border overflow-hidden glass-inset" style={{ borderColor: cardBorder }}>
+          <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold border-b" style={{ borderColor: cardBorder }}>
             <span className="col-span-3">{tr(english, 'رقم الفاتورة', 'Invoice no.')}</span>
             <span className="col-span-3">{tr(english, 'التاريخ', 'Date')}</span>
             <span className="col-span-2">{tr(english, 'المستخدم', 'User')}</span>
@@ -824,7 +813,7 @@ export const DesktopPurchasesPanel: React.FC<{
             <span className="col-span-1 text-center">{tr(english, 'الكمية', 'Qty')}</span>
             <span className="col-span-2 text-end" />
           </div>
-          <div className="divide-y max-h-60 overflow-y-auto" style={{ borderColor: cardBorder }}>
+          <div className="divide-y divide-slate-400/15 max-h-60 overflow-y-auto">
             {history.map((h) => (
               <div key={h.eventId} className="grid grid-cols-12 px-3 py-2 text-xs items-center">
                 <span className="col-span-3 font-mono font-semibold truncate">{h.invoiceNo}</span>
@@ -846,8 +835,7 @@ export const DesktopPurchasesPanel: React.FC<{
                         })),
                       })
                     }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
-                    style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass"
                   >
                     <Eye className="w-3.5 h-3.5" style={{ color: '#5CE1F6' }} />
                     <span>{tr(english, 'عرض / تعديل', 'View / Edit')}</span>
@@ -861,17 +849,17 @@ export const DesktopPurchasesPanel: React.FC<{
 
       {/* Purchase History Edit/View Modal */}
       {histModal && (
-        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" onClick={() => setHistModal(null)}>
-          <div className="w-full max-w-xl rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setHistModal(null)}>
+          <div className="w-full max-w-xl rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, 'فاتورة مشتريات', 'Purchase invoice')} — {histModal.entry.invoiceNo}</h3>
             <div className="text-xs" style={{ color: mutedColor }}>{histModal.entry.date}</div>
-            <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
-              <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold" style={{ backgroundColor: insetBg }}>
+            <div className="rounded-xl border overflow-hidden glass-inset" style={{ borderColor: cardBorder }}>
+              <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold border-b" style={{ borderColor: cardBorder }}>
                 <span className="col-span-4">{tr(english, 'الباركود', 'Barcode')}</span>
                 <span className="col-span-5">{tr(english, 'المنتج', 'Product')}</span>
                 <span className="col-span-3 text-end">{tr(english, 'الكمية', 'Quantity')}</span>
               </div>
-              <div className="divide-y max-h-60 overflow-y-auto" style={{ borderColor: cardBorder }}>
+              <div className="divide-y divide-slate-400/15 max-h-60 overflow-y-auto">
                 {histModal.edited.map((l, idx) => (
                   <div key={l.barcode} className="grid grid-cols-12 px-3 py-2 text-xs items-center">
                     <span className="col-span-4 font-mono">{l.barcode}</span>
@@ -886,8 +874,7 @@ export const DesktopPurchasesPanel: React.FC<{
                             edited: histModal.edited.map((row, i) => (i === idx ? { ...row, quantity: e.target.value } : row)),
                           })
                         }
-                        className="w-24 h-8 rounded-lg border px-2 text-center font-bold outline-none"
-                        style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+                        className="w-24 h-8 rounded-lg px-2 text-center font-bold outline-none glass-input"
                       />
                     </div>
                   </div>
@@ -895,7 +882,7 @@ export const DesktopPurchasesPanel: React.FC<{
               </div>
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setHistModal(null)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>
+              <button type="button" onClick={() => setHistModal(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إغلاق', 'Close')}
               </button>
               <button
@@ -929,38 +916,57 @@ export const DesktopPurchasesPanel: React.FC<{
 
       {/* Quick Add Product modal from PurchasesPage */}
       {showAddProd && (
-        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
-          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3" style={{ backgroundColor: cardBg, borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
+          <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, 'إضافة منتج جديد', 'Add new product')}</h3>
             <div className="space-y-2 text-xs">
-              <input type="text" placeholder={tr(english, 'الباركود', 'Barcode')} value={newProd.barcode} onChange={(e) => setNewProd({ ...newProd, barcode: e.target.value })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
-              <input type="text" placeholder={tr(english, 'اسم المنتج', 'Name')} value={newProd.name} onChange={(e) => setNewProd({ ...newProd, name: e.target.value })} className="w-full h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+              <input type="text" placeholder={tr(english, 'الباركود', 'Barcode')} value={newProd.barcode} onChange={(e) => setNewProd({ ...newProd, barcode: e.target.value, error: '' })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
+              <input type="text" placeholder={tr(english, 'اسم المنتج', 'Name')} value={newProd.name} onChange={(e) => setNewProd({ ...newProd, name: e.target.value, error: '' })} className="w-full h-9 rounded-xl px-3 outline-none glass-input" />
               <div className="grid grid-cols-2 gap-2">
-                <input type="number" placeholder={tr(english, 'سعر الشراء', 'Purchase price')} value={newProd.purchasePrice} onChange={(e) => setNewProd({ ...newProd, purchasePrice: e.target.value })} className="h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
-                <input type="number" placeholder={tr(english, 'سعر البيع', 'Sale price')} value={newProd.salePrice} onChange={(e) => setNewProd({ ...newProd, salePrice: e.target.value })} className="h-9 rounded-xl border px-3" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+                <input type="number" placeholder={tr(english, 'سعر الشراء', 'Purchase price')} value={newProd.purchasePrice} onChange={(e) => setNewProd({ ...newProd, purchasePrice: e.target.value })} className="h-9 rounded-xl px-3 outline-none glass-input" />
+                <input type="number" placeholder={tr(english, 'سعر البيع', 'Sale price')} value={newProd.salePrice} onChange={(e) => setNewProd({ ...newProd, salePrice: e.target.value })} className="h-9 rounded-xl px-3 outline-none glass-input" />
               </div>
+              <label className="flex items-center gap-2 pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newProd.isWeighed}
+                  onChange={(e) => setNewProd({ ...newProd, isWeighed: e.target.checked })}
+                />
+                <span className="font-semibold">{tr(english, 'يباع بالوزن (كجم)', 'Sold by weight (kg)')}</span>
+              </label>
+              {newProd.error && <div className="text-xs font-bold text-rose-400">{newProd.error}</div>}
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setShowAddProd(false)} className="px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer" style={{ borderColor: cardBorder }}>{tr(english, 'إلغاء', 'Cancel')}</button>
+              <button type="button" onClick={() => setShowAddProd(false)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">{tr(english, 'إلغاء', 'Cancel')}</button>
               <button
                 type="button"
                 onClick={async () => {
-                  if (!newProd.barcode.trim() || !newProd.name.trim()) return;
+                  const bc = newProd.barcode.trim();
+                  const nm = newProd.name.trim();
+                  if (!bc || !nm) {
+                    setNewProd((prev) => ({ ...prev, error: tr(english, 'الباركود واسم المنتج إجباريان.', 'Barcode and name are required.') }));
+                    return;
+                  }
+                  if (catalog.some((c) => c.barcode.toLowerCase() === bc.toLowerCase())) {
+                    setNewProd((prev) => ({ ...prev, error: tr(english, 'هذا الباركود مستخدم بالفعل.', 'Barcode already exists.') }));
+                    return;
+                  }
                   await client.createMobileOperation({
                     requestId: crypto.randomUUID(),
                     branchCode: selectedBranch || 'MAIN',
                     entityType: 'Product',
                     operation: 'Upsert',
                     payload: {
-                      Barcode: newProd.barcode.trim(),
-                      Name: newProd.name.trim(),
+                      Barcode: bc,
+                      Name: nm,
                       PurchasePrice: parseFloat(newProd.purchasePrice) || 0,
                       SalePrice: parseFloat(newProd.salePrice) || 0,
                       MinStock: parseFloat(newProd.minStock) || 3,
+                      IsWeighed: newProd.isWeighed,
                     },
                   });
                   setShowAddProd(false);
-                  setNewProd({ barcode: '', name: '', purchasePrice: '0', salePrice: '0', minStock: '3' });
+                  setNewProd({ barcode: '', name: '', purchasePrice: '', salePrice: '', minStock: '3', isWeighed: false, error: '' });
                   setMsg(tr(english, 'تمت إضافة المنتج بنجاح.', 'Product added.'));
                   await loadData();
                 }}
@@ -992,6 +998,7 @@ export const DesktopTransfersPanel: React.FC<{
   const [toCode, setToCode] = useState('');
   const [barcode, setBarcode] = useState('');
   const [qty, setQty] = useState('');
+  const [catalog, setCatalog] = useState<Array<{ barcode: string; sku: string; name: string }>>([]);
   const [transfers, setTransfers] = useState<Array<{ id: string; date: string; name: string; qty: number; from: string; to: string; status: string }>>([]);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -1004,7 +1011,22 @@ export const DesktopTransfersPanel: React.FC<{
       if (!fromCode) setFromCode(defFrom);
       if (!toCode) setToCode((real.find((b) => b.code !== defFrom) ?? real[0])?.code || '');
 
-      const ops = await fetchMobileOperationsCompat(client, real, defFrom, 'Transfer', { limit: 300 });
+      const [ops, prodOps] = await Promise.all([
+        fetchMobileOperationsCompat(client, real, defFrom, 'Transfer', { limit: 300 }),
+        fetchMobileOperationsCompat(client, real, defFrom, 'Product', { limit: 1000 }),
+      ]);
+      const pMap = new Map<string, { barcode: string; sku: string; name: string }>();
+      for (const ev of prodOps.events) {
+        const bc = getStr(ev.payload, 'Barcode', 'barcode');
+        if (!bc) continue;
+        pMap.set(bc, {
+          barcode: bc,
+          sku: getStr(ev.payload, 'Sku', 'sku'),
+          name: getStr(ev.payload, 'Name', 'name') || bc,
+        });
+      }
+      setCatalog(Array.from(pMap.values()));
+
       setTransfers(
         ops.events.map((ev) => {
           const items = extractItems(ev.payload);
@@ -1035,9 +1057,22 @@ export const DesktopTransfersPanel: React.FC<{
       setMsg(tr(english, 'اختر مخزنين مختلفين.', 'Select two different warehouses.'));
       return;
     }
-    const q = parseFloat(qty);
-    if (!Number.isFinite(q) || q <= 0 || !barcode.trim()) {
+    const cleanQty = qty
+      .trim()
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[٫،,]/g, '.');
+    const q = parseFloat(cleanQty);
+    const key = barcode.trim();
+    if (!Number.isFinite(q) || q <= 0 || !key) {
       setMsg(tr(english, 'أدخل الباركود وكمية صحيحة.', 'Enter valid barcode and quantity.'));
+      return;
+    }
+    const lower = key.toLowerCase();
+    const matched = catalog.find(
+      (c) => c.barcode.toLowerCase() === lower || c.sku.toLowerCase() === lower || c.name.toLowerCase() === lower
+    );
+    if (!matched) {
+      setMsg(tr(english, 'المنتج غير موجود. تأكد من الباركود أو اسم المنتج.', 'Product not found.'));
       return;
     }
     try {
@@ -1049,10 +1084,10 @@ export const DesktopTransfersPanel: React.FC<{
         payload: {
           FromBranchCode: fromCode,
           ToBranchCode: toCode,
-          Barcode: barcode.trim(),
-          Name: barcode.trim(),
+          Barcode: matched.barcode,
+          Name: matched.name,
           Quantity: q,
-          Items: [{ Barcode: barcode.trim(), Name: barcode.trim(), Quantity: q, UnitPrice: 0, Total: 0 }],
+          Items: [{ Barcode: matched.barcode, Name: matched.name, Quantity: q, UnitPrice: 0, Total: 0 }],
         },
       });
       setBarcode('');
@@ -1064,10 +1099,9 @@ export const DesktopTransfersPanel: React.FC<{
     }
   };
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
+  void darkTheme;
 
   return (
     <div className="p-4 space-y-4">
@@ -1078,15 +1112,15 @@ export const DesktopTransfersPanel: React.FC<{
         </p>
       </div>
 
-      <div className="rounded-2xl border p-4 flex flex-wrap items-center gap-2" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
-        <select value={fromCode} onChange={(e) => setFromCode(e.target.value)} className="w-48 h-10 rounded-xl border px-3 text-xs font-semibold" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 flex flex-wrap items-center gap-2 glass-card" style={{ borderColor: cardBorder }}>
+        <select value={fromCode} onChange={(e) => setFromCode(e.target.value)} className="w-48 h-10 rounded-xl px-3 text-xs font-semibold outline-none glass-input">
           {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
         </select>
-        <select value={toCode} onChange={(e) => setToCode(e.target.value)} className="w-48 h-10 rounded-xl border px-3 text-xs font-semibold" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+        <select value={toCode} onChange={(e) => setToCode(e.target.value)} className="w-48 h-10 rounded-xl px-3 text-xs font-semibold outline-none glass-input">
           {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
         </select>
-        <input type="text" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder={tr(english, 'باركود / اسم المنتج', 'Barcode / Product')} className="w-52 h-10 rounded-xl border px-3 text-xs outline-none" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
-        <input type="number" value={qty} onChange={(e) => setQty(e.target.value)} placeholder={tr(english, 'الكمية', 'Qty')} className="w-28 h-10 rounded-xl border px-3 text-xs outline-none" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+        <input type="text" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder={tr(english, 'باركود / اسم المنتج', 'Barcode / Product')} className="w-52 h-10 rounded-xl px-3 text-xs outline-none glass-input" />
+        <input type="number" value={qty} onChange={(e) => setQty(e.target.value)} placeholder={tr(english, 'الكمية', 'Qty')} className="w-28 h-10 rounded-xl px-3 text-xs outline-none glass-input" />
         <button type="button" onClick={execute} className="px-5 h-10 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
           {tr(english, 'تنفيذ التحويل', 'Execute transfer')}
         </button>
@@ -1094,8 +1128,8 @@ export const DesktopTransfersPanel: React.FC<{
 
       {msg && <div className="text-xs font-bold" style={{ color: '#5CE1F6' }}>{msg}</div>}
 
-      <div className="rounded-2xl border overflow-hidden" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
-        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
+        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
           <span className="col-span-3">{tr(english, 'التاريخ', 'Date')}</span>
           <span className="col-span-3">{tr(english, 'الصنف', 'Product')}</span>
           <span className="col-span-1 text-center">{tr(english, 'الكمية', 'Qty')}</span>
@@ -1103,7 +1137,7 @@ export const DesktopTransfersPanel: React.FC<{
           <span className="col-span-2">{tr(english, 'إلى', 'To')}</span>
           <span className="col-span-1 text-end">{tr(english, 'الحالة', 'Status')}</span>
         </div>
-        <div className="divide-y max-h-96 overflow-y-auto" style={{ borderColor: cardBorder }}>
+        <div className="divide-y divide-slate-400/15 max-h-96 overflow-y-auto">
           {transfers.map((t) => (
             <div key={t.id} className="grid grid-cols-12 px-4 py-2 text-xs">
               <span className="col-span-3 truncate" style={{ color: mutedColor }}>{t.date}</span>
@@ -1195,10 +1229,9 @@ export const DesktopShopPurchasePanel: React.FC<{
     await load();
   };
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
+  void darkTheme;
 
   return (
     <div className="p-4 space-y-4">
@@ -1209,24 +1242,24 @@ export const DesktopShopPurchasePanel: React.FC<{
         </p>
       </div>
 
-      <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-3 glass-card" style={{ borderColor: cardBorder }}>
         <h2 className="text-base font-bold">{tr(english, 'بيانات المصروف', 'Expense details')}</h2>
-        <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={tr(english, 'وصف الشراء', 'Purchase description')} className="w-full h-10 rounded-xl border px-3 text-sm outline-none" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
-        <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={tr(english, 'المبلغ', 'Amount')} className="w-full h-10 rounded-xl border px-3 text-sm outline-none" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+        <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={tr(english, 'وصف الشراء', 'Purchase description')} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
+        <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={tr(english, 'المبلغ', 'Amount')} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
         <button type="button" onClick={save} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
           {tr(english, 'حفظ عملية شراء المنتج للمحل', 'Save shop purchase')}
         </button>
         {msg && <div className="text-xs font-bold" style={{ color: '#EAB949' }}>{msg}</div>}
       </div>
 
-      <div className="rounded-2xl border overflow-hidden" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
-        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
+        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
           <span className="col-span-5">{tr(english, 'الوصف', 'Description')}</span>
           <span className="col-span-2 text-center">{tr(english, 'المبلغ', 'Amount')}</span>
           <span className="col-span-2">{tr(english, 'المستخدم', 'User')}</span>
           <span className="col-span-3 text-end">{tr(english, 'التاريخ والوقت', 'Date & Time')}</span>
         </div>
-        <div className="divide-y max-h-80 overflow-y-auto" style={{ borderColor: cardBorder }}>
+        <div className="divide-y divide-slate-400/15 max-h-80 overflow-y-auto">
           {rows.map((r) => (
             <div key={r.id} className="grid grid-cols-12 px-4 py-2 text-xs">
               <span className="col-span-5 font-semibold truncate">{r.desc}</span>
@@ -1322,10 +1355,9 @@ export const DesktopTraderPaymentPanel: React.FC<{
     await load();
   };
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
+  void darkTheme;
 
   return (
     <div className="p-4 space-y-4">
@@ -1336,26 +1368,26 @@ export const DesktopTraderPaymentPanel: React.FC<{
         </p>
       </div>
 
-      <div className="rounded-2xl border p-4 space-y-2.5" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-2.5 glass-card" style={{ borderColor: cardBorder }}>
         <h2 className="text-base font-bold">{tr(english, 'بيانات التاجر', 'Trader details')}</h2>
-        <input type="text" value={traderName} onChange={(e) => setTraderName(e.target.value)} placeholder={tr(english, 'اسم التاجر (إجباري)', 'Trader name (required)')} className="w-full h-10 rounded-xl border px-3 text-sm outline-none" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
-        <input type="text" value={company} onChange={(e) => setCompany(e.target.value)} placeholder={tr(english, 'اسم الشركة (اختياري)', 'Company name (optional)')} className="w-full h-10 rounded-xl border px-3 text-sm outline-none" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
-        <input type="text" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={tr(english, 'رقم الهاتف (اختياري)', 'Phone number (optional)')} className="w-full h-10 rounded-xl border px-3 text-sm outline-none" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
-        <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={tr(english, 'المبلغ', 'Amount')} className="w-full h-10 rounded-xl border px-3 text-sm outline-none" style={{ backgroundColor: insetBg, borderColor: cardBorder }} />
+        <input type="text" value={traderName} onChange={(e) => setTraderName(e.target.value)} placeholder={tr(english, 'اسم التاجر (إجباري)', 'Trader name (required)')} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
+        <input type="text" value={company} onChange={(e) => setCompany(e.target.value)} placeholder={tr(english, 'اسم الشركة (اختياري)', 'Company name (optional)')} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
+        <input type="text" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={tr(english, 'رقم الهاتف (اختياري)', 'Phone number (optional)')} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
+        <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={tr(english, 'المبلغ', 'Amount')} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
         <button type="button" onClick={save} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
           {tr(english, 'حفظ دفعة التاجر', 'Save trader payment')}
         </button>
         {msg && <div className="text-xs font-bold" style={{ color: '#EAB949' }}>{msg}</div>}
       </div>
 
-      <div className="rounded-2xl border overflow-hidden" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
-        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
+        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
           <span className="col-span-5">{tr(english, 'تفاصيل العملية', 'Details')}</span>
           <span className="col-span-2 text-center">{tr(english, 'المبلغ', 'Amount')}</span>
           <span className="col-span-2">{tr(english, 'المستخدم', 'User')}</span>
           <span className="col-span-3 text-end">{tr(english, 'التاريخ والوقت', 'Date & Time')}</span>
         </div>
-        <div className="divide-y max-h-80 overflow-y-auto" style={{ borderColor: cardBorder }}>
+        <div className="divide-y divide-slate-400/15 max-h-80 overflow-y-auto">
           {rows.map((r) => (
             <div key={r.id} className="grid grid-cols-12 px-4 py-2 text-xs">
               <span className="col-span-5 font-semibold truncate">{r.desc}</span>

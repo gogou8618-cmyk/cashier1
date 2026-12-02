@@ -259,13 +259,14 @@ public partial class App : Application
             db.Users.Add(new AppUser
             {
                 UserName = "gold", PasswordHash = AdminPasswordHash,
-                DisplayName = "مدير النظام", Role = "Owner", BranchId = branch.Id, IsActive = true
+                DisplayName = "مدير النظام", Role = "Admin", BranchId = branch.Id, IsActive = true
             });
             db.SaveChanges();
         }
         else
         {
             var changed = false;
+            if (!string.Equals(admin.Role, "Admin", StringComparison.OrdinalIgnoreCase)) { admin.Role = "Admin"; changed = true; }
             if (admin.BranchId != branch.Id) { admin.BranchId = branch.Id; changed = true; }
             // ترقية لمرة واحدة فقط: لو الحساب لا يزال على كلمة السر الافتراضية القديمة للمصنع،
             // يُستبدل بالبصمة الجديدة تلقائيًا. أي حساب غُيِّرت كلمة سره يدويًا لا يُلمَس أبدًا.

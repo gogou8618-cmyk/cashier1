@@ -35,6 +35,7 @@ import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, MobileSummary, SessionData } from '../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
+import { canAccessBackup, canAccessRoute, getDefaultRoute } from '../utils/permissions';
 import { DesktopIcon } from './DesktopIcon';
 import { DesktopPosPanel, DesktopReturnsPanel, DesktopSalesShiftsPanel } from './windows/WindowsPosAndSales';
 import {
@@ -325,10 +326,9 @@ const DesktopDashboardPanel: React.FC<{
     };
   }, [english, events, productEvents, recentMonth, salesMonth, summary]);
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const rowBg = darkTheme ? '#152035' : '#EEF3FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const rowBg = 'var(--surface-inset)';
+  const mutedColor = 'var(--text-muted)';
 
   const shiftLabel =
     summary?.latestShift?.status === 'Open'
@@ -416,16 +416,8 @@ const DesktopDashboardPanel: React.FC<{
 
       {/* Row 2: Shift & Inventory Alert Status Strip */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-        <div
-          className="lg:col-span-7 rounded-2xl border p-3.5 flex items-center gap-3"
-          style={{
-            background: darkTheme
-              ? 'linear-gradient(135deg, #101A2D 0%, #0B1220 100%)'
-              : 'linear-gradient(135deg, #FFFDF4 0%, #F7ECCD 100%)',
-            borderColor: 'rgba(234, 185, 73, 0.55)',
-          }}
-        >
-          <div className="w-11 h-11 rounded-xl border flex items-center justify-center shrink-0" style={{ backgroundColor: rowBg, borderColor: cardBorder }}>
+        <div className="lg:col-span-7 rounded-2xl border p-3.5 flex items-center gap-3 glass-card-gold">
+          <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 glass-inset">
             <DesktopIcon name="clock" size={24} />
           </div>
           <div className="min-w-0 flex-1">
@@ -437,20 +429,16 @@ const DesktopDashboardPanel: React.FC<{
           <button
             type="button"
             onClick={loadDashboard}
-            className="p-2 rounded-xl border cursor-pointer hover:opacity-80"
-            style={{ backgroundColor: rowBg, borderColor: cardBorder }}
+            className="p-2 rounded-xl cursor-pointer btn-glass"
             title={tr(english, 'تحديث البيانات', 'Refresh')}
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} style={{ color: '#5CE1F6' }} />
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} style={{ color: 'var(--cyan)' }} />
           </button>
         </div>
 
-        <div
-          className="lg:col-span-5 rounded-2xl border p-3.5 flex items-center justify-between gap-3"
-          style={{ backgroundColor: cardBg, borderColor: cardBorder }}
-        >
+        <div className="lg:col-span-5 rounded-2xl border p-3.5 flex items-center justify-between gap-3 glass-card">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl border flex items-center justify-center shrink-0" style={{ backgroundColor: rowBg, borderColor: cardBorder }}>
+            <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 glass-inset">
               <DesktopIcon name="store" size={24} />
             </div>
             <div className="min-w-0">
@@ -485,7 +473,7 @@ const DesktopDashboardPanel: React.FC<{
       {/* Row 3: 3-Column Analytics with SalesMonthBox & RecentMonthBox dropdowns matching DashboardPage.xaml */}
       <div dir="ltr" className="grid grid-cols-1 lg:grid-cols-12 gap-3">
         {/* Sales Chart + SalesMonthBox */}
-        <div className="lg:col-span-5 rounded-2xl border p-4 flex flex-col justify-between" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="lg:col-span-5 rounded-2xl border p-4 flex flex-col justify-between glass-card">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
               <DesktopIcon name="chart" size={22} />
@@ -494,15 +482,14 @@ const DesktopDashboardPanel: React.FC<{
             <select
               value={salesMonth}
               onChange={(e) => setSalesMonth(e.target.value)}
-              className="rounded-lg border px-2.5 py-1 text-xs font-semibold"
-              style={{ backgroundColor: rowBg, borderColor: cardBorder }}
+              className="rounded-lg px-2.5 py-1 text-xs font-semibold glass-input outline-none"
             >
               {monthChoices.map((m) => (
                 <option key={m.key} value={m.key}>{m.label}</option>
               ))}
             </select>
           </div>
-          <div className="h-44 flex items-end gap-[2px] px-2 pt-4 pb-1 border rounded-xl overflow-x-auto" style={{ backgroundColor: rowBg, borderColor: cardBorder }}>
+          <div className="h-44 flex items-end gap-[2px] px-2 pt-4 pb-1 rounded-xl overflow-x-auto glass-inset">
             {stats.monthBars.map((b) => {
               const hPct = b.val <= 0 ? 3 : Math.max(8, Math.round((b.val / stats.maxBar) * 100));
               return (
@@ -526,12 +513,12 @@ const DesktopDashboardPanel: React.FC<{
         </div>
 
         {/* Top Products (30 days) */}
-        <div className="lg:col-span-3 rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="lg:col-span-3 rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2 mb-3">
             <span className="text-lg">👑</span>
             <h3 className="text-sm font-bold">{tr(english, 'أفضل المنتجات (آخر 30 يوم)', 'Top Products (30 days)')}</h3>
           </div>
-          <div className="rounded-lg px-2.5 py-1.5 text-xs font-bold grid grid-cols-12" style={{ backgroundColor: rowBg }}>
+          <div className="rounded-lg px-2.5 py-1.5 text-xs font-bold grid grid-cols-12 glass-inset">
             <span className="col-span-2">#</span>
             <span className="col-span-7">{tr(english, 'المنتج', 'Product')}</span>
             <span className="col-span-3 text-end">{tr(english, 'المبيعات', 'Qty')}</span>
@@ -552,7 +539,7 @@ const DesktopDashboardPanel: React.FC<{
         </div>
 
         {/* Recent Invoices + RecentMonthBox */}
-        <div className="lg:col-span-4 rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="lg:col-span-4 rounded-2xl border p-4 glass-card">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
               <DesktopIcon name="clock" size={22} />
@@ -561,15 +548,14 @@ const DesktopDashboardPanel: React.FC<{
             <select
               value={recentMonth}
               onChange={(e) => setRecentMonth(e.target.value)}
-              className="rounded-lg border px-2.5 py-1 text-xs font-semibold"
-              style={{ backgroundColor: rowBg, borderColor: cardBorder }}
+              className="rounded-lg px-2.5 py-1 text-xs font-semibold glass-input outline-none"
             >
               {monthChoices.map((m) => (
                 <option key={m.key} value={m.key}>{m.label}</option>
               ))}
             </select>
           </div>
-          <div className="rounded-lg px-2.5 py-1.5 text-xs font-bold grid grid-cols-12" style={{ backgroundColor: rowBg }}>
+          <div className="rounded-lg px-2.5 py-1.5 text-xs font-bold grid grid-cols-12 glass-inset">
             <span className="col-span-2">#</span>
             <span className="col-span-4">{tr(english, 'رقم الفاتورة', 'Invoice')}</span>
             <span className="col-span-3">{tr(english, 'التاريخ', 'Date')}</span>
@@ -634,7 +620,7 @@ const DesktopDashboardPanel: React.FC<{
 
       {/* Row 5: Lower 3 Cards */}
       <div dir="ltr" className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-        <div className="lg:col-span-4 rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="lg:col-span-4 rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2.5 mb-3">
             <Zap className="w-5 h-5" style={{ color: '#EAB949' }} />
             <h3 className="text-base font-bold">{tr(english, 'إجراءات سريعة', 'Quick Actions')}</h3>
@@ -643,8 +629,7 @@ const DesktopDashboardPanel: React.FC<{
             <button
               type="button"
               onClick={() => onNavigate('pos')}
-              className="rounded-xl border px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer hover:border-amber-400"
-              style={{ backgroundColor: rowBg, borderColor: cardBorder }}
+              className="rounded-xl px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass hover:border-amber-400"
             >
               <DesktopIcon name="pos" size={18} />
               <span>{tr(english, 'فاتورة جديدة', 'New invoice')}</span>
@@ -652,8 +637,7 @@ const DesktopDashboardPanel: React.FC<{
             <button
               type="button"
               onClick={() => onNavigate('purchases')}
-              className="rounded-xl border px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer hover:border-amber-400"
-              style={{ backgroundColor: rowBg, borderColor: cardBorder }}
+              className="rounded-xl px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass hover:border-amber-400"
             >
               <DesktopIcon name="purchases" size={18} />
               <span>{tr(english, 'إضافة مشتريات', 'Add purchase')}</span>
@@ -661,8 +645,7 @@ const DesktopDashboardPanel: React.FC<{
             <button
               type="button"
               onClick={() => onNavigate('stock', { addProduct: true })}
-              className="rounded-xl border px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer hover:border-amber-400"
-              style={{ backgroundColor: rowBg, borderColor: cardBorder }}
+              className="rounded-xl px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass hover:border-amber-400"
             >
               <DesktopIcon name="stock" size={18} />
               <span>{tr(english, 'إضافة منتج', 'Add product')}</span>
@@ -670,8 +653,7 @@ const DesktopDashboardPanel: React.FC<{
             <button
               type="button"
               onClick={() => onNavigate('analytics')}
-              className="rounded-xl border px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer hover:border-amber-400"
-              style={{ backgroundColor: rowBg, borderColor: cardBorder }}
+              className="rounded-xl px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass hover:border-amber-400"
             >
               <DesktopIcon name="chart" size={18} />
               <span>{tr(english, 'عرض التقارير', 'View reports')}</span>
@@ -679,7 +661,7 @@ const DesktopDashboardPanel: React.FC<{
           </div>
         </div>
 
-        <div className="lg:col-span-4 rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="lg:col-span-4 rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2.5 mb-3">
             <DesktopIcon name="report" size={22} />
             <h3 className="text-base font-bold">{tr(english, 'آخر النشاط', 'Recent Activities')}</h3>
@@ -698,7 +680,7 @@ const DesktopDashboardPanel: React.FC<{
           </div>
         </div>
 
-        <div className="lg:col-span-4 rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="lg:col-span-4 rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2.5 mb-3">
             <DesktopIcon name="stock" size={22} />
             <h3 className="text-base font-bold">{tr(english, 'حالة المخزون', 'Inventory Status')}</h3>
@@ -740,10 +722,8 @@ const DesktopExpensePanel: React.FC<{
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
 
   const loadExpenses = useCallback(async () => {
     try {
@@ -823,23 +803,21 @@ const DesktopExpensePanel: React.FC<{
         </p>
       </div>
 
-      <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border p-4 space-y-3 glass-card">
         <h2 className="text-base font-bold">{tr(english, 'بيانات المصروف', 'Expense Details')}</h2>
         <input
           type="text"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder={tr(english, 'وصف المصروف', 'Expense description')}
-          className="w-full h-10 rounded-xl border px-3 text-sm outline-none"
-          style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+          className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input"
         />
         <input
           type="number"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           placeholder={tr(english, 'المبلغ', 'Amount')}
-          className="w-full h-10 rounded-xl border px-3 text-sm outline-none"
-          style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+          className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input"
         />
         <button
           type="button"
@@ -852,8 +830,8 @@ const DesktopExpensePanel: React.FC<{
         {msg && <div className="text-xs font-semibold" style={{ color: '#EAB949' }}>{msg}</div>}
       </div>
 
-      <div className="rounded-2xl border overflow-hidden" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
-        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+      <div className="rounded-2xl border overflow-hidden glass-card">
+        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
           <span className="col-span-5">{tr(english, 'الوصف', 'Description')}</span>
           <span className="col-span-2 text-center">{tr(english, 'المبلغ', 'Amount')}</span>
           <span className="col-span-2">{tr(english, 'المستخدم', 'User')}</span>
@@ -911,10 +889,8 @@ const DesktopBackupPanel: React.FC<{
     },
   ]);
 
-  const cardBg = darkTheme ? '#0E1525' : '#FFFFFF';
-  const cardBorder = darkTheme ? '#26384E' : '#DCE5F2';
-  const insetBg = darkTheme ? '#090E1A' : '#F2F5FA';
-  const mutedColor = darkTheme ? '#98A8B8' : '#536275';
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
   const backupFolderPath = `C:\\Users\\${session.username || 'User'}\\AppData\\Local\\CashierGold\\Backups`;
 
   const pushActivity = (op: string, status: string, details: string) => {
@@ -954,6 +930,20 @@ const DesktopBackupPanel: React.FC<{
     }
   };
 
+  if (!canAccessBackup(session.role)) {
+    return (
+      <div className="p-6">
+        <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
+          <Lock className="w-8 h-8 mx-auto text-amber-400" />
+          <h2 className="text-lg font-bold">{tr(english, 'النسخة الاحتياطية لصاحب الشركة أو مدير النظام فقط', 'Backup & Restore is restricted to Owner or Admin')}</h2>
+          <p className="text-xs" style={{ color: mutedColor }}>
+            {tr(english, 'هذا الحساب لا يملك صلاحية الوصول إلى صفحة النسخ الاحتياطي.', 'This account does not have permission to access Backup & Restore.')}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 space-y-3">
       {/* Header matching BackupPage.xaml line 10 */}
@@ -969,9 +959,9 @@ const DesktopBackupPanel: React.FC<{
 
       {/* 4 Status Cards matching BackupPage.xaml lines 11-16 */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2 text-xs font-semibold">
-            <Wifi className="w-4 h-4" style={{ color: '#5CE1F6' }} />
+            <Wifi className="w-4 h-4" style={{ color: 'var(--cyan)' }} />
             <span>{tr(english, 'حالة الاتصال بالإنترنت', 'Internet Status')}</span>
           </div>
           <div className="flex items-center gap-2 mt-3 text-lg font-bold" style={{ color: online ? '#20D889' : '#FB7185' }}>
@@ -985,7 +975,7 @@ const DesktopBackupPanel: React.FC<{
           </div>
         </div>
 
-        <div className="rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2 text-xs font-semibold">
             <DesktopIcon name="cloud" size={18} />
             <span>{tr(english, 'حالة MEGA', 'MEGA Status')}</span>
@@ -998,9 +988,9 @@ const DesktopBackupPanel: React.FC<{
           </div>
         </div>
 
-        <div className="rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2 text-xs font-semibold">
-            <Database className="w-4 h-4" style={{ color: '#5CE1F6' }} />
+            <Database className="w-4 h-4" style={{ color: 'var(--cyan)' }} />
             <span>{tr(english, 'النسخ المحلية', 'Local backups')}</span>
           </div>
           <div className="text-[11px] mt-1" style={{ color: mutedColor }}>
@@ -1014,7 +1004,7 @@ const DesktopBackupPanel: React.FC<{
           </div>
         </div>
 
-        <div className="rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2 text-xs font-semibold">
             <RefreshCw className="w-4 h-4" style={{ color: '#EAB949' }} />
             <span>{tr(english, 'حالة المزامنة', 'Sync Status')}</span>
@@ -1031,7 +1021,7 @@ const DesktopBackupPanel: React.FC<{
       {/* 3 Main Columns matching EVERY control in BackupPage.xaml lines 17-21 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         {/* Column 1: Settings */}
-        <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 space-y-3 glass-card">
           <div className="flex items-center gap-2 text-sm font-bold" style={{ color: '#EAB949' }}>
             <DesktopIcon name="gear" size={18} />
             <span>{tr(english, 'إعدادات النسخ الاحتياطي', 'Backup Settings')}</span>
@@ -1058,8 +1048,7 @@ const DesktopBackupPanel: React.FC<{
             <select
               value={schedule}
               onChange={(e) => setSchedule(e.target.value)}
-              className="w-full rounded-xl border px-3 py-2 text-xs"
-              style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+              className="w-full rounded-xl px-3 py-2 text-xs glass-input outline-none"
             >
               <option value="0">{tr(english, 'كل 15 دقيقة عند وجود تغييرات + عند تقفيل الشيفت', 'Every 15 min on changes + shift close')}</option>
               <option value="1">{tr(english, 'كل 15 دقيقة', 'Every 15 minutes')}</option>
@@ -1095,12 +1084,12 @@ const DesktopBackupPanel: React.FC<{
         </div>
 
         {/* Column 2: MEGA Status + Setup & Test buttons */}
-        <div className="rounded-2xl border p-4 space-y-3" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 space-y-3 glass-card">
           <div className="flex items-center gap-2 text-sm font-bold" style={{ color: '#EAB949' }}>
             <Wifi className="w-4 h-4" />
             <span>{tr(english, 'حالة MEGA', 'MEGA status')}</span>
           </div>
-          <div className="rounded-xl border p-3 space-y-2 text-xs" style={{ backgroundColor: insetBg, borderColor: cardBorder }}>
+          <div className="rounded-xl p-3 space-y-2 text-xs glass-inset">
             <div>{tr(english, 'MEGA: يحتاج إعداد الاتصال', 'MEGA: setup required')}</div>
             <div>{tr(english, `مجلد MEGA: CashierGold-Backups | الملف: ${session.companyCode || 'MAIN'}`, `MEGA folder: CashierGold-Backups | Profile: ${session.companyCode || 'MAIN'}`)}</div>
             <div>{tr(english, 'التشفير: AES-256-GCM قبل الرفع', 'Encryption: AES-256-GCM before upload')}</div>
@@ -1111,10 +1100,9 @@ const DesktopBackupPanel: React.FC<{
             <button
               type="button"
               onClick={() => setShowMegaModal((v) => !v)}
-              className="w-full py-2 rounded-lg border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-              style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+              className="w-full py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass"
             >
-              <Info className="w-4 h-4" style={{ color: '#5CE1F6' }} />
+              <Info className="w-4 h-4" style={{ color: 'var(--cyan)' }} />
               <span>{tr(english, 'عرض متطلبات الربط', 'View connection requirements')}</span>
             </button>
 
@@ -1129,8 +1117,7 @@ const DesktopBackupPanel: React.FC<{
                   )
                 )
               }
-              className="w-full py-2 rounded-lg border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-              style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+              className="w-full py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass"
             >
               <CheckCircle2 className="w-4 h-4" style={{ color: '#EAB949' }} />
               <span>{tr(english, 'حالة الإعداد', 'Configuration status')}</span>
@@ -1138,7 +1125,7 @@ const DesktopBackupPanel: React.FC<{
           </div>
 
           {showMegaModal && (
-            <div className="rounded-xl border p-3 text-[11px] leading-relaxed whitespace-pre-line" style={{ backgroundColor: insetBg, borderColor: '#EAB949' }}>
+            <div className="rounded-xl border p-3 text-[11px] leading-relaxed whitespace-pre-line glass-modal" style={{ borderColor: '#EAB949' }}>
               {tr(
                 english,
                 'لإعداد MEGA، اضبط متغيرات البيئة في Windows:\n• CASHIERGOLD_MEGA_EMAIL (بريد حساب MEGA)\n• CASHIERGOLD_MEGA_PASSWORD (كلمة مرور حساب MEGA)\n• CASHIERGOLD_BACKUP_KEY (مفتاح AES-256 بصيغة Base64، 32 بايت)\n• CASHIERGOLD_PROFILE (اختياري لعزل نسخ الفرع)',
@@ -1153,7 +1140,7 @@ const DesktopBackupPanel: React.FC<{
         </div>
 
         {/* Column 3: ALL 5 Action Buttons + BackupPathText + Multi-line StatusText */}
-        <div className="rounded-2xl border p-4 space-y-2" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="rounded-2xl border p-4 space-y-2 glass-card">
           <div className="flex items-center gap-2 text-sm font-bold" style={{ color: '#EAB949' }}>
             <Database className="w-4 h-4" />
             <span>{tr(english, 'إجراءات النسخ الاحتياطي', 'Backup Actions')}</span>
@@ -1180,10 +1167,9 @@ const DesktopBackupPanel: React.FC<{
               );
               setStatusMsg(tr(english, 'يتم التشفير والرفع إلى MEGA من تطبيق Windows بعد ضبط متغيرات البيئة.', 'MEGA encryption & upload runs from the Windows Desktop app.'));
             }}
-            className="w-full py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass"
           >
-            <UploadCloud className="w-4 h-4" style={{ color: '#5CE1F6' }} />
+            <UploadCloud className="w-4 h-4" style={{ color: 'var(--cyan)' }} />
             <span>{tr(english, 'رفع نسخة إلى MEGA الآن', 'Upload backup to MEGA now')}</span>
           </button>
 
@@ -1201,8 +1187,7 @@ const DesktopBackupPanel: React.FC<{
           <button
             type="button"
             onClick={() => restoreInputRef.current?.click()}
-            className="w-full py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass"
           >
             <RotateCcw className="w-4 h-4" style={{ color: '#34D399' }} />
             <span>{tr(english, 'استعادة نسخة محلية', 'Restore local backup')}</span>
@@ -1211,8 +1196,7 @@ const DesktopBackupPanel: React.FC<{
           <button
             type="button"
             onClick={() => setRestoreConfirm({ mode: 'cloud' })}
-            className="w-full py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass"
           >
             <DesktopIcon name="cloud" size={16} />
             <span>{tr(english, 'استعادة أحدث نسخة سحابية', 'Restore latest cloud backup')}</span>
@@ -1223,15 +1207,14 @@ const DesktopBackupPanel: React.FC<{
             onClick={() =>
               setStatusMsg(tr(english, `مسار حفظ النسخ المحلية على Windows:\n${backupFolderPath}`, `Windows Backup Folder:\n${backupFolderPath}`))
             }
-            className="w-full py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-            style={{ backgroundColor: insetBg, borderColor: cardBorder }}
+            className="w-full py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass"
           >
             <FolderOpen className="w-4 h-4" style={{ color: '#EAB949' }} />
             <span>{tr(english, 'فتح مجلد النسخ', 'Open backup folder')}</span>
           </button>
 
           {restoreConfirm && (
-            <div className="rounded-xl border p-2.5 space-y-2 text-xs" style={{ backgroundColor: 'rgba(245, 158, 11, 0.12)', borderColor: '#F59E0B' }}>
+            <div className="rounded-xl border p-2.5 space-y-2 text-xs glass-modal" style={{ borderColor: '#F59E0B' }}>
               <div className="font-bold">
                 {restoreConfirm.mode === 'local'
                   ? tr(
@@ -1291,13 +1274,13 @@ const DesktopBackupPanel: React.FC<{
 
       {/* Bottom Row: Activity Grid (5 cols including User) + Extra Info */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-        <div className="lg:col-span-7 rounded-2xl border p-4" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="lg:col-span-7 rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2 text-sm font-bold mb-3" style={{ color: '#EAB949' }}>
             <Clock className="w-4 h-4" />
             <span>{tr(english, 'آخر الأنشطة والعمليات', 'Recent Backup Activities')}</span>
           </div>
           <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
-            <div className="grid grid-cols-12 px-3 py-2 text-[11px] font-bold" style={{ backgroundColor: insetBg }}>
+            <div className="grid grid-cols-12 px-3 py-2 text-[11px] font-bold glass-inset">
               <span className="col-span-3">{tr(english, 'التاريخ والوقت', 'Date & Time')}</span>
               <span className="col-span-2">{tr(english, 'العملية', 'Operation')}</span>
               <span className="col-span-2">{tr(english, 'الحالة', 'Status')}</span>
@@ -1318,13 +1301,13 @@ const DesktopBackupPanel: React.FC<{
           </div>
         </div>
 
-        <div className="lg:col-span-5 rounded-2xl border p-4 space-y-2" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
+        <div className="lg:col-span-5 rounded-2xl border p-4 space-y-2 glass-card">
           <div className="flex items-center gap-2 text-sm font-bold" style={{ color: '#EAB949' }}>
             <HardDrive className="w-4 h-4" />
             <span>{tr(english, 'معلومات إضافية', 'Additional Info')}</span>
           </div>
           <div className="text-xs">{tr(english, 'حجم ملفات النسخ المحلية: جاهز', 'Local backup files: Ready')}</div>
-          <div className="w-full h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: insetBg }}>
+          <div className="w-full h-2.5 rounded-full overflow-hidden glass-inset">
             <div className="h-full w-1/5 rounded-full" style={{ backgroundColor: '#5CE1F6' }} />
           </div>
           <div className="text-xs">{tr(english, `حجم آخر نسخة: ${lastBackupSize}`, `Latest backup size: ${lastBackupSize}`)}</div>
@@ -1374,7 +1357,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   onSignOut,
   onSwitchToMobile,
 }) => {
-  const [route, setRoute] = useState<string>('dashboard');
+  const [route, setRoute] = useState<string>(() => getDefaultRoute(session?.role));
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [now, setNow] = useState(() => new Date());
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -1390,6 +1373,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   });
 
   const openCashierFlyout = () => {
+    if (!canAccessRoute(session?.role, 'pos')) return;
     if (flyoutTimerRef.current) {
       window.clearTimeout(flyoutTimerRef.current);
       flyoutTimerRef.current = null;
@@ -1422,6 +1406,17 @@ export const WindowsPreviewShell: React.FC<Props> = ({
     return () => clearInterval(t);
   }, []);
 
+  useEffect(() => {
+    if (session && !canAccessRoute(session.role, route)) {
+      setRoute(getDefaultRoute(session.role));
+    }
+  }, [session, route]);
+
+  const visibleNav = useMemo(
+    () => WINDOWS_NAV.filter((n) => canAccessRoute(session?.role, n.route)),
+    [session?.role]
+  );
+
   const handleDesktopLogin = async (u = username, p = password, c = companyCode) => {
     if (!u.trim() || !p) {
       setLoginErr(tr(english, 'أدخل اسم المستخدم وكلمة المرور', 'Enter username and password'));
@@ -1431,6 +1426,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
     setLoginErr(null);
     try {
       const next = await login(window.location.origin, c, u, p);
+      setRoute(getDefaultRoute(next.role));
       onLoggedIn(next);
     } catch (err) {
       setLoginErr(err instanceof Error ? err.message : tr(english, 'اسم المستخدم أو كلمة المرور غير صحيحة.', 'Invalid username or password.'));
@@ -1440,6 +1436,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   };
 
   const navigateRoute = (nextRoute: string, opts?: { lowStockOnly?: boolean; addProduct?: boolean }) => {
+    if (session && !canAccessRoute(session.role, nextRoute)) return;
     if (nextRoute === 'stock') {
       setStockNavOpts((prev) => ({
         lowStockOnly: Boolean(opts?.lowStockOnly),
@@ -1455,18 +1452,32 @@ export const WindowsPreviewShell: React.FC<Props> = ({
     return (
       <div
         className="min-h-screen flex flex-col justify-between relative overflow-hidden"
-        style={{ backgroundColor: darkTheme ? '#060A12' : '#EDF2F7', color: darkTheme ? '#F8FAFC' : '#0F172A' }}
+        style={{ backgroundColor: 'transparent', color: 'var(--text-primary)' }}
       >
+        {/* Ambient glowing glass backdrop + faint centered logo emblem */}
+        <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
+          <div
+            className="absolute -top-24 start-12 w-96 h-96 rounded-full blur-3xl opacity-25"
+            style={{ background: 'radial-gradient(circle, rgba(92,225,246,0.45), transparent 70%)' }}
+          />
+          <div
+            className="absolute bottom-0 end-12 w-[28rem] h-[28rem] rounded-full blur-3xl opacity-25"
+            style={{ background: 'radial-gradient(circle, rgba(234,185,73,0.42), transparent 70%)' }}
+          />
+          <img
+            src="/cashier-gold-logo.png"
+            alt=""
+            className="w-[420px] h-[420px] object-contain opacity-[0.05] absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 select-none"
+          />
+        </div>
+
         {/* Top Windows Login Titlebar */}
-        <header
-          className="h-14 px-5 flex items-center justify-between border-b shrink-0 z-10"
-          style={{ backgroundColor: 'rgba(8, 13, 22, 0.94)', borderColor: 'rgba(234, 185, 73, 0.45)', color: '#F8FAFC' }}
-        >
+        <header className="h-14 px-5 flex items-center justify-between border-b shrink-0 z-10 glass-header">
           <div className="flex items-center gap-2.5">
             <img src="/cashier-gold-logo.png" alt="Cashier Gold" className="w-9 h-9 object-contain" />
             <div className="leading-tight">
               <div className="text-base font-extrabold" style={{ color: '#EAB949' }}>Cashier Gold</div>
-              <div className="text-[10px]" style={{ color: '#98A8B8' }}>Sales &amp; Inventory Management</div>
+              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Sales &amp; Inventory Management</div>
             </div>
           </div>
 
@@ -1474,8 +1485,8 @@ export const WindowsPreviewShell: React.FC<Props> = ({
             <button
               type="button"
               onClick={onSwitchToMobile}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border hover:bg-white/10"
-              style={{ borderColor: 'rgba(92, 225, 246, 0.45)', color: '#5CE1F6' }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass"
+              style={{ borderColor: 'rgba(92, 225, 246, 0.45)', color: 'var(--cyan)' }}
             >
               <Smartphone className="w-3.5 h-3.5" />
               <span>{tr(english, 'معاينة الموبايل', 'Mobile view')}</span>
@@ -1484,7 +1495,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
             <button
               type="button"
               onClick={onToggleTheme}
-              className="p-2 rounded-xl cursor-pointer hover:bg-white/10"
+              className="p-2 rounded-xl cursor-pointer btn-glass"
               style={{ color: '#EAB949' }}
               title={tr(english, 'تبديل الوضع', 'Switch theme')}
             >
@@ -1494,10 +1505,10 @@ export const WindowsPreviewShell: React.FC<Props> = ({
             <button
               type="button"
               onClick={onToggleLanguage}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer border"
-              style={{ borderColor: 'rgba(234, 185, 73, 0.65)', backgroundColor: 'rgba(16, 27, 46, 0.9)', color: '#F8FAFC' }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer btn-glass"
+              style={{ borderColor: 'rgba(234, 185, 73, 0.55)' }}
             >
-              <Globe className="w-3.5 h-3.5" style={{ color: '#5CE1F6' }} />
+              <Globe className="w-3.5 h-3.5" style={{ color: 'var(--cyan)' }} />
               <span>{english ? 'English' : 'العربية'}</span>
             </button>
           </div>
@@ -1506,23 +1517,12 @@ export const WindowsPreviewShell: React.FC<Props> = ({
         {/* Center 2-column Login Card Pair */}
         <main className="flex-1 flex items-center justify-center p-4 md:p-8 z-10">
           <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
-            <div
-              className="md:col-span-5 rounded-3xl border p-7 flex flex-col items-center justify-center text-center"
-              style={{
-                background: darkTheme
-                  ? 'linear-gradient(145deg, #121A2C 0%, #0E1423 50%, #090D16 100%)'
-                  : 'linear-gradient(145deg, #FFFAEB 0%, #F9EBC3 55%, #FFFFFF 100%)',
-                borderColor: 'rgba(234, 185, 73, 0.65)',
-              }}
-            >
+            <div className="md:col-span-5 rounded-3xl border p-7 flex flex-col items-center justify-center text-center glass-card-gold">
               <div
-                className="w-40 h-40 rounded-3xl border-2 p-3 flex items-center justify-center"
-                style={{
-                  backgroundColor: darkTheme ? '#090F1A' : '#F1F5F9',
-                  borderColor: 'rgba(234, 185, 73, 0.7)',
-                }}
+                className="w-40 h-40 rounded-3xl border-2 p-3 flex items-center justify-center glass-inset"
+                style={{ borderColor: 'rgba(234, 185, 73, 0.72)' }}
               >
-                <img src="/cashier-gold-logo.png" alt="Cashier Gold" className="w-full h-full object-contain" />
+                <img src="/cashier-gold-logo.png" alt="Cashier Gold" className="w-full h-full object-contain drop-shadow-[0_6px_18px_rgba(234,185,73,0.35)]" />
               </div>
 
               <h2 className="text-3xl font-extrabold mt-4" style={{ color: darkTheme ? '#F7D378' : '#B07D19' }}>
@@ -1532,15 +1532,15 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                 Design by Abdulrahman
               </div>
               <div className="text-xl font-bold mt-2">{tr(english, 'مرحباً بك', 'Welcome')}</div>
-              <p className="text-xs mt-1" style={{ color: darkTheme ? '#B6C6D8' : '#475569' }}>
+              <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
                 {tr(english, 'نظام إدارة المبيعات والمخازن', 'Sales & Inventory Management System')}
               </p>
 
               <div
                 className="mt-5 inline-flex items-center gap-2 px-4 py-1.5 rounded-xl border text-xs font-bold"
                 style={{
-                  backgroundColor: darkTheme ? '#0E3F30' : '#E6F8F1',
-                  borderColor: darkTheme ? '#34D399' : '#0D9466',
+                  backgroundColor: darkTheme ? 'rgba(14, 63, 48, 0.65)' : 'rgba(230, 248, 241, 0.75)',
+                  borderColor: darkTheme ? 'rgba(52, 211, 153, 0.7)' : '#0D9466',
                   color: darkTheme ? '#34D399' : '#0D9466',
                 }}
               >
@@ -1554,16 +1554,11 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                 e.preventDefault();
                 handleDesktopLogin();
               }}
-              className="md:col-span-7 rounded-3xl border p-7 flex flex-col justify-center"
-              style={{
-                background: darkTheme
-                  ? 'linear-gradient(145deg, #131D30 0%, #0F1727 50%, #0A101C 100%)'
-                  : 'linear-gradient(145deg, #FFFFFF 0%, #F8FBFF 52%, #E8F0F8 100%)',
-                borderColor: darkTheme ? 'rgba(92, 225, 246, 0.35)' : 'rgba(8, 130, 150, 0.35)',
-              }}
+              className="md:col-span-7 rounded-3xl border p-7 flex flex-col justify-center glass-card"
+              style={{ borderColor: darkTheme ? 'rgba(92, 225, 246, 0.35)' : 'rgba(8, 130, 150, 0.32)' }}
             >
               <h1 className="text-3xl font-bold">{tr(english, 'تسجيل الدخول', 'Sign in')}</h1>
-              <p className="text-xs mt-1 mb-5" style={{ color: darkTheme ? '#B6C6D8' : '#475569' }}>
+              <p className="text-xs mt-1 mb-5" style={{ color: 'var(--text-muted)' }}>
                 {tr(english, 'ادخل بيانات حسابك للمتابعة', 'Enter your account details to continue')}
               </p>
 
@@ -1571,17 +1566,13 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                 <div>
                   <label className="block text-xs font-semibold mb-1.5">{tr(english, 'اسم المستخدم', 'Username')}</label>
                   <div className="relative">
-                    <User className="w-4 h-4 absolute top-1/2 -translate-y-1/2 end-3.5" style={{ color: '#5CE1F6' }} />
+                    <User className="w-4 h-4 absolute top-1/2 -translate-y-1/2 end-3.5" style={{ color: 'var(--cyan)' }} />
                     <input
                       type="text"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder={tr(english, 'أدخل اسم المستخدم (مثال: owner)', 'Enter username (e.g. owner)')}
-                      className="w-full rounded-xl border px-4 pe-10 py-3 text-sm outline-none"
-                      style={{
-                        backgroundColor: darkTheme ? '#080D17' : '#FFFFFF',
-                        borderColor: darkTheme ? '#384E6B' : '#CBD7E6',
-                      }}
+                      className="w-full rounded-xl px-4 pe-10 py-3 text-sm outline-none glass-input"
                     />
                   </div>
                 </div>
@@ -1595,26 +1586,18 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={tr(english, 'أدخل كلمة المرور...', 'Enter password...')}
-                      className="w-full rounded-xl border px-4 pe-10 py-3 text-sm outline-none"
-                      style={{
-                        backgroundColor: darkTheme ? '#080D17' : '#FFFFFF',
-                        borderColor: darkTheme ? '#384E6B' : '#CBD7E6',
-                      }}
+                      className="w-full rounded-xl px-4 pe-10 py-3 text-sm outline-none glass-input"
                     />
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span style={{ color: darkTheme ? '#B6C6D8' : '#475569' }}>{tr(english, 'كود الشركة', 'Company')}:</span>
+                  <span style={{ color: 'var(--text-muted)' }}>{tr(english, 'كود الشركة', 'Company')}:</span>
                   <input
                     type="text"
                     value={companyCode}
                     onChange={(e) => setCompanyCode(e.target.value)}
-                    className="w-28 rounded-lg border px-2.5 py-1 text-center font-mono text-xs"
-                    style={{
-                      backgroundColor: darkTheme ? '#080D17' : '#FFFFFF',
-                      borderColor: darkTheme ? '#384E6B' : '#CBD7E6',
-                    }}
+                    className="w-28 rounded-lg px-2.5 py-1 text-center font-mono text-xs glass-input outline-none"
                   />
                 </div>
 
@@ -1631,11 +1614,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={onToggleTheme}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer"
-                    style={{
-                      backgroundColor: darkTheme ? '#152134' : '#F8FAFC',
-                      borderColor: darkTheme ? '#384E6B' : '#CBD7E6',
-                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer btn-glass"
                   >
                     {darkTheme ? tr(english, 'الوضع الفاتح', 'Light mode') : tr(english, 'الوضع الداكن', 'Dark mode')}
                   </button>
@@ -1651,7 +1630,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                     }}
                     className="px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer"
                     style={{
-                      backgroundColor: 'rgba(92, 225, 246, 0.12)',
+                      backgroundColor: 'rgba(92, 225, 246, 0.14)',
                       borderColor: 'rgba(92, 225, 246, 0.45)',
                       color: darkTheme ? '#5CE1F6' : '#088296',
                     }}
@@ -1670,14 +1649,14 @@ export const WindowsPreviewShell: React.FC<Props> = ({
 
         {/* Bottom Login Footer */}
         <footer
-          className="h-13 px-5 border-t grid grid-cols-3 items-center text-xs shrink-0 z-10"
-          style={{ backgroundColor: 'rgba(8, 13, 22, 0.96)', borderColor: 'rgba(234, 185, 73, 0.45)', color: '#98A8B8' }}
+          className="h-13 px-5 border-t grid grid-cols-3 items-center text-xs shrink-0 z-10 glass-header"
+          style={{ borderColor: 'rgba(234, 185, 73, 0.4)', color: 'var(--text-muted)' }}
         >
           <span className="truncate hidden sm:block">
             {tr(english, 'نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير', 'Integrated sales, inventory & reports system')}
           </span>
           <span className="sm:hidden" />
-          <span className="text-center font-extrabold text-sm whitespace-nowrap" style={{ color: '#F7D378' }}>
+          <span className="text-center font-extrabold text-sm whitespace-nowrap" style={{ color: darkTheme ? '#F7D378' : '#B07D19' }}>
             👑 Design by Abdulrahman
           </span>
           <span className="text-end font-semibold">Cashier Gold</span>
@@ -1687,32 +1666,25 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   }
 
   // -------------------- WINDOWS MAIN DESKTOP SHELL --------------------
-  const activeRoute = route === 'expense' || WINDOWS_NAV.some((n) => n.route === route) ? route : 'dashboard';
+  const activeRoute = canAccessRoute(session.role, route) ? route : getDefaultRoute(session.role);
 
   return (
     <div
       dir="ltr"
-      className="h-screen flex flex-col overflow-hidden border"
+      className="h-screen flex flex-col overflow-hidden border relative"
       style={{
-        backgroundColor: darkTheme ? '#060A12' : '#EDF2F7',
-        borderColor: 'rgba(234, 185, 73, 0.5)',
-        color: darkTheme ? '#F8FAFC' : '#0F172A',
+        backgroundColor: 'transparent',
+        borderColor: 'rgba(234, 185, 73, 0.45)',
+        color: 'var(--text-primary)',
       }}
     >
-      {/* 1. Slim Fixed Dark Top Window Chrome Bar */}
-      <header
-        className="h-11 px-4 flex items-center justify-between border-b shrink-0 select-none"
-        style={{
-          background: 'linear-gradient(180deg, rgba(16, 24, 38, 0.98) 0%, rgba(8, 13, 22, 0.98) 100%)',
-          borderColor: 'rgba(234, 185, 73, 0.45)',
-          color: '#F4F7FB',
-        }}
-      >
+      {/* 1. Slim Fixed Translucent Top Window Chrome Bar */}
+      <header className="h-11 px-4 flex items-center justify-between border-b shrink-0 select-none glass-header z-20">
         <div className="flex items-center gap-2.5">
           <img src="/cashier-gold-logo.png" alt="Cashier Gold" className="w-7 h-7 object-contain" />
           <div className="leading-tight">
             <div className="text-sm font-extrabold" style={{ color: '#EAB949' }}>Cashier Gold</div>
-            <div className="text-[9px]" style={{ color: '#98A8B8' }}>
+            <div className="text-[9px]" style={{ color: 'var(--text-muted)' }}>
               {tr(english, 'نظام إدارة الأعمال', 'Business Management System')}
             </div>
           </div>
@@ -1722,8 +1694,8 @@ export const WindowsPreviewShell: React.FC<Props> = ({
           <button
             type="button"
             onClick={onSwitchToMobile}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border hover:bg-white/10"
-            style={{ borderColor: 'rgba(92, 225, 246, 0.4)', color: '#5CE1F6' }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass"
+            style={{ borderColor: 'rgba(92, 225, 246, 0.4)', color: 'var(--cyan)' }}
             title={tr(english, 'التبديل إلى معاينة الموبايل', 'Switch to Mobile Preview')}
           >
             <Smartphone className="w-3.5 h-3.5" />
@@ -1766,20 +1738,35 @@ export const WindowsPreviewShell: React.FC<Props> = ({
         </div>
       </header>
 
-      {/* 2. Body: Workspace LEFT + Fixed Right-Hand Dark Crystal Sidebar RIGHT */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      {/* 2. Body: Translucent Workspace LEFT + Frosted Crystal Sidebar RIGHT */}
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        {/* Subtle glowing watermark behind frosted workspace cards (matching Windows Glass theme) */}
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden z-0">
+          <div
+            className="w-[34rem] h-[34rem] rounded-full blur-3xl opacity-20"
+            style={{ background: 'radial-gradient(circle, rgba(92,225,246,0.32), rgba(234,185,73,0.18), transparent 72%)' }}
+          />
+          <img
+            src="/cashier-gold-logo.png"
+            alt=""
+            className="w-96 h-96 object-contain opacity-[0.06] absolute select-none"
+          />
+        </div>
+
         {/* Left Workspace */}
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          {/* Workspace Toolbar (Clock, Language, User Chip) */}
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative z-10">
+          {/* Translucent Workspace Toolbar (Clock, Language, User Chip) */}
           <div
             className="h-14 px-4 border-b flex items-center justify-between gap-3 shrink-0"
             style={{
-              backgroundColor: darkTheme ? '#0B121E' : '#F8FAFC',
-              borderColor: darkTheme ? 'rgba(92, 225, 246, 0.25)' : 'rgba(8, 130, 150, 0.2)',
+              backgroundColor: darkTheme ? 'rgba(9, 15, 26, 0.50)' : 'rgba(248, 250, 252, 0.62)',
+              backdropFilter: 'blur(20px) saturate(165%)',
+              WebkitBackdropFilter: 'blur(20px) saturate(165%)',
+              borderColor: darkTheme ? 'rgba(92, 225, 246, 0.22)' : 'rgba(8, 130, 150, 0.18)',
             }}
           >
             <div className="flex items-center gap-2 text-sm font-bold tabular-nums" dir="ltr">
-              <Clock className="w-4 h-4" style={{ color: '#5CE1F6' }} />
+              <Clock className="w-4 h-4" style={{ color: 'var(--cyan)' }} />
               <span>{formatLiveClock12(now, english)}</span>
             </div>
 
@@ -1787,24 +1774,18 @@ export const WindowsPreviewShell: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onToggleLanguage}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold border cursor-pointer"
-                style={{
-                  backgroundColor: darkTheme ? '#101B2E' : '#FFFFFF',
-                  borderColor: 'rgba(234, 185, 73, 0.6)',
-                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer btn-glass"
+                style={{ borderColor: 'rgba(234, 185, 73, 0.55)' }}
               >
-                <Globe className="w-3.5 h-3.5" style={{ color: '#5CE1F6' }} />
+                <Globe className="w-3.5 h-3.5" style={{ color: 'var(--cyan)' }} />
                 <span>{english ? 'English' : 'العربية'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setUserMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold border cursor-pointer"
-                style={{
-                  backgroundColor: darkTheme ? '#101B2E' : '#FFFFFF',
-                  borderColor: 'rgba(234, 185, 73, 0.6)',
-                }}
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold cursor-pointer btn-glass"
+                style={{ borderColor: 'rgba(234, 185, 73, 0.55)' }}
               >
                 <span className="w-6 h-6 rounded-full flex items-center justify-center text-white text-[11px] font-bold" style={{ backgroundColor: '#1CA9C9' }}>
                   {(session.displayName || session.username || 'A').slice(0, 1).toUpperCase()}
@@ -1816,11 +1797,8 @@ export const WindowsPreviewShell: React.FC<Props> = ({
               {userMenuOpen && (
                 <div
                   dir={english ? 'ltr' : 'rtl'}
-                  className="absolute top-12 end-0 w-48 rounded-xl border p-2 z-50"
-                  style={{
-                    backgroundColor: darkTheme ? '#131D30' : '#FFFFFF',
-                    borderColor: 'rgba(234, 185, 73, 0.65)',
-                  }}
+                  className="absolute top-12 end-0 w-48 rounded-xl border p-2 z-50 glass-modal"
+                  style={{ borderColor: 'rgba(234, 185, 73, 0.65)' }}
                 >
                   <button
                     type="button"
@@ -1988,36 +1966,32 @@ export const WindowsPreviewShell: React.FC<Props> = ({
           </main>
         </div>
 
-        {/* Fixed Right-Hand Dark Crystal Sidebar */}
+        {/* Fixed Right-Hand Translucent Crystal Sidebar */}
         {sidebarOpen && (
           <aside
             ref={asideRef}
             dir="rtl"
-            className="w-60 shrink-0 border-s flex flex-col p-2.5 select-none relative"
+            className="w-60 shrink-0 border-s flex flex-col p-2.5 select-none relative z-20 win-sidebar"
             style={{
-              backgroundColor: 'rgba(10, 15, 24, 0.94)',
-              borderColor: 'rgba(92, 225, 246, 0.45)',
-              color: '#EAF4FA',
+              borderColor: 'rgba(92, 225, 246, 0.40)',
+              color: '#f4f7fb',
             }}
           >
             {/* Brand Box */}
-            <div
-              className="rounded-xl border p-2 flex items-center gap-2.5 mb-2.5"
-              style={{ backgroundColor: 'rgba(17, 25, 39, 0.9)', borderColor: 'rgba(234, 185, 73, 0.55)' }}
-            >
+            <div className="rounded-xl border p-2 flex items-center gap-2.5 mb-2.5 glass-card-gold">
               <img src="/cashier-gold-logo.png" alt="CG" className="w-11 h-11 object-contain shrink-0" />
               <div className="min-w-0 leading-tight">
                 <div className="text-base font-bold truncate" style={{ color: '#EAB949' }}>Cashier Gold</div>
-                <div className="text-[9px] truncate" style={{ color: '#98A8B8' }}>
+                <div className="text-[9px] truncate" style={{ color: 'var(--text-muted)' }}>
                   {tr(english, 'نظام إدارة المبيعات والمخازن', 'Sales & Inventory Management')}
                 </div>
               </div>
             </div>
 
-            {/* All 14 Nav Buttons */}
+            {/* Permitted Nav Buttons */}
             <nav className="flex-1 overflow-y-auto space-y-1.5 pe-0.5">
-              {WINDOWS_NAV.map((item) => {
-                const selected = item.route === route;
+              {visibleNav.map((item) => {
+                const selected = item.route === activeRoute;
                 const isPos = item.route === 'pos';
 
                 return (
@@ -2033,11 +2007,11 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                         setCashierFlyout((prev) => ({ ...prev, open: false }));
                         navigateRoute(item.route);
                       }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors"
+                      className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                        selected ? 'win-nav-item-active' : 'win-nav-item'
+                      }`}
                       style={{
-                        backgroundColor: selected ? '#1B2B3F' : '#111927',
-                        borderColor: selected ? '#5CE1F6' : '#26384E',
-                        color: selected ? '#F7D378' : '#EAF4FA',
+                        color: selected ? '#F7D378' : '#f4f7fb',
                       }}
                     >
                       <DesktopIcon name={item.icon} size={20} />
@@ -2049,7 +2023,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
             </nav>
 
             {/* Hover Flyout on الكاشير rendered outside overflow-y-auto nav so it is never clipped! */}
-            {cashierFlyout.open && (
+            {cashierFlyout.open && canAccessRoute(session.role, 'pos') && (
               <div
                 onMouseEnter={openCashierFlyout}
                 onMouseLeave={scheduleCloseCashierFlyout}
@@ -2057,8 +2031,8 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                 style={{ top: cashierFlyout.top, left: 'auto', right: '100%' }}
               >
                 <div
-                  className="w-48 rounded-xl border p-2 space-y-1.5 shadow-2xl"
-                  style={{ backgroundColor: '#0E1525', borderColor: '#EAB949' }}
+                  className="w-48 rounded-xl border p-2 space-y-1.5 shadow-2xl glass-modal"
+                  style={{ borderColor: '#EAB949' }}
                 >
                   <button
                     type="button"
@@ -2091,7 +2065,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
             )}
 
             {/* Bottom Signature + Sync Status + Sign out */}
-            <div className="pt-2 mt-2 border-t space-y-1.5" style={{ borderColor: '#243448' }}>
+            <div className="pt-2 mt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center justify-center gap-1.5 text-sm font-bold" style={{ color: '#EAB949' }}>
                 <span>👑</span>
                 <span>Cashier Gold</span>
@@ -2106,8 +2080,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onSignOut}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer hover:bg-rose-500/15"
-                style={{ backgroundColor: '#111927', borderColor: '#26384E', color: '#F8FAFC' }}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer win-nav-item hover:bg-rose-500/15"
               >
                 <DesktopIcon name="logout" size={18} />
                 <span>{tr(english, 'تسجيل الخروج', 'Sign out')}</span>
@@ -2120,17 +2093,16 @@ export const WindowsPreviewShell: React.FC<Props> = ({
       {/* 3. Fixed Bottom Signature Footer */}
       <footer
         dir="ltr"
-        className="h-12 px-5 border-t grid grid-cols-3 items-center text-[11px] shrink-0"
+        className="h-12 px-5 border-t grid grid-cols-3 items-center text-[11px] shrink-0 z-20 glass-header"
         style={{
-          backgroundColor: 'rgba(8, 13, 22, 0.96)',
-          borderColor: 'rgba(234, 185, 73, 0.5)',
-          color: '#98A8B8',
+          borderColor: 'rgba(234, 185, 73, 0.45)',
+          color: 'var(--text-muted)',
         }}
       >
-        <span className="truncate" style={{ color: '#F4F7FB' }}>
+        <span className="truncate" style={{ color: 'var(--text-primary)' }}>
           {tr(english, 'نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير', 'Integrated sales, inventory, customers & reports')}
         </span>
-        <span className="text-center font-extrabold text-sm whitespace-nowrap" style={{ color: '#F7D378' }}>
+        <span className="text-center font-extrabold text-sm whitespace-nowrap" style={{ color: darkTheme ? '#F7D378' : '#B07D19' }}>
           👑 Design by Abdulrahman
         </span>
         <span className="text-end font-semibold">Cashier Gold</span>

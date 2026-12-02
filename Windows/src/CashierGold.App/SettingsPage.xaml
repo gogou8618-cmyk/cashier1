@@ -109,13 +109,18 @@
   </Grid>
 
   <Separator Margin="0,18,0,14"/>
-  <TextBlock Text="حجم الطباعة" FontSize="18" FontWeight="Bold"/>
+  <TextBlock Text="حجم الطباعة ودرج الكاشير" FontSize="18" FontWeight="Bold"/>
   <WrapPanel Margin="0,8,0,0">
    <StackPanel Width="130" Margin="0,0,12,0"><TextBlock Text="عرض الورق (مم)"/><TextBox x:Name="PaperWidthMm"/></StackPanel>
    <StackPanel Width="130" Margin="0,0,12,0"><TextBlock Text="حجم الخط"/><TextBox x:Name="ReceiptFontSize"/></StackPanel>
-   <StackPanel Width="130"><TextBlock Text="حجم عنوان الفاتورة"/><TextBox x:Name="ReceiptHeaderFontSize"/></StackPanel>
+   <StackPanel Width="130" Margin="0,0,12,0"><TextBlock Text="حجم عنوان الفاتورة"/><TextBox x:Name="ReceiptHeaderFontSize"/></StackPanel>
+   <StackPanel Width="250"><TextBlock Text="طابعة الإيصالات"/><ComboBox x:Name="ReceiptPrinterCombo" IsEditable="True" ToolTip="اتركه فارغاً لاستخدام الطابعة الافتراضية في ويندوز"/></StackPanel>
   </WrapPanel>
-  <WrapPanel Margin="0,14,0,0"><Button Content="حفظ تصميم الفاتورة" Click="SaveReceipt_Click" Style="{StaticResource GoldButtonStyle}"/><Button Content="إرجاع الإعدادات الافتراضية" Click="ResetReceipt_Click" Style="{StaticResource ActionButtonStyle}"/></WrapPanel>
+  <WrapPanel Margin="0,10,0,0">
+   <CheckBox x:Name="AutoOpenCashDrawerCheck" Content="فتح درج الكاشير تلقائياً بعد إتمام الدفع (سواء نعم أو لا على الطباعة)" Margin="0,4,18,4"/>
+   <CheckBox x:Name="DirectPrintReceiptCheck" Content="طباعة الإيصال مباشرة بدون نافذة اختيار الطابعة" Margin="0,4,18,4"/>
+  </WrapPanel>
+  <WrapPanel Margin="0,14,0,0"><Button Content="حفظ تصميم الفاتورة" Click="SaveReceipt_Click" Style="{StaticResource GoldButtonStyle}"/><Button Content="تجربة فتح الدرج" Click="TestDrawer_Click" Style="{StaticResource ActionButtonStyle}"/><Button Content="إرجاع الإعدادات الافتراضية" Click="ResetReceipt_Click" Style="{StaticResource ActionButtonStyle}"/></WrapPanel>
  </StackPanel></Border>
 
  <Border Style="{StaticResource PageCardStyle}"><StackPanel><TextBlock Text="شعار المحل على الفاتورة" FontSize="20" FontWeight="Bold"/><TextBlock Text="اختيار الشعار متاح للأدمن فقط، وسيتم استخدامه في تصميم الفاتورة." Foreground="{DynamicResource MutedTextBrush}" Margin="0,8,0,12" TextWrapping="Wrap"/><TextBox x:Name="LogoPath" IsReadOnly="True"/><Button Content="اختيار صورة الشعار" Click="BrowseLogo_Click" Style="{StaticResource GoldButtonStyle}" HorizontalAlignment="Right"/></StackPanel></Border>
