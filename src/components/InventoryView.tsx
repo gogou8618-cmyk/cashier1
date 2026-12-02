@@ -12,6 +12,8 @@ interface Props {
   selectedBranch: string;
   onSelectBranch: (code: string) => void;
   onSessionUpdate: (s: SessionData | null) => void;
+  initialLowStockOnly?: boolean;
+  initialShowAddProduct?: boolean;
 }
 
 interface StockMovement {
@@ -41,13 +43,15 @@ export const InventoryView: React.FC<Props> = ({
   selectedBranch,
   onSelectBranch,
   onSessionUpdate,
+  initialLowStockOnly = false,
+  initialShowAddProduct = false,
 }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
 
   const [branches, setBranches] = useState<BranchStatus[]>([]);
   const [branchFilter, setBranchFilter] = useState<string>(selectedBranch || 'ALL');
   const [search, setSearch] = useState('');
-  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [lowStockOnly, setLowStockOnly] = useState(initialLowStockOnly);
   const [events, setEvents] = useState<MobileEvent[]>([]);
   const [productEvents, setProductEvents] = useState<MobileEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,7 +61,7 @@ export const InventoryView: React.FC<Props> = ({
   const [showStockReport, setShowStockReport] = useState(false);
 
   // Add/Edit Product form (matching desktop ProductEditor.cs)
-  const [showProdForm, setShowProdForm] = useState(false);
+  const [showProdForm, setShowProdForm] = useState(initialShowAddProduct);
   const [editingBarcode, setEditingBarcode] = useState<string | null>(null);
   const [pBarcode, setPBarcode] = useState('');
   const [pSku, setPSku] = useState('');
@@ -83,6 +87,14 @@ export const InventoryView: React.FC<Props> = ({
       setAdjBranch(selectedBranch);
     }
   }, [selectedBranch]);
+
+  useEffect(() => {
+    setLowStockOnly(initialLowStockOnly);
+  }, [initialLowStockOnly]);
+
+  useEffect(() => {
+    if (initialShowAddProduct) setShowProdForm(true);
+  }, [initialShowAddProduct]);
 
   const load = useCallback(async () => {
     setLoading(true);

@@ -52,13 +52,29 @@ public static class UiKit
         root.Children.Add(headBorder);
         Grid.SetRow(body, 1); root.Children.Add(body);
 
-        win.Content = new Border
+        var host = new Grid { Margin = new Thickness(14) };
+        host.Children.Add(new Border
         {
-            Margin = new Thickness(14), CornerRadius = new CornerRadius(18), Background = Res("CardBrush"),
-            BorderBrush = Res("GlassEdgeBrush"), BorderThickness = new Thickness(1.4), Child = root, ClipToBounds = true,
-            Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 6, Opacity = 0.65, Color = Colors.Black }
+            CornerRadius = new CornerRadius(18),
+            Background = Res("AppBackground"),
+            IsHitTestVisible = false,
+            Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 5, Opacity = 0.62, Color = Colors.Black }
+        });
+        var fgBorder = new Border
+        {
+            CornerRadius = new CornerRadius(18),
+            Background = Res("CardBrush"),
+            BorderBrush = Res("GlassEdgeBrush"),
+            BorderThickness = new Thickness(1.4),
+            Child = root,
+            ClipToBounds = true,
+            SnapsToDevicePixels = true
         };
-        TextElement.SetForeground((DependencyObject)win.Content, Res("TextBrush"));
+        host.Children.Add(fgBorder);
+        win.Content = host;
+        TextElement.SetForeground(fgBorder, Res("TextBrush"));
+        TextOptions.SetTextFormattingMode(fgBorder, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(fgBorder, TextRenderingMode.ClearType);
         win.KeyDown += (_, e) => { if (e.Key == Key.Escape) { try { win.DialogResult = false; } catch { win.Close(); } } };
     }
 
@@ -145,15 +161,14 @@ public static class UiKit
         var list = btns.Children.OfType<Button>().ToList();
         foreach (var b in list)
         {
-            var ob = b.BorderBrush; var ot = b.BorderThickness; var oe = b.Effect;
+            var ob = b.BorderBrush; var ot = b.BorderThickness;
             b.RenderTransformOrigin = new Point(0.5, 0.5);
             b.GotKeyboardFocus += (_, _) =>
             {
-                b.BorderBrush = Brushes.White; b.BorderThickness = new Thickness(3);
-                b.Effect = new DropShadowEffect { Color = Color.FromRgb(246, 185, 46), BlurRadius = 18, ShadowDepth = 0, Opacity = 1 };
-                b.RenderTransform = new ScaleTransform(1.07, 1.07);
+                b.BorderBrush = Brushes.White; b.BorderThickness = new Thickness(2.5);
+                b.RenderTransform = new ScaleTransform(1.05, 1.05);
             };
-            b.LostKeyboardFocus += (_, _) => { b.BorderBrush = ob; b.BorderThickness = ot; b.Effect = oe; b.RenderTransform = Transform.Identity; };
+            b.LostKeyboardFocus += (_, _) => { b.BorderBrush = ob; b.BorderThickness = ot; b.RenderTransform = Transform.Identity; };
         }
         var body = new StackPanel { FlowDirection = LanguageManager.Direction };
         body.Children.Add(msgPanel); body.Children.Add(btns);

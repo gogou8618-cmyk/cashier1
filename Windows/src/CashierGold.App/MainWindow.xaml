@@ -68,7 +68,7 @@
         </StackPanel>
        </Button>
        <Popup Grid.Column="3" x:Name="UserPopup" PlacementTarget="{Binding ElementName=UserChip}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-        <Border TextElement.Foreground="{DynamicResource TextBrush}" Margin="8" Padding="10" Width="230" CornerRadius="14" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.4" FlowDirection="RightToLeft"><Border.Effect><DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.5"/></Border.Effect>
+        <Border TextElement.Foreground="{DynamicResource TextBrush}" Margin="8" Padding="10" Width="230" CornerRadius="14" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.4" FlowDirection="RightToLeft">
          <StackPanel>
           <Button Style="{StaticResource ActionButtonStyle}" Click="PopupLogout_Click" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon logout}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="PopupLogoutText" Text="تسجيل الخروج" VerticalAlignment="Center"/></StackPanel></Button>
          </StackPanel>

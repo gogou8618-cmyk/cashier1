@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Sun, Moon, X } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Sun, Moon, X, Monitor } from 'lucide-react';
 import { loadSession, logout, saveSession } from './api';
 import { tr } from './i18n';
 import type { SessionData } from './types';
 import { DesktopIcon } from './components/DesktopIcon';
 import { LoginView } from './components/LoginView';
+import { WindowsPreviewShell } from './components/WindowsPreviewShell';
 import { DashboardView } from './components/DashboardView';
 import { SalesView } from './components/SalesView';
 import { ReturnsView } from './components/ReturnsView';
@@ -53,12 +55,23 @@ function getInitialBranch(sess: SessionData | null): string {
 }
 
 export function App() {
+  const isNative = Capacitor.isNativePlatform();
+  const [previewMode, setPreviewMode] = useState<'windows' | 'mobile'>(() => {
+    if (Capacitor.isNativePlatform()) return 'mobile';
+    const q = new URLSearchParams(window.location.search).get('mode');
+    if (q === 'mobile' || q === 'windows') return q;
+    return localStorage.getItem('cg_preview_mode') === 'mobile' ? 'mobile' : 'windows';
+  });
   const [session, setSession] = useState<SessionData | null>(() => loadSession());
   const [route, setRoute] = useState<string>('dashboard');
   const [selectedBranch, setSelectedBranch] = useState<string>(() => getInitialBranch(loadSession()));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [english, setEnglish] = useState<boolean>(() => localStorage.getItem('cg_english') === 'true');
   const [darkTheme, setDarkTheme] = useState<boolean>(() => localStorage.getItem('cg_dark') !== 'false');
+
+  useEffect(() => {
+    if (!isNative) localStorage.setItem('cg_preview_mode', previewMode);
+  }, [isNative, previewMode]);
 
   useEffect(() => {
     localStorage.setItem('cg_english', String(english));
@@ -84,20 +97,61 @@ export function App() {
     }
   };
 
-  if (!session) {
+  const handleSignOut = async () => {
+    setDrawerOpen(false);
+    if (session) await logout(session);
+    setSession(null);
+  };
+
+  if (!isNative && previewMode === 'windows') {
     return (
-      <LoginView
+      <WindowsPreviewShell
+        session={session}
         english={english}
         darkTheme={darkTheme}
+        selectedBranch={selectedBranch}
         onToggleLanguage={() => setEnglish((v) => !v)}
         onToggleTheme={() => setDarkTheme((v) => !v)}
+        onSelectBranch={handleSelectBranch}
+        onSessionUpdate={handleSessionUpdate}
         onLoggedIn={(next) => {
           setSession(next);
           setSelectedBranch(getInitialBranch(next));
           setRoute('dashboard');
-          setDrawerOpen(false);
         }}
+        onSignOut={handleSignOut}
+        onSwitchToMobile={() => setPreviewMode('mobile')}
       />
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="relative">
+        {!isNative && (
+          <button
+            type="button"
+            onClick={() => setPreviewMode('windows')}
+            className="fixed top-3 start-3 z-50 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass border"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))', color: 'var(--gold)' }}
+          >
+            <Monitor className="w-3.5 h-3.5" />
+            <span>{tr(english, 'نسخة الويندوز', 'Windows UI')}</span>
+          </button>
+        )}
+        <LoginView
+          english={english}
+          darkTheme={darkTheme}
+          onToggleLanguage={() => setEnglish((v) => !v)}
+          onToggleTheme={() => setDarkTheme((v) => !v)}
+          onLoggedIn={(next) => {
+            setSession(next);
+            setSelectedBranch(getInitialBranch(next));
+            setRoute('dashboard');
+            setDrawerOpen(false);
+          }}
+        />
+      </div>
     );
   }
 
@@ -106,12 +160,6 @@ export function App() {
   const navigate = (nextRoute: string) => {
     setRoute(nextRoute);
     setDrawerOpen(false);
-  };
-
-  const handleSignOut = async () => {
-    setDrawerOpen(false);
-    await logout(session);
-    setSession(null);
   };
 
   return (
@@ -233,6 +281,19 @@ export function App() {
           </div>
 
           <div className="justify-self-end flex items-center gap-1.5 shrink-0">
+            {!isNative && (
+              <button
+                type="button"
+                onClick={() => setPreviewMode('windows')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass whitespace-nowrap"
+                style={{ color: 'var(--cyan)' }}
+                title={tr(english, 'التبديل إلى نسخة الويندوز', 'Switch to Windows Desktop')}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{tr(english, 'الويندوز', 'Windows')}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setEnglish((v) => !v)}

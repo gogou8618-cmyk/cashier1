@@ -21,42 +21,42 @@ public static class ThemeManager
     {
         IsDark = dark;
 
-        // ---- main content area (matches src/index.css crystal glassmorphism dark & light themes) ----
-        Set("AppBackground", dark ? "#06090F" : "#EDF2F7");
-        Set("HeaderBrush", dark ? "#D90F1724" : "#E8F8FAFC");
+        // ---- main content area (high-contrast crystal obsidian dark & frosted light themes) ----
+        Set("AppBackground", dark ? "#060A12" : "#EDF2F7");
+        Set("HeaderBrush", dark ? "#F2111B2E" : "#F2F8FAFC");
         SetGradient("CardBrush", dark
-            ? new[] { ("#C8152033", 0d), ("#B20E1522", 0.48d), ("#D6090E17", 1d) }
-            : new[] { ("#F0FFFFFF", 0d), ("#D9F8FBFF", 0.52d), ("#C4E7EEF7", 1d) });
+            ? new[] { ("#ED131D30", 0d), ("#E60F1727", 0.50d), ("#F20A101C", 1d) }
+            : new[] { ("#F7FFFFFF", 0d), ("#EDF8FBFF", 0.52d), ("#E2E8F0F8", 1d) });
         SetGradient("CardGoldBrush", dark
-            ? new[] { ("#D6231C11", 0d), ("#BE171310", 0.48d), ("#E0080C15", 1d) }
-            : new[] { ("#F4FFFAEB", 0d), ("#E4F9EBC3", 0.55d), ("#EAFFFFFF", 1d) });
-        Set("InsetBrush", dark ? "#9E070B12" : "#C4F1F5F9");
-        Set("TextBrush", dark ? "#F4F7FB" : "#0F172A");
-        Set("MutedTextBrush", dark ? "#98A8B8" : "#526273");
-        Set("InputBrush", dark ? "#B8070B13" : "#E6FFFFFF");
-        Set("InputFocusBrush", dark ? "#D9101929" : "#FFFFFFFF");
-        Set("BorderBrush", dark ? "#2B3C52" : "#CBD7E6");
-        Set("SpecularTopBrush", dark ? "#3DF4FAFF" : "#F5FFFFFF");
-        Set("ButtonBrush", dark ? "#CC141E2E" : "#EBF8FAFC");
-        Set("ButtonHoverBrush", dark ? "#E61B2A40" : "#FFFFFFFF");
-        Set("ButtonPressedBrush", dark ? "#FF22344D" : "#FFE2ECF6");
-        Set("ButtonTextBrush", dark ? "#F4F7FB" : "#0F172A");
-        Set("UserCardBrush", dark ? "#B80E1624" : "#E6F8FAFC");
-        Set("IconTileBrush", dark ? "#BF121C2C" : "#E6EFF6FC");
-        Set("ProgressTrackBrush", dark ? "#202D3E" : "#DCE6F2");
-        Set("RowBrush", dark ? "#88101826" : "#99F4F8FC");
-        Set("ChartGridBrush", dark ? "#243448" : "#D3E0EE");
-        Set("ChartAreaBrush", dark ? "#101824" : "#EAF3FC");
-        Set("DonutTrackBrush", dark ? "#1E2B3B" : "#DCE7F3");
+            ? new[] { ("#F0121A2C", 0d), ("#E80E1423", 0.50d), ("#F5090D16", 1d) }
+            : new[] { ("#F8FFFAEB", 0d), ("#EEF9EBC3", 0.55d), ("#F5FFFFFF", 1d) });
+        Set("InsetBrush", dark ? "#E8090F1A" : "#E8F1F5F9");
+        Set("TextBrush", dark ? "#F8FAFC" : "#0F172A");
+        Set("MutedTextBrush", dark ? "#B6C6D8" : "#475569");
+        Set("InputBrush", dark ? "#E6080D17" : "#F7FFFFFF");
+        Set("InputFocusBrush", dark ? "#F5101A2C" : "#FFFFFFFF");
+        Set("BorderBrush", dark ? "#384E6B" : "#CBD7E6");
+        Set("SpecularTopBrush", dark ? "#4AF4FAFF" : "#F8FFFFFF");
+        Set("ButtonBrush", dark ? "#EA152134" : "#F5F8FAFC");
+        Set("ButtonHoverBrush", dark ? "#FA1D2D46" : "#FFFFFFFF");
+        Set("ButtonPressedBrush", dark ? "#FF253A57" : "#FFE2ECF6");
+        Set("ButtonTextBrush", dark ? "#F8FAFC" : "#0F172A");
+        Set("UserCardBrush", dark ? "#DC0F1828" : "#EDF8FAFC");
+        Set("IconTileBrush", dark ? "#DC131E30" : "#EDEFF6FC");
+        Set("ProgressTrackBrush", dark ? "#243449" : "#DCE6F2");
+        Set("RowBrush", dark ? "#BF111A2B" : "#C8F3F7FC");
+        Set("ChartGridBrush", dark ? "#2B3E56" : "#D3E0EE");
+        Set("ChartAreaBrush", dark ? "#121B2B" : "#EAF3FC");
+        Set("DonutTrackBrush", dark ? "#223145" : "#DCE7F3");
 
         // Fixed dark crystal chrome for title bar, footer & sidebar
-        Set("GlassTitleBrush", "#CC080D16");
+        Set("GlassTitleBrush", "#E6080D16");
         Set("GlassTitleOverlayBrush", "#80060A12");
         Set("GlassTitleReflectionBrush", "#18FFFFFF");
-        Set("GlassFooterBrush", "#DE080D16");
-        Set("GlassToolbarBrush", dark ? "#BA0A101A" : "#DDF8FAFC");
-        Set("SearchBrush", dark ? "#A80B121E" : "#E6FFFFFF");
-        Set("UserToolbarBrush", dark ? "#B8101A2B" : "#E6FFFFFF");
+        Set("GlassFooterBrush", "#F0080D16");
+        Set("GlassToolbarBrush", dark ? "#DC0B121E" : "#EEF8FAFC");
+        Set("SearchBrush", dark ? "#DC0B1320" : "#F5FFFFFF");
+        Set("UserToolbarBrush", dark ? "#DC101B2E" : "#F5FFFFFF");
 
         // ---- interactive accent: crystal cyan & brushed gold ----
         Set("CyanBrush", dark ? "#5CE1F6" : "#088296");
@@ -79,10 +79,10 @@ public static class ThemeManager
 
         // ---- status colours matching src/index.css ----
         Set("DangerBrush", dark ? "#FB7185" : "#C81E3A");
-        Set("DangerSoftBrush", dark ? "#38121E" : "#FEE2E8");
+        Set("DangerSoftBrush", dark ? "#441524" : "#FEE2E8");
         Set("WarningBrush", dark ? "#F59E0B" : "#C27803");
         Set("SuccessBrush", dark ? "#34D399" : "#0D9466");
-        Set("SuccessSoftBrush", dark ? "#0D382B" : "#E6F8F1");
+        Set("SuccessSoftBrush", dark ? "#0E3F30" : "#E6F8F1");
         Set("ConnectionBrush", dark ? "#0C2D25" : "#EAF9F3");
 
         // ---- brushed gold accent & crystal specular edges ----
@@ -90,12 +90,12 @@ public static class ThemeManager
         Set("GoldBrightBrush", dark ? "#F7D378" : "#C89122");
         Set("GoldSoftBrush", dark ? "#3D2E10" : "#FEF3C7");
         SetGradient("GlassEdgeBrush", dark
-            ? new[] { ("#99F7D378", 0d), ("#78EAB949", 0.5d), ("#55B8862E", 1d) }
-            : new[] { ("#B0C89122", 0d), ("#88B07D19", 0.5d), ("#668A6112", 1d) });
+            ? new[] { ("#CCF7D378", 0d), ("#AAEAB949", 0.5d), ("#88B8862E", 1d) }
+            : new[] { ("#C8C89122", 0d), ("#A0B07D19", 0.5d), ("#788A6112", 1d) });
 
         SetGradient("GlassEdgeSoftBrush", dark
-            ? new[] { ("#665CE1F6", 0d), ("#45FFFFFF", 0.35d), ("#66EAB949", 0.65d), ("#555CE1F6", 1d) }
-            : new[] { ("#66088296", 0d), ("#D9FFFFFF", 0.35d), ("#66B07D19", 0.65d), ("#55088296", 1d) });
+            ? new[] { ("#885CE1F6", 0d), ("#66FFFFFF", 0.35d), ("#88EAB949", 0.65d), ("#775CE1F6", 1d) }
+            : new[] { ("#80088296", 0d), ("#E6FFFFFF", 0.35d), ("#80B07D19", 0.65d), ("#70088296", 1d) });
 
         // ---- sidebar: ALWAYS translucent dark crystal glass ----
         Set("SidebarBrush", "#DB0A0F18");

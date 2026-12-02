@@ -7,25 +7,25 @@
 
    <!-- KPI CARDS: fixed visual order = Sales | Purchases | Expenses | Net Profit -->
    <UniformGrid Columns="4" FlowDirection="LeftToRight" Height="112" Margin="0,0,0,12">
-    <Border Background="{DynamicResource KpiBlueGradient}" BorderBrush="#43B7FF" BorderThickness="1.2" CornerRadius="16" Margin="5" Padding="16" Effect="{DynamicResource CardShadow}">
+    <Border Background="{DynamicResource KpiBlueGradient}" BorderBrush="#43B7FF" BorderThickness="1.2" CornerRadius="16" Margin="5" Padding="16">
      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="58"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <Border Width="50" Height="50" CornerRadius="14" Background="#1489F4" BorderBrush="#72D1FF" BorderThickness="1" VerticalAlignment="Center"><Image Source="{local:Icon cart}" Width="32" Height="32" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
       <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center"><TextBlock x:Name="SalesLabel" Text="إجمالي المبيعات" Foreground="White" FontSize="13" FontWeight="SemiBold"/><TextBlock x:Name="Sales" Text="0.00 EGP" Foreground="White" FontSize="23" FontWeight="Bold" Margin="0,3,0,0"/><TextBlock x:Name="SalesDelta" Text="—" Foreground="#63FFD0" FontSize="12" FontWeight="Bold"/></StackPanel>
      </Grid>
     </Border>
-    <Border Background="{DynamicResource KpiGreenGradient}" BorderBrush="#43E0AA" BorderThickness="1.2" CornerRadius="16" Margin="5" Padding="16" Effect="{DynamicResource CardShadow}">
+    <Border Background="{DynamicResource KpiGreenGradient}" BorderBrush="#43E0AA" BorderThickness="1.2" CornerRadius="16" Margin="5" Padding="16">
      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="58"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <Border Width="50" Height="50" CornerRadius="14" Background="#10B97A" BorderBrush="#75F3C6" BorderThickness="1" VerticalAlignment="Center"><Image Source="{local:Icon purchases}" Width="32" Height="32" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
       <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center"><TextBlock x:Name="PurchasesLabel" Text="إجمالي المشتريات" Foreground="White" FontSize="13" FontWeight="SemiBold"/><TextBlock x:Name="Purchases" Text="0.00 EGP" Foreground="White" FontSize="23" FontWeight="Bold" Margin="0,3,0,0"/><TextBlock x:Name="PurchasesDelta" Text="—" Foreground="#63FFD0" FontSize="12" FontWeight="Bold"/></StackPanel>
      </Grid>
     </Border>
-    <Border Background="{DynamicResource KpiOrangeGradient}" BorderBrush="#FFD35A" BorderThickness="1.2" CornerRadius="16" Margin="5" Padding="16" Effect="{DynamicResource CardShadow}">
+    <Border Background="{DynamicResource KpiOrangeGradient}" BorderBrush="#FFD35A" BorderThickness="1.2" CornerRadius="16" Margin="5" Padding="16">
      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="58"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <Border Width="50" Height="50" CornerRadius="14" Background="#F2A411" BorderBrush="#FFE79B" BorderThickness="1" VerticalAlignment="Center"><Image Source="{local:Icon cash}" Width="32" Height="32" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
       <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center"><TextBlock x:Name="ExpensesLabel" Text="إجمالي المصروفات" Foreground="White" FontSize="13" FontWeight="SemiBold"/><TextBlock x:Name="Expenses" Text="0.00 EGP" Foreground="White" FontSize="23" FontWeight="Bold" Margin="0,3,0,0"/><TextBlock x:Name="ExpensesDelta" Text="—" Foreground="#FFF4A8" FontSize="12" FontWeight="Bold"/></StackPanel>
      </Grid>
     </Border>
-    <Border Background="{DynamicResource KpiPurpleGradient}" BorderBrush="#D08BFF" BorderThickness="1.2" CornerRadius="16" Margin="5" Padding="16" Effect="{DynamicResource CardShadow}">
+    <Border Background="{DynamicResource KpiPurpleGradient}" BorderBrush="#D08BFF" BorderThickness="1.2" CornerRadius="16" Margin="5" Padding="16">
      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="58"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <Border Width="50" Height="50" CornerRadius="14" Background="#8C43E9" BorderBrush="#E5B7FF" BorderThickness="1" VerticalAlignment="Center"><Image Source="{local:Icon chart}" Width="32" Height="32" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
       <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center"><TextBlock x:Name="NetSalesLabel" Text="صافي الربح" Foreground="White" FontSize="13" FontWeight="SemiBold"/><TextBlock x:Name="NetSales" Text="0.00 EGP" Foreground="White" FontSize="23" FontWeight="Bold" Margin="0,3,0,0"/><TextBlock x:Name="NetDelta" Text="—" Foreground="#7CFFD2" FontSize="12" FontWeight="Bold"/></StackPanel>

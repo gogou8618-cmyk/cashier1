@@ -11,12 +11,27 @@ public partial class LoginWindow : Window
     public LoginWindow()
     {
         InitializeComponent();
+        FitToScreen();
         LanguageManager.Load();
         ThemeManager.Apply(AppSettingsStore.Load().DarkTheme);
         LoginLanguageBox.SelectedIndex = LanguageManager.IsArabic ? 0 : 1;
         ApplyLanguage();
         UpdateThemeButton();
         UserName.Focus();
+    }
+
+    void FitToScreen()
+    {
+        try
+        {
+            var work = SystemParameters.WorkArea;
+            if (work.Width <= 0 || work.Height <= 0) return;
+            double w = Math.Min(Width, work.Width - 16);
+            double h = Math.Min(Height, work.Height - 16);
+            Width = Math.Max(w, Math.Min(MinWidth, work.Width));
+            Height = Math.Max(h, Math.Min(MinHeight, work.Height));
+        }
+        catch { }
     }
 
     void Password_KeyDown(object s, KeyEventArgs e)
