@@ -358,8 +358,8 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
 
       {/* Edit Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setEditing(null)}>
-          <form onSubmit={handleEditSave} className="w-full max-w-md rounded-3xl p-6 border glass-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setEditing(null)}>
+          <form onSubmit={handleEditSave} className="w-full max-w-md rounded-3xl p-6 border mobile-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>
               {tr(english, 'تعديل المستخدم', 'Edit User')} <span className="font-mono">(@{editing.username})</span>
             </h3>
@@ -394,8 +394,8 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
 
       {/* Delete Confirmation Modal */}
       {deletingUser && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setDeletingUser(null)}>
-          <div className="w-full max-w-sm rounded-3xl p-6 border glass-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setDeletingUser(null)}>
+          <div className="w-full max-w-sm rounded-3xl p-6 border mobile-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-base font-extrabold" style={{ color: 'var(--status-error)' }}>{tr(english, 'تأكيد حذف المستخدم', 'Confirm Delete User')}</h3>
             <p className="text-xs leading-relaxed" style={{ color: 'var(--text-primary)' }}>
               {tr(english, `هل تريد حذف الحساب "${deletingUser.username}" نهائيًا؟`, `Delete user "${deletingUser.username}" permanently?`)}

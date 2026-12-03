@@ -364,8 +364,8 @@ export const TransfersView: React.FC<Props> = ({
       </div>
 
       {detailTransfer && (
-        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setDetailTransfer(null)}>
-          <div className="w-full max-w-xl rounded-3xl p-6 border glass-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setDetailTransfer(null)}>
+          <div className="w-full max-w-xl rounded-3xl p-6 border mobile-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b pb-3.5" style={{ borderColor: 'var(--hairline)' }}>
               <div className="flex items-center gap-2.5">
                 <ArrowLeftRight className="w-4 h-4" style={{ color: 'var(--gold)' }} />

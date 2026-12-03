@@ -19,7 +19,8 @@ import { BranchesView } from './components/BranchesView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { UsersView } from './components/UsersView';
 import { SettingsView } from './components/SettingsView';
-import { DesktopPosPanel } from './components/windows/WindowsPosAndSales';
+import { ExpensesView } from './components/ExpensesView';
+import { BackupView } from './components/BackupView';
 import { canAccessRoute, getDefaultRoute, isOwnerOrAdmin } from './utils/permissions';
 
 interface MainPage {
@@ -31,7 +32,6 @@ interface MainPage {
 
 const MAIN_PAGES: MainPage[] = [
   { route: 'dashboard', arabic: 'الرئيسية', english: 'Home', iconName: 'home' },
-  { route: 'pos', arabic: 'الكاشير', english: 'Cashier', iconName: 'pos' },
   { route: 'sales', arabic: 'المبيعات', english: 'Sales', iconName: 'chart' },
   { route: 'returns', arabic: 'المرتجعات', english: 'Returns', iconName: 'returns' },
   { route: 'stock', arabic: 'المخزن', english: 'Inventory', iconName: 'stock' },
@@ -39,9 +39,11 @@ const MAIN_PAGES: MainPage[] = [
   { route: 'transfers', arabic: 'التحويلات', english: 'Transfers', iconName: 'transfers' },
   { route: 'shop_purchases', arabic: 'شراء منتج للمحل', english: 'Shop Purchases', iconName: 'tag' },
   { route: 'trader_payments', arabic: 'دفع فاتورة لتاجر', english: 'Trader Payments', iconName: 'cash' },
+  { route: 'expense', arabic: 'المصروفات', english: 'Expenses', iconName: 'cash' },
   { route: 'branches', arabic: 'الفروع', english: 'Branches', iconName: 'store' },
   { route: 'analytics', arabic: 'التقارير', english: 'Reports', iconName: 'report' },
   { route: 'users', arabic: 'المستخدمون والصلاحيات', english: 'Users & Permissions', iconName: 'users' },
+  { route: 'backup', arabic: 'النسخة الاحتياطية', english: 'Backup & Restore', iconName: 'cloud' },
   { route: 'settings', arabic: 'الإعدادات والمزامنة', english: 'Settings & Sync', iconName: 'gear' },
 ];
 
@@ -69,11 +71,12 @@ export function App() {
     return localStorage.getItem('cg_preview_mode') === 'mobile' ? 'mobile' : 'windows';
   });
   const [session, setSession] = useState<SessionData | null>(() => loadSession());
-  const [route, setRoute] = useState<string>(() => getDefaultRoute(loadSession()?.role));
+  const [route, setRoute] = useState<string>(() => getDefaultRoute(loadSession()?.role, 'mobile'));
   const [selectedBranch, setSelectedBranch] = useState<string>(() => getInitialBranch(loadSession()));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [english, setEnglish] = useState<boolean>(() => localStorage.getItem('cg_english') === 'true');
   const [darkTheme, setDarkTheme] = useState<boolean>(() => localStorage.getItem('cg_dark') !== 'false');
+  const [stockNavOpts, setStockNavOpts] = useState<{ lowStockOnly?: boolean; addProduct?: boolean; nonce?: number }>({});
 
   useEffect(() => {
     if (!isNative) localStorage.setItem('cg_preview_mode', previewMode);
@@ -153,7 +156,7 @@ export function App() {
           onLoggedIn={(next) => {
             setSession(next);
             setSelectedBranch(getInitialBranch(next));
-            setRoute(getDefaultRoute(next.role));
+            setRoute(getDefaultRoute(next.role, 'mobile'));
             setDrawerOpen(false);
           }}
         />
@@ -164,11 +167,14 @@ export function App() {
   const visiblePages = MAIN_PAGES.filter((p) => canAccessRoute(session.role, p.route));
   const currentPage =
     visiblePages.find((p) => p.route === route) ??
-    visiblePages.find((p) => p.route === getDefaultRoute(session.role)) ??
+    visiblePages.find((p) => p.route === getDefaultRoute(session.role, 'mobile')) ??
     visiblePages[0];
 
-  const navigate = (nextRoute: string) => {
+  const navigate = (nextRoute: string, opts?: { lowStockOnly?: boolean; addProduct?: boolean }) => {
     if (!canAccessRoute(session.role, nextRoute)) return;
+    if (nextRoute === 'stock') {
+      setStockNavOpts({ lowStockOnly: opts?.lowStockOnly, addProduct: opts?.addProduct, nonce: Date.now() });
+    }
     setRoute(nextRoute);
     setDrawerOpen(false);
   };
@@ -235,7 +241,7 @@ export function App() {
                     type="button"
                     onClick={() => navigate(page.route)}
                     className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer transition-all border ${
-                      selected ? 'glass-card-gold' : 'hover:bg-white/5 border-transparent'
+                      selected ? 'glass-card-gold' : 'hover:bg-[var(--row-hover)] border-transparent'
                     }`}
                     style={{
                       color: selected ? 'var(--gold)' : 'var(--text-primary)',
@@ -352,16 +358,7 @@ export function App() {
             onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
             onOpenReports={() => navigate('analytics')}
-          />
-        )}
-        {currentPage.route === 'pos' && (
-          <DesktopPosPanel
-            session={session}
-            english={english}
-            darkTheme={darkTheme}
-            selectedBranch={selectedBranch}
-            onSelectBranch={handleSelectBranch}
-            onSessionUpdate={handleSessionUpdate}
+            onNavigate={navigate}
           />
         )}
         {currentPage.route === 'sales' && (
@@ -385,11 +382,14 @@ export function App() {
         )}
         {currentPage.route === 'stock' && (
           <InventoryView
+            key={stockNavOpts.nonce || 0}
             session={session}
             english={english}
             selectedBranch={selectedBranch}
             onSelectBranch={handleSelectBranch}
             onSessionUpdate={handleSessionUpdate}
+            initialLowStockOnly={stockNavOpts.lowStockOnly}
+            initialShowAddProduct={stockNavOpts.addProduct}
           />
         )}
         {currentPage.route === 'purchases' && (
@@ -428,6 +428,15 @@ export function App() {
             onSessionUpdate={handleSessionUpdate}
           />
         )}
+        {currentPage.route === 'expense' && (
+          <ExpensesView
+            session={session}
+            english={english}
+            selectedBranch={selectedBranch}
+            onSelectBranch={handleSelectBranch}
+            onSessionUpdate={handleSessionUpdate}
+          />
+        )}
         {currentPage.route === 'branches' && (
           <BranchesView
             session={session}
@@ -455,10 +464,19 @@ export function App() {
             onSessionUpdate={handleSessionUpdate}
           />
         )}
+        {currentPage.route === 'backup' && (
+          <BackupView
+            session={session}
+            english={english}
+            onSessionUpdate={handleSessionUpdate}
+          />
+        )}
         {currentPage.route === 'settings' && (
           <SettingsView
             session={session}
             english={english}
+            darkTheme={darkTheme}
+            onToggleTheme={() => setDarkTheme((v) => !v)}
             onSessionUpdate={handleSessionUpdate}
             onLoggedOut={() => handleSessionUpdate(null)}
           />

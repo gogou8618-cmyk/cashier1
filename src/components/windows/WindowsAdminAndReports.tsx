@@ -358,7 +358,7 @@ export const DesktopReportsPanel: React.FC<{
             }}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer win-btn-slate"
           >
-            <Printer className="w-4 h-4" style={{ color: '#5CE1F6' }} />
+            <Printer className="w-4 h-4" style={{ color: 'var(--cyan)' }} />
             <span>{tr(english, 'طباعة التقرير', 'Print report')}</span>
           </button>
         </div>
@@ -371,7 +371,7 @@ export const DesktopReportsPanel: React.FC<{
             <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'إجمالي المبيعات', 'Total sales')}</span>
             <DesktopIcon name="cash" size={26} />
           </div>
-          <div className="text-2xl font-extrabold tabular-nums mt-3" style={{ color: '#EAB949' }}>
+          <div className="text-2xl font-extrabold tabular-nums mt-3" style={{ color: 'var(--gold)' }}>
             {money(salesTotal)} {currSuffix}
           </div>
         </div>
@@ -389,7 +389,7 @@ export const DesktopReportsPanel: React.FC<{
             <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'متوسط الفاتورة', 'Average invoice')}</span>
             <DesktopIcon name="chart" size={26} />
           </div>
-          <div className="text-2xl font-extrabold tabular-nums mt-3" style={{ color: '#5CE1F6' }}>
+          <div className="text-2xl font-extrabold tabular-nums mt-3" style={{ color: 'var(--cyan)' }}>
             {money(averageInvoice)} {currSuffix}
           </div>
         </div>
@@ -441,13 +441,13 @@ export const DesktopReportsPanel: React.FC<{
             {tr(english, 'عرض التقرير', 'Show report')}
           </button>
         </div>
-        {msg && <div className="text-xs font-bold text-rose-400">{msg}</div>}
+        {msg && <div className="text-xs font-bold" style={{ color: 'var(--status-error)' }}>{msg}</div>}
       </div>
 
       {/* Printable Financial Summary Modal */}
       {printReportOpen && (
-        <div className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-4" onClick={() => setPrintReportOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 p-5 space-y-3 bg-white/95 backdrop-blur-md text-slate-900 shadow-2xl cg-print-target" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setPrintReportOpen(false)}>
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 p-5 space-y-3 bg-white text-slate-900 shadow-2xl cg-print-target" onClick={(e) => e.stopPropagation()}>
             <div className="text-center border-b border-slate-200 pb-3">
               <div className="text-lg font-extrabold">{tr(english, 'تقرير المبيعات', 'Sales Report')}</div>
               <div className="text-xs text-slate-500 mt-0.5">{fromDate} — {toDate}</div>
@@ -481,7 +481,7 @@ export const DesktopReportsPanel: React.FC<{
 
       {/* InventoryReportDialog Modal (matching InventoryReportDialog.cs 9 columns) */}
       {inventoryDialogRows && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setInventoryDialogRows(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setInventoryDialogRows(null)}>
           <div className="w-full max-w-5xl rounded-2xl border p-5 space-y-3 glass-modal cg-print-target" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -492,7 +492,7 @@ export const DesktopReportsPanel: React.FC<{
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-xs font-bold" style={{ color: '#EAB949' }}>
+            <div className="text-xs font-bold" style={{ color: 'var(--gold)' }}>
               {tr(english, `من ${invFrom} إلى ${invTo}`, `From ${invFrom} to ${invTo}`)}
             </div>
 
@@ -517,12 +517,12 @@ export const DesktopReportsPanel: React.FC<{
                       <td className="p-2.5 font-semibold">{r.name}</td>
                       <td className="p-2.5" style={{ color: mutedColor }}>{r.warehouseName}</td>
                       <td className="p-2.5 text-center tabular-nums">{qtyFmt(r.opening, r.isWeighed)}</td>
-                      <td className="p-2.5 text-center tabular-nums text-amber-400">{qtyFmt(r.sold, r.isWeighed)}</td>
-                      <td className="p-2.5 text-center tabular-nums text-emerald-400">{qtyFmt(r.returned, r.isWeighed)}</td>
-                      <td className="p-2.5 text-center tabular-nums text-sky-400">{qtyFmt(r.purchased, r.isWeighed)}</td>
+                      <td className="p-2.5 text-center tabular-nums font-semibold" style={{ color: 'var(--status-warning)' }}>{qtyFmt(r.sold, r.isWeighed)}</td>
+                      <td className="p-2.5 text-center tabular-nums font-semibold" style={{ color: 'var(--status-online)' }}>{qtyFmt(r.returned, r.isWeighed)}</td>
+                      <td className="p-2.5 text-center tabular-nums font-semibold" style={{ color: 'var(--cyan)' }}>{qtyFmt(r.purchased, r.isWeighed)}</td>
                       <td className="p-2.5 text-center tabular-nums">{qtyFmt(r.transferredIn, r.isWeighed)}</td>
                       <td className="p-2.5 text-center tabular-nums">{qtyFmt(r.transferredOut, r.isWeighed)}</td>
-                      <td className="p-2.5 text-center tabular-nums font-extrabold" style={{ color: '#EAB949' }}>{qtyFmt(r.closing, r.isWeighed)}</td>
+                      <td className="p-2.5 text-center tabular-nums font-extrabold" style={{ color: 'var(--gold)' }}>{qtyFmt(r.closing, r.isWeighed)}</td>
                     </tr>
                   ))}
                   {inventoryDialogRows.length === 0 && (
@@ -686,7 +686,7 @@ export const DesktopBranchesPanel: React.FC<{
     return (
       <div className="p-6">
         <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
-          <Lock className="w-8 h-8 mx-auto text-amber-400" />
+          <Lock className="w-8 h-8 mx-auto" style={{ color: 'var(--gold)' }} />
           <h2 className="text-lg font-bold">{tr(english, 'صفحة الفروع خاصة بمدير النظام فقط', 'Branches are restricted to System Admin only')}</h2>
           <p className="text-xs" style={{ color: mutedColor }}>
             {tr(english, 'إدارة الفروع وتغيير مفاتيحها واعتماد الأسعار متاحة لمدير النظام (Admin) فقط.', 'Managing branches, rotating keys, and approving prices require System Admin.')}
@@ -723,7 +723,7 @@ export const DesktopBranchesPanel: React.FC<{
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-base font-bold">{tr(english, 'إعدادات الاتصال بالخادم', 'Server connection')}</h3>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold glass-inset">
-              <span className={`w-2.5 h-2.5 rounded-full ${connState === 'ok' ? 'bg-emerald-400' : connState === 'fail' ? 'bg-rose-500' : 'bg-slate-400'}`} />
+              <span className={`w-2.5 h-2.5 rounded-full ${connState === 'ok' ? 'bg-emerald-500' : connState === 'fail' ? 'bg-rose-500' : 'bg-slate-400'}`} />
               <span>{connState === 'ok' ? tr(english, 'متصل', 'Connected') : connState === 'fail' ? tr(english, 'غير متصل', 'Disconnected') : tr(english, 'غير مختبر', 'Untested')}</span>
             </span>
           </div>
@@ -788,7 +788,7 @@ export const DesktopBranchesPanel: React.FC<{
             <Wifi className="w-4 h-4" />
             <span>{tr(english, 'اختبار الاتصال', 'Test connection')}</span>
           </button>
-          {connMessage && <div className="text-xs font-semibold text-emerald-400">{connMessage}</div>}
+          {connMessage && <div className="text-xs font-semibold" style={{ color: 'var(--status-online)' }}>{connMessage}</div>}
           {lastOkText && <div className="text-[11px]" style={{ color: mutedColor }}>{tr(english, `آخر اتصال/مزامنة ناجحة: ${lastOkText}`, `Last sync ok: ${lastOkText}`)}</div>}
         </div>
 
@@ -835,14 +835,14 @@ export const DesktopBranchesPanel: React.FC<{
         {/* Card 3: Shared Catalog Checklist */}
         <div className="rounded-2xl border p-4 space-y-2 text-xs glass-card" style={{ borderColor: cardBorder }}>
           <h3 className="text-base font-bold mb-1">{tr(english, 'البيانات المشتركة بين الفروع', 'Shared branch catalog')}</h3>
-          <div className="text-emerald-400">✓ {tr(english, 'كتالوج المنتجات', 'Product catalog')}</div>
-          <div className="text-emerald-400">✓ {tr(english, 'الباركود', 'Barcodes')}</div>
-          <div className="text-emerald-400">✓ {tr(english, 'أسماء المنتجات', 'Product names')}</div>
-          <div className="text-amber-400">✕ {tr(english, 'تصنيفات المنتجات — غير مدعوم بعد', 'Product categories — not yet supported')}</div>
-          <div className="text-emerald-400">✓ {tr(english, 'أسعار البيع الموحدة', 'Unified sale prices')}</div>
-          <div className="text-emerald-400">✓ {tr(english, 'المنتجات الجديدة', 'New products')}</div>
-          <div className="text-emerald-400">✓ {tr(english, 'تعديلات المنتجات', 'Product updates')}</div>
-          <div className="text-emerald-400">✓ {tr(english, 'سجل تغييرات الأسعار (على الخادم)', 'Server price audit log')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'كتالوج المنتجات', 'Product catalog')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'الباركود', 'Barcodes')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'أسماء المنتجات', 'Product names')}</div>
+          <div style={{ color: 'var(--status-warning)' }}>✕ {tr(english, 'تصنيفات المنتجات — غير مدعوم بعد', 'Product categories — not yet supported')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'أسعار البيع الموحدة', 'Unified sale prices')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'المنتجات الجديدة', 'New products')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'تعديلات المنتجات', 'Product updates')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'سجل تغييرات الأسعار (على الخادم)', 'Server price audit log')}</div>
           <div className="rounded-xl p-2.5 mt-2 text-[11px] leading-relaxed glass-inset" style={{ borderColor: 'color-mix(in srgb, var(--gold) 32%, var(--border))' }}>
             {tr(english, 'تعديل أسعار البيع الموحدة واعتماد المنتجات الجديدة — متاح فقط لصاحب الشركة. أي تعديل من فرع يبقى معلقًا حتى يعتمده المالك.', 'Unified price edits and new product approvals are restricted to the company owner.')}
           </div>
@@ -893,7 +893,7 @@ export const DesktopBranchesPanel: React.FC<{
                     <td className="p-2.5 text-center font-mono">{b.code}</td>
                     <td className="p-2.5">
                       <span className="inline-flex items-center justify-center gap-1.5 w-full">
-                        <span className={`w-2.5 h-2.5 rounded-full ${online ? 'bg-emerald-400' : 'bg-rose-500'}`} />
+                        <span className={`w-2.5 h-2.5 rounded-full ${online ? 'bg-emerald-500' : 'bg-rose-500'}`} />
                         <span>{!b.active ? tr(english, 'موقوف', 'Disabled') : online ? tr(english, 'متصل', 'Online') : tr(english, 'غير متصل', 'Offline')}</span>
                       </span>
                     </td>
@@ -928,7 +928,7 @@ export const DesktopBranchesPanel: React.FC<{
             </tbody>
           </table>
         </div>
-        {branchNote && <div className="text-xs font-semibold text-amber-400">{branchNote}</div>}
+        {branchNote && <div className="text-xs font-semibold" style={{ color: 'var(--status-warning)' }}>{branchNote}</div>}
       </div>
 
       {/* Price Approvals Card */}
@@ -958,14 +958,14 @@ export const DesktopBranchesPanel: React.FC<{
                   <td className="p-2.5 font-mono">{pr.barcode}</td>
                   <td className="p-2.5 font-semibold">{pr.name}</td>
                   <td className="p-2.5 text-center">{pr.old_price || tr(english, 'منتج جديد', 'New product')}</td>
-                  <td className="p-2.5 text-center font-bold" style={{ color: '#EAB949' }}>{pr.new_price}</td>
+                  <td className="p-2.5 text-center font-bold" style={{ color: 'var(--gold)' }}>{pr.new_price}</td>
                   <td className="p-2.5 text-center font-mono">{pr.branch_code}</td>
                   <td className="p-2.5">
                     <div className="flex justify-center gap-1.5">
-                      <button type="button" onClick={() => decidePrice(pr.id, 'approve')} className="px-2.5 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 font-bold cursor-pointer">
+                      <button type="button" onClick={() => decidePrice(pr.id, 'approve')} className="px-2.5 py-1 rounded-lg bg-emerald-600/15 font-bold cursor-pointer" style={{ color: 'var(--status-online)' }}>
                         ✓ {tr(english, 'اعتماد', 'Approve')}
                       </button>
-                      <button type="button" onClick={() => decidePrice(pr.id, 'reject')} className="px-2.5 py-1 rounded-lg bg-rose-600/20 text-rose-400 font-bold cursor-pointer">
+                      <button type="button" onClick={() => decidePrice(pr.id, 'reject')} className="px-2.5 py-1 rounded-lg bg-rose-600/15 font-bold cursor-pointer" style={{ color: 'var(--status-error)' }}>
                         ✕ {tr(english, 'رفض', 'Reject')}
                       </button>
                     </div>
@@ -1020,7 +1020,7 @@ export const DesktopBranchesPanel: React.FC<{
                   <td className="p-2 text-center">{l.direction}</td>
                   <td className="p-2 text-center">{l.entity_type || '—'}</td>
                   <td className="p-2 text-center tabular-nums">{l.count}</td>
-                  <td className="p-2 text-center font-bold" style={{ color: l.result === 'ok' ? '#34D399' : '#FB7185' }}>{l.result}</td>
+                  <td className="p-2 text-center font-bold" style={{ color: l.result === 'ok' ? 'var(--status-online)' : 'var(--status-error)' }}>{l.result}</td>
                   <td className="p-2 truncate max-w-xs" style={{ color: mutedColor }}>{l.detail || '—'}</td>
                 </tr>
               ))}
@@ -1049,23 +1049,23 @@ export const DesktopBranchesPanel: React.FC<{
           </div>
           <div>{tr(english, `طلبات اليوم: ${todayReq} / ${reqLimit} (${reqPct.toFixed(1)}%)`, `Today's requests: ${todayReq} / ${reqLimit} (${reqPct.toFixed(1)}%)`)}</div>
           <div className="w-full h-2 rounded-full overflow-hidden glass-inset">
-            <div className="h-full rounded-full" style={{ width: `${reqPct}%`, backgroundColor: '#5CE1F6' }} />
+            <div className="h-full rounded-full" style={{ width: `${reqPct}%`, backgroundColor: 'var(--cyan)' }} />
           </div>
           <div>{tr(english, `البيانات المتبادلة هذا الشهر: ↑ ${formatBytes(bytesIn)}  ↓ ${formatBytes(bytesOut)}`, `Monthly traffic: ↑ ${formatBytes(bytesIn)}  ↓ ${formatBytes(bytesOut)}`)}</div>
         </div>
 
         <div className="rounded-2xl border p-4 space-y-1.5 text-xs glass-card" style={{ borderColor: cardBorder }}>
           <h3 className="text-base font-bold mb-1">{tr(english, 'استقلال الفروع والأمان', 'Branch isolation & security')}</h3>
-          <div className="text-emerald-400">✓ {tr(english, 'المخزون والمشتريات والمبيعات والمرتجعات والمصروفات والخزينة والشيفتات وحسابات الموردين تبقى محلية في كل فرع ولا تُوزَّع على الفروع الأخرى.', 'Inventory, sales, shifts, expenses & cash stay isolated per branch.')}</div>
-          <div className="text-emerald-400">✓ {tr(english, 'كل فرع له مفتاح خاص؛ الخادم يرفض أي إرسال أو قراءة باسم فرع آخر.', 'Each branch has a dedicated key enforced by the server.')}</div>
-          <div className="text-emerald-400">✓ {tr(english, 'إضافة/إيقاف الفروع وتغيير المفاتيح واعتماد الأسعار: مفتاح صاحب الشركة فقط.', 'Managing branches, rotating keys, and approving prices require owner role.')}</div>
-          <div className="text-emerald-400">✓ {tr(english, 'انقطاع الإنترنت لا يوقف البيع؛ العمليات تتراكم محليًا وتُرسل لاحقًا.', 'Offline mode keeps POS uninterrupted.')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'المخزون والمشتريات والمبيعات والمرتجعات والمصروفات والخزينة والشيفتات وحسابات الموردين تبقى محلية في كل فرع ولا تُوزَّع على الفروع الأخرى.', 'Inventory, sales, shifts, expenses & cash stay isolated per branch.')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'كل فرع له مفتاح خاص؛ الخادم يرفض أي إرسال أو قراءة باسم فرع آخر.', 'Each branch has a dedicated key enforced by the server.')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'إضافة/إيقاف الفروع وتغيير المفاتيح واعتماد الأسعار: مفتاح صاحب الشركة فقط.', 'Managing branches, rotating keys, and approving prices require owner role.')}</div>
+          <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'انقطاع الإنترنت لا يوقف البيع؛ العمليات تتراكم محليًا وتُرسل لاحقًا.', 'Offline mode keeps POS uninterrupted.')}</div>
         </div>
       </div>
 
       {/* Add Branch Modal */}
       {addModal && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setAddModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setAddModal(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, 'إضافة فرع جديد', 'Add new branch')}</h3>
             <div>
@@ -1080,7 +1080,7 @@ export const DesktopBranchesPanel: React.FC<{
               <label className="block text-xs font-semibold mb-1">{tr(english, 'العنوان (اختياري)', 'Address (optional)')}</label>
               <input type="text" value={addModal.address} onChange={(e) => setAddModal({ ...addModal, address: e.target.value })} className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input" />
             </div>
-            {addModal.error && <div className="text-xs font-bold text-rose-400">{addModal.error}</div>}
+            {addModal.error && <div className="text-xs font-bold" style={{ color: 'var(--status-error)' }}>{addModal.error}</div>}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setAddModal(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">{tr(english, 'إلغاء', 'Cancel')}</button>
               <button
@@ -1111,7 +1111,7 @@ export const DesktopBranchesPanel: React.FC<{
 
       {/* Edit Branch Modal */}
       {editModal && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setEditModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setEditModal(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, `إعدادات الفرع ${editModal.code}`, `Branch Settings (${editModal.code})`)}</h3>
             <div>
@@ -1126,7 +1126,7 @@ export const DesktopBranchesPanel: React.FC<{
               <input type="checkbox" checked={editModal.active} onChange={(e) => setEditModal({ ...editModal, active: e.target.checked })} />
               <span>{tr(english, 'الفرع مفعّل', 'Branch active')}</span>
             </label>
-            {editModal.msg && <div className="text-xs font-bold text-amber-400">{editModal.msg}</div>}
+            {editModal.msg && <div className="text-xs font-bold" style={{ color: 'var(--status-warning)' }}>{editModal.msg}</div>}
             <div className="flex flex-wrap gap-2 pt-2">
               <button
                 type="button"
@@ -1169,10 +1169,10 @@ export const DesktopBranchesPanel: React.FC<{
 
       {/* ShowKeyDialog Pairing Modal */}
       {keyDialog && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setKeyDialog(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setKeyDialog(null)}>
           <div className="w-full max-w-lg rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2">
-              <Lock className="w-5 h-5" style={{ color: '#EAB949' }} />
+              <Lock className="w-5 h-5" style={{ color: 'var(--gold)' }} />
               <h3 className="text-lg font-bold">{tr(english, `مفتاح الفرع ${keyDialog.code}`, `Branch Key ${keyDialog.code}`)}</h3>
             </div>
             <div className="text-xs font-semibold">{keyDialog.note}</div>
@@ -1264,7 +1264,7 @@ export const DesktopUsersPanel: React.FC<{
     return (
       <div className="p-6">
         <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
-          <Lock className="w-8 h-8 mx-auto text-amber-400" />
+          <Lock className="w-8 h-8 mx-auto" style={{ color: 'var(--gold)' }} />
           <h2 className="text-lg font-bold">{tr(english, 'المستخدمون والصلاحيات لصاحب الشركة أو مدير النظام فقط', 'Users & Permissions is restricted to Owner or Admin')}</h2>
           <p className="text-xs" style={{ color: mutedColor }}>
             {tr(english, 'إضافة وحذف وتعديل الحسابات متاح لصاحب الشركة أو مدير النظام فقط.', 'Only Company Owners or System Admins can add, edit, or delete user accounts.')}
@@ -1312,7 +1312,7 @@ export const DesktopUsersPanel: React.FC<{
         </div>
       </div>
 
-      {msg && <div className="text-xs font-bold text-amber-400 px-1">{msg}</div>}
+      {msg && <div className="text-xs font-bold px-1" style={{ color: 'var(--status-warning)' }}>{msg}</div>}
 
       <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
         <table className="w-full text-xs glass-table">
@@ -1352,7 +1352,7 @@ export const DesktopUsersPanel: React.FC<{
                         className="p-1.5 rounded-lg hover:bg-amber-500/20 cursor-pointer"
                         title={tr(english, 'تعديل المستخدم', 'Edit user')}
                       >
-                        <Pencil className="w-4 h-4" style={{ color: '#EAB949' }} />
+                        <Pencil className="w-4 h-4" style={{ color: 'var(--gold)' }} />
                       </button>
                     )}
                   </td>
@@ -1364,7 +1364,7 @@ export const DesktopUsersPanel: React.FC<{
                         className="p-1.5 rounded-lg hover:bg-rose-500/20 cursor-pointer"
                         title={tr(english, 'حذف المستخدم', 'Delete user')}
                       >
-                        <Trash2 className="w-4 h-4 text-rose-400" />
+                        <Trash2 className="w-4 h-4" style={{ color: 'var(--status-error)' }} />
                       </button>
                     )}
                   </td>
@@ -1384,7 +1384,7 @@ export const DesktopUsersPanel: React.FC<{
 
       {/* Add/Edit User Modal matching UserEditor in UsersPage.xaml.cs */}
       {editor && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setEditor(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setEditor(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">
               {editor.mode === 'add' ? tr(english, 'إضافة مستخدم', 'Add User') : tr(english, 'تعديل مستخدم', 'Edit User')}
@@ -1435,7 +1435,7 @@ export const DesktopUsersPanel: React.FC<{
                 ))}
               </select>
             </div>
-            {editor.error && <div className="text-xs font-bold text-rose-400">{editor.error}</div>}
+            {editor.error && <div className="text-xs font-bold" style={{ color: 'var(--status-error)' }}>{editor.error}</div>}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setEditor(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إلغاء', 'Cancel')}
@@ -1485,7 +1485,7 @@ export const DesktopUsersPanel: React.FC<{
 
       {/* Delete Confirm */}
       {deleteConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setDeleteConfirm(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setDeleteConfirm(null)}>
           <div className="w-full max-w-sm rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-bold">{tr(english, `حذف المستخدم ${deleteConfirm.username}؟`, `Delete user ${deleteConfirm.username}?`)}</div>
             <div className="flex justify-end gap-2">
@@ -1634,7 +1634,7 @@ export const DesktopSettingsPanel: React.FC<{
     return (
       <div className="p-6">
         <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
-          <Lock className="w-8 h-8 mx-auto text-amber-400" />
+          <Lock className="w-8 h-8 mx-auto" style={{ color: 'var(--gold)' }} />
           <h2 className="text-lg font-bold">{tr(english, 'الإعدادات والمزامنة لصاحب الشركة أو مدير النظام فقط', 'Settings & Sync is restricted to Owner or Admin')}</h2>
           <p className="text-xs" style={{ color: mutedColor }}>
             {tr(english, 'هذا الحساب لا يملك صلاحية الوصول إلى صفحة الإعدادات والمزامنة.', 'This account does not have permission to access Settings & Sync.')}
@@ -1662,7 +1662,7 @@ export const DesktopSettingsPanel: React.FC<{
 
         {/* Quick Pairing Box */}
         <div className="rounded-xl border p-3.5 space-y-2 glass-inset" style={{ borderColor: 'color-mix(in srgb, var(--gold) 35%, var(--border))' }}>
-          <div className="text-xs font-extrabold" style={{ color: '#EAB949' }}>
+          <div className="text-xs font-extrabold" style={{ color: 'var(--gold)' }}>
             ⚡ {tr(english, 'ربط سريع من فرع آخر (أسهل طريقة)', 'Quick branch pairing')}
           </div>
           <p className="text-[11px]" style={{ color: mutedColor }}>
@@ -1772,20 +1772,20 @@ export const DesktopSettingsPanel: React.FC<{
             <span>{darkTheme ? tr(english, 'الوضع الفاتح', 'Light mode') : tr(english, 'الوضع الداكن', 'Dark mode')}</span>
           </button>
         </div>
-        {statusText && <div className="text-xs font-bold" style={{ color: '#5CE1F6' }}>{statusText}</div>}
+        {statusText && <div className="text-xs font-bold" style={{ color: 'var(--cyan)' }}>{statusText}</div>}
       </div>
 
       {/* Sync Monitor 4 Cards + Log Table matching SettingsPage.xaml lines 38-51 */}
       <div className="rounded-2xl border p-4 space-y-3 glass-card" style={{ borderColor: cardBorder }}>
-        <h3 className="text-lg font-bold" style={{ color: '#EAB949' }}>{tr(english, 'متابعة الاتصال والمزامنة', 'Sync monitor')}</h3>
+        <h3 className="text-lg font-bold" style={{ color: 'var(--gold)' }}>{tr(english, 'متابعة الاتصال والمزامنة', 'Sync monitor')}</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
           <div className="rounded-xl border p-3 glass-inset" style={{ borderColor: cardBorder }}>
             <div style={{ color: mutedColor }}>{tr(english, 'اتصال الخادم', 'Server')}</div>
-            <div className="font-bold text-sm mt-1" style={{ color: '#EAB949' }}>{serverUrl ? tr(english, 'جاهز للاختبار', 'Configured') : tr(english, 'غير مهيأ', 'Not configured')}</div>
+            <div className="font-bold text-sm mt-1" style={{ color: 'var(--gold)' }}>{serverUrl ? tr(english, 'جاهز للاختبار', 'Configured') : tr(english, 'غير مهيأ', 'Not configured')}</div>
           </div>
           <div className="rounded-xl border p-3 glass-inset" style={{ borderColor: cardBorder }}>
             <div style={{ color: mutedColor }}>{tr(english, 'إعداد الفرع', 'Branch config')}</div>
-            <div className="font-bold text-sm mt-1 text-emerald-400">{tr(english, 'بيانات الفرع موجودة', 'Configured')}</div>
+            <div className="font-bold text-sm mt-1" style={{ color: 'var(--status-online)' }}>{tr(english, 'بيانات الفرع موجودة', 'Configured')}</div>
             <div className="text-[11px]" style={{ color: mutedColor }}>{companyCode} | {branchCode}</div>
           </div>
           <div className="rounded-xl border p-3 glass-inset" style={{ borderColor: cardBorder }}>
@@ -1794,7 +1794,7 @@ export const DesktopSettingsPanel: React.FC<{
           </div>
           <div className="rounded-xl border p-3 glass-inset" style={{ borderColor: cardBorder }}>
             <div style={{ color: mutedColor }}>{tr(english, 'حالة المزامنة', 'Sync state')}</div>
-            <div className="font-bold text-sm mt-1 text-amber-400">{latestSync?.state || tr(english, 'في انتظار المزامنة', 'Waiting')}</div>
+            <div className="font-bold text-sm mt-1" style={{ color: 'var(--status-warning)' }}>{latestSync?.state || tr(english, 'في انتظار المزامنة', 'Waiting')}</div>
           </div>
         </div>
 
@@ -1810,7 +1810,7 @@ export const DesktopSettingsPanel: React.FC<{
               <div key={i} className="grid grid-cols-12 px-3 py-2 text-[11px]">
                 <span className="col-span-3 truncate" style={{ color: mutedColor }}>{l.timestamp}</span>
                 <span className="col-span-3 truncate font-semibold">{l.operation}</span>
-                <span className="col-span-2 font-bold text-emerald-400">{l.state}</span>
+                <span className="col-span-2 font-bold" style={{ color: 'var(--status-online)' }}>{l.state}</span>
                 <span className="col-span-4 truncate">{l.details}</span>
               </div>
             ))}
@@ -2066,7 +2066,7 @@ export const DesktopSettingsPanel: React.FC<{
       </div>
 
       {resetReceiptConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setResetReceiptConfirm(false)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setResetReceiptConfirm(false)}>
           <div className="w-full max-w-sm rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-bold">{tr(english, 'هل أنت متأكد من إرجاع إعدادات الرسيت الافتراضية؟', 'Reset receipt settings to defaults?')}</div>
             <div className="flex justify-end gap-2">

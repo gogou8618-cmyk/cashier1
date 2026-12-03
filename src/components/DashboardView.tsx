@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  BarChart3,
   ChevronDown,
   Package,
+  Plus,
   Receipt,
   RefreshCw,
+  ShoppingCart,
   Store,
   Wallet,
   TrendingUp,
@@ -15,6 +19,7 @@ import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileSummary, SessionData, StatusResponse } from '../types';
 import { formatDateTime, formatDateTime12, money } from '../utils/events';
+import { canAccessRoute } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -23,6 +28,7 @@ interface Props {
   onSelectBranch: (code: string, persist?: boolean) => void;
   onSessionUpdate: (s: SessionData | null) => void;
   onOpenReports: () => void;
+  onNavigate?: (route: string, opts?: { lowStockOnly?: boolean; addProduct?: boolean }) => void;
 }
 
 export const DashboardView: React.FC<Props> = ({
@@ -32,6 +38,7 @@ export const DashboardView: React.FC<Props> = ({
   onSelectBranch,
   onSessionUpdate,
   onOpenReports,
+  onNavigate,
 }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
 
@@ -299,6 +306,38 @@ export const DashboardView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Quick Action Commands (full Windows actions minus POS) */}
+      {onNavigate && (
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            { route: 'sales', ar: 'فواتير المبيعات', en: 'Sales Invoices', icon: Receipt, gold: true },
+            { route: 'purchases', ar: 'إضافة مشتريات', en: 'Add Purchase', icon: ShoppingCart },
+            { route: 'expense', ar: 'إضافة مصروف', en: 'Add Expense', icon: Wallet },
+            { route: 'stock', opts: { addProduct: true }, ar: 'إضافة منتج', en: 'Add Product', icon: Plus },
+            { route: 'stock', opts: { lowStockOnly: true }, ar: 'نواقص المخزن', en: 'Low Stock Alerts', icon: AlertTriangle },
+            { route: 'analytics', ar: 'التقارير', en: 'Reports', icon: BarChart3 },
+          ]
+            .filter((btn) => canAccessRoute(session.role, btn.route))
+            .map((btn) => {
+              const Icon = btn.icon;
+              return (
+                <button
+                  key={`${btn.route}-${btn.ar}`}
+                  type="button"
+                  onClick={() => onNavigate(btn.route, btn.opts)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap ${
+                    btn.gold ? 'btn-gold-gloss' : 'btn-glass'
+                  }`}
+                  style={btn.gold ? undefined : { color: 'var(--text-primary)' }}
+                >
+                  <Icon className="w-3.5 h-3.5" style={btn.gold ? undefined : { color: 'var(--cyan)' }} />
+                  <span>{english ? btn.en : btn.ar}</span>
+                </button>
+              );
+            })}
+        </div>
+      )}
+
       {/* Quick overview KPI Grid */}
       <div>
         <div className="flex items-center justify-between mb-3">
@@ -324,6 +363,7 @@ export const DashboardView: React.FC<Props> = ({
                 sub: `${summary.todayInvoices ?? 0} ${tr(english, 'فاتورة', 'invoices')}`,
                 icon: TrendingUp,
                 accent: 'var(--cyan)',
+                targetRoute: 'sales',
               },
               {
                 label: tr(english, 'مشتريات اليوم', "Today's purchases"),
@@ -331,6 +371,7 @@ export const DashboardView: React.FC<Props> = ({
                 sub: `${summary.purchaseInvoices ?? 0} ${tr(english, 'فواتير استلام', 'invoices')}`,
                 icon: Receipt,
                 accent: 'var(--gold)',
+                targetRoute: 'purchases',
               },
               {
                 label: tr(english, 'إجمالي المصروفات', 'Total expenses'),
@@ -338,6 +379,7 @@ export const DashboardView: React.FC<Props> = ({
                 sub: tr(english, 'مصروفات اليوم', "Today's entries"),
                 icon: Wallet,
                 accent: 'var(--status-error)',
+                targetRoute: 'expense',
               },
               {
                 label: tr(english, 'المنتجات', 'Products'),
@@ -345,6 +387,7 @@ export const DashboardView: React.FC<Props> = ({
                 sub: tr(english, 'منتج نشط', 'active products'),
                 icon: Package,
                 accent: 'var(--cyan)',
+                targetRoute: 'stock',
               },
               {
                 label: tr(english, 'الفروع', 'Branches'),
@@ -352,13 +395,16 @@ export const DashboardView: React.FC<Props> = ({
                 sub: tr(english, `${status?.connected ?? 0} متصل`, `${status?.connected ?? 0} online`),
                 icon: Store,
                 accent: 'var(--status-online)',
+                targetRoute: 'branches',
               },
             ].map((tile) => {
               const Icon = tile.icon;
+              const clickable = !!onNavigate && canAccessRoute(session.role, tile.targetRoute);
               return (
                 <div
                   key={tile.label}
-                  className="rounded-2xl p-4 border space-y-1.5 glass-card"
+                  onClick={() => clickable && onNavigate?.(tile.targetRoute)}
+                  className={`rounded-2xl p-4 border space-y-1.5 glass-card ${clickable ? 'cursor-pointer hover:border-[var(--gold)]' : ''}`}
                 >
                   <div
                     className="w-9 h-9 rounded-xl flex items-center justify-center mb-2.5 glass-inset"
@@ -411,7 +457,8 @@ export const DashboardView: React.FC<Props> = ({
               {recentSales.slice(0, 5).map((sale, idx) => (
                 <div
                   key={`${sale?.invoice || 'sale'}-${idx}`}
-                  className="flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-white/5"
+                  onClick={() => onNavigate && canAccessRoute(session.role, sale?.isReturn ? 'returns' : 'sales') && onNavigate(sale?.isReturn ? 'returns' : 'sales')}
+                  className="flex items-center gap-3.5 px-4 py-3.5 transition-colors hover:bg-[var(--row-hover)] cursor-pointer"
                   style={{ borderColor: 'var(--hairline)' }}
                 >
                   <div

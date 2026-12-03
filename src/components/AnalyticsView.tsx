@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Printer, RefreshCw, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
@@ -16,6 +16,7 @@ import {
   parseSaleEvent,
 } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
+import { triggerCleanPrint } from '../utils/posHardware';
 
 interface Props {
   session: SessionData;
@@ -55,6 +56,7 @@ export const AnalyticsView: React.FC<Props> = ({
   const [productEvents, setProductEvents] = useState<MobileEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [printOpen, setPrintOpen] = useState<'financial' | 'inventory' | null>(null);
 
   useEffect(() => {
     if (selectedBranch) setBranchFilter(selectedBranch);
@@ -256,15 +258,27 @@ export const AnalyticsView: React.FC<Props> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading}
-          className="p-2.5 rounded-xl cursor-pointer btn-glass"
-          style={{ color: 'var(--cyan)' }}
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPrintOpen(tab === 'inventory' ? 'inventory' : 'financial')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
+          >
+            <Printer className="w-4 h-4" />
+            {tab === 'inventory'
+              ? tr(english, 'طباعة تقرير الجرد', 'Print Inventory Report')
+              : tr(english, 'طباعة التقرير المالي', 'Print Report')}
+          </button>
+          <button
+            type="button"
+            onClick={load}
+            disabled={loading}
+            className="p-2.5 rounded-xl cursor-pointer btn-glass"
+            style={{ color: 'var(--cyan)' }}
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -558,6 +572,95 @@ export const AnalyticsView: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {/* Solid Printable Report Modal */}
+      {printOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setPrintOpen(null)}>
+          <div className="w-full max-w-4xl rounded-3xl p-6 border mobile-modal cg-print-target space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
+              <div>
+                <h3 className="text-lg font-extrabold" style={{ color: 'var(--gold)' }}>
+                  {printOpen === 'inventory'
+                    ? tr(english, 'تقرير الجرد التفصيلي', 'Detailed Inventory Report')
+                    : tr(english, 'التقرير المالي الشامل', 'Financial Summary Report')}
+                </h3>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {branchFilter === 'ALL' ? tr(english, 'كل الفروع', 'All branches') : branchNameMap.get(branchFilter.toUpperCase()) || branchFilter} · {formatDateTime(new Date().toISOString())}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 cg-no-print">
+                <button
+                  type="button"
+                  onClick={() => triggerCleanPrint(210)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>{tr(english, 'طباعة', 'Print')}</span>
+                </button>
+                <button type="button" onClick={() => setPrintOpen(null)} className="p-2 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {printOpen === 'financial' ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3.5 rounded-2xl glass-inset">
+                  <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'إجمالي المبيعات', 'Gross Sales')}</div>
+                  <div className="text-base font-extrabold mt-1" style={{ color: 'var(--cyan)' }}>{money(reportData.grossSales)}</div>
+                </div>
+                <div className="p-3.5 rounded-2xl glass-inset">
+                  <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'المرتجعات', 'Returns')}</div>
+                  <div className="text-base font-extrabold mt-1" style={{ color: 'var(--status-error)' }}>- {money(reportData.totalReturns)}</div>
+                </div>
+                <div className="p-3.5 rounded-2xl glass-inset">
+                  <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'صافي المبيعات', 'Net Sales')}</div>
+                  <div className="text-base font-extrabold mt-1" style={{ color: 'var(--gold)' }}>{money(reportData.netSales)}</div>
+                </div>
+                <div className="p-3.5 rounded-2xl glass-inset">
+                  <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'المشتريات', 'Purchases')}</div>
+                  <div className="text-base font-extrabold mt-1">{money(reportData.totalPurchases)}</div>
+                </div>
+                <div className="p-3.5 rounded-2xl glass-inset">
+                  <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'المصروفات', 'Expenses')}</div>
+                  <div className="text-base font-extrabold mt-1" style={{ color: 'var(--status-error)' }}>{money(reportData.totalExpenses)}</div>
+                </div>
+                <div className="p-3.5 rounded-2xl glass-inset">
+                  <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'متوسط الفاتورة', 'Avg Invoice')}</div>
+                  <div className="text-base font-extrabold mt-1" style={{ color: 'var(--status-online)' }}>{money(reportData.avgInvoice)}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl overflow-x-auto glass-inset">
+                <table className="w-full text-xs glass-table">
+                  <thead>
+                    <tr style={{ color: 'var(--text-muted)' }}>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'المنتج', 'Product')}</th>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'أول', 'Open')}</th>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'بيع', 'Sold')}</th>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'مرتجع', 'Ret')}</th>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'شراء', 'Pur')}</th>
+                      <th className="py-2.5 px-3 text-start">{tr(english, 'آخر', 'Close')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {inventoryRows.map((r) => (
+                      <tr key={r.barcode}>
+                        <td className="py-2 px-3 font-bold">{r.name}</td>
+                        <td className="py-2 px-3">{formatQty(r.opening, r.isWeighed)}</td>
+                        <td className="py-2 px-3">{formatQty(r.sold, r.isWeighed)}</td>
+                        <td className="py-2 px-3">{formatQty(r.returned, r.isWeighed)}</td>
+                        <td className="py-2 px-3">{formatQty(r.purchased, r.isWeighed)}</td>
+                        <td className="py-2 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{formatQty(r.closing, r.isWeighed)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Check, CheckCircle2, Copy, FolderOpen, KeyRound, Pencil, Plus, RefreshCw, Wifi, WifiOff, X, XCircle } from 'lucide-react';
+import { BarChart3, Check, CheckCircle2, Copy, FolderOpen, KeyRound, Pencil, Plus, RefreshCw, Search, Wifi, WifiOff, X, XCircle } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
-import type { BranchStatus, SessionData, StatusResponse } from '../types';
+import type { BranchStatus, SessionData, StatusResponse, SyncLogEntry } from '../types';
 import { formatDateTime, money } from '../utils/events';
 import { canManageBranches } from '../utils/permissions';
 
@@ -11,6 +11,25 @@ interface Props {
   english: boolean;
   onSessionUpdate: (s: SessionData | null) => void;
   onOpenBranch: (code: string) => void;
+}
+
+interface PriceApprovalRow {
+  id: number;
+  barcode: string;
+  name: string;
+  old_price: number;
+  new_price: number;
+  branch_code: string;
+}
+
+function encodePairingCode(url: string, company: string, key: string, branch: string, name: string): string {
+  const json = JSON.stringify({ url, company, key, branch, name });
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  bytes.forEach((b) => {
+    bin += String.fromCharCode(b);
+  });
+  return `CGPAIR1:${btoa(bin)}`;
 }
 
 export const BranchesView: React.FC<Props> = ({
@@ -22,19 +41,23 @@ export const BranchesView: React.FC<Props> = ({
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
 
   const [status, setStatus] = useState<StatusResponse | null>(null);
+  const [prices, setPrices] = useState<PriceApprovalRow[]>([]);
+  const [logs, setLogs] = useState<SyncLogEntry[]>([]);
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [newCode, setNewCode] = useState('');
   const [newName, setNewName] = useState('');
   const [saving, setSaving] = useState(false);
-  const [keyModal, setKeyModal] = useState<{ title: string; key: string; note?: string } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [keyModal, setKeyModal] = useState<{ title: string; key: string; pairing: string; note?: string } | null>(null);
+  const [copied, setCopied] = useState<'key' | 'pairing' | null>(null);
   const [editingCode, setEditingCode] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
 
   const isAdmin = canManageBranches(session.role);
-  const isManager = !isAdmin;
+  const baseServerUrl = (session.serverUrl || window.location.origin).replace(/\/+$/, '');
 
   const load = useCallback(async () => {
     if (!isAdmin) {
@@ -44,20 +67,39 @@ export const BranchesView: React.FC<Props> = ({
     setLoading(true);
     setError(null);
     try {
-      const st = await client.status();
+      const [st, logRes] = await Promise.all([
+        client.status(),
+        client.syncLogs(undefined, 60).catch(() => ({ log: [] })),
+      ]);
       setStatus(st);
+      setLogs(logRes.log || []);
+      try {
+        const res = await fetch(`${baseServerUrl}/api/admin/prices?status=pending`, {
+          headers: { Authorization: `Bearer ${session.accessToken}` },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { changes?: PriceApprovalRow[] };
+          setPrices(data.changes || []);
+        }
+      } catch {
+        // ignore if unavailable
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
     } finally {
       setLoading(false);
     }
-  }, [client, english, isAdmin]);
+  }, [baseServerUrl, client, english, isAdmin, session.accessToken]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const branches = status?.branches ?? [];
+  const branches = (status?.branches ?? []).filter((b) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (b.name || '').toLowerCase().includes(q) || b.code.toLowerCase().includes(q);
+  });
   const maxSales = Math.max(1, ...branches.map((b) => Math.max(0, b.totalSales ?? 0)));
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -66,13 +108,15 @@ export const BranchesView: React.FC<Props> = ({
     setError(null);
     try {
       const res = await client.createBranch(newCode, newName);
+      const pairing = encodePairingCode(baseServerUrl, session.companyCode, res.key, res.code, res.name);
       setShowAdd(false);
       setNewCode('');
       setNewName('');
       setKeyModal({
         title: `${tr(english, 'مفتاح الفرع', 'Branch key')} — ${res.name} (${res.code})`,
         key: res.key,
-        note: res.note,
+        pairing,
+        note: res.note || tr(english, 'انسخ كود الربط السريع وضعه في جهاز الفرع.', 'Copy the quick pairing code into the branch settings.'),
       });
       await load();
     } catch (err) {
@@ -107,10 +151,12 @@ export const BranchesView: React.FC<Props> = ({
   const handleRotate = async (branch: BranchStatus) => {
     try {
       const res = await client.rotateBranchKey(branch.code);
+      const pairing = encodePairingCode(baseServerUrl, session.companyCode, res.key, branch.code, branch.name);
       setKeyModal({
         title: `${tr(english, 'تدوير مفتاح الفرع', 'Rotate branch key')} — ${branch.name} (${branch.code})`,
         key: res.key,
-        note: res.note,
+        pairing,
+        note: res.note || tr(english, 'تم توليد مفتاح جديد؛ انسخ كود الربط السريع لجهاز الفرع.', 'New key generated; copy the pairing code.'),
       });
       await load();
     } catch (err) {
@@ -118,11 +164,31 @@ export const BranchesView: React.FC<Props> = ({
     }
   };
 
-  const copyKey = async (text: string) => {
+  const decidePrice = async (id: number, verb: 'approve' | 'reject') => {
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await fetch(`${baseServerUrl}/api/admin/prices/${id}/${verb}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setMessage(
+        verb === 'approve'
+          ? tr(english, 'تم اعتماد السعر وتعميمه.', 'Price approved.')
+          : tr(english, 'تم رفض طلب السعر.', 'Price request rejected.')
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr(english, 'تعذر تنفيذ القرار', 'Failed to decide price'));
+    }
+  };
+
+  const copyText = async (text: string, which: 'key' | 'pairing') => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      setCopied(which);
+      setTimeout(() => setCopied(null), 1800);
     } catch {
       // ignore
     }
@@ -152,21 +218,29 @@ export const BranchesView: React.FC<Props> = ({
             <span style={{ color: 'var(--gold)' }}>{status?.companyName || session.companyCode}</span>
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'عرض جميع فروع الشركة وحالة الاتصال والمزامنة ومبيعات كل فرع ومقارنة الأداء', 'All company branches, online/sync state, branch sales & performance comparison')}
+            {tr(english, 'إدارة الفروع، توليد أكواد الربط السريع، اعتماد الأسعار ومراقبة المزامنة', 'Manage branches, quick pairing codes, pending price approvals & sync health')}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {!isManager && (
-            <button
-              type="button"
-              onClick={() => setShowAdd((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              {tr(english, 'إضافة فرع', 'Add branch')}
-            </button>
-          )}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3" style={{ color: 'var(--text-muted)' }} />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={tr(english, 'بحث عن فرع...', 'Search branch...')}
+              className="rounded-xl ps-8 pe-3 py-2 text-xs outline-none glass-input w-40"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAdd((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            {tr(english, 'إضافة فرع', 'Add branch')}
+          </button>
           <button
             type="button"
             onClick={load}
@@ -180,7 +254,7 @@ export const BranchesView: React.FC<Props> = ({
       </div>
 
       {/* Add branch form */}
-      {showAdd && !isManager && (
+      {showAdd && (
         <form onSubmit={handleCreate} className="rounded-2xl p-5 border glass-card-gold space-y-3.5">
           <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'إضافة فرع جديد للشركة', 'Add New Company Branch')}</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -198,6 +272,7 @@ export const BranchesView: React.FC<Props> = ({
         </form>
       )}
 
+      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
       {error && <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
 
       {/* Branch Performance Comparison */}
@@ -278,20 +353,18 @@ export const BranchesView: React.FC<Props> = ({
                           <span className="text-xs font-mono font-bold" style={{ color: 'var(--cyan)' }}>
                             {branch.code}
                           </span>
-                          {!isManager && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingCode(branch.code);
-                                setEditName(branch.name || branch.code);
-                              }}
-                              className="p-1 rounded-lg cursor-pointer opacity-75 hover:opacity-100"
-                              style={{ color: 'var(--gold)' }}
-                              title={tr(english, 'تعديل اسم الفرع', 'Rename branch')}
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCode(branch.code);
+                              setEditName(branch.name || branch.code);
+                            }}
+                            className="p-1 rounded-lg cursor-pointer opacity-75 hover:opacity-100"
+                            style={{ color: 'var(--gold)' }}
+                            title={tr(english, 'تعديل اسم الفرع', 'Rename branch')}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       )}
                       <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]">
@@ -307,19 +380,16 @@ export const BranchesView: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    {!isManager && (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleActive(branch)}
-                        className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${branch.active ? 'bg-emerald-500' : 'bg-zinc-600'}`}
-                        title={branch.active ? tr(english, 'إيقاف الفرع', 'Stop branch') : tr(english, 'تفعيل الفرع', 'Activate branch')}
-                      >
-                        <span className={`block w-4 h-4 rounded-full bg-white absolute top-1 transition-all ${branch.active ? 'end-1' : 'start-1'}`} />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleToggleActive(branch)}
+                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${branch.active ? 'bg-emerald-500' : 'bg-zinc-600'}`}
+                      title={branch.active ? tr(english, 'إيقاف الفرع', 'Stop branch') : tr(english, 'تفعيل الفرع', 'Activate branch')}
+                    >
+                      <span className={`block w-4 h-4 rounded-full bg-white absolute top-1 transition-all ${branch.active ? 'end-1' : 'start-1'}`} />
+                    </button>
                   </div>
 
-                  {/* Sales numbers */}
                   <div className="grid grid-cols-2 gap-2.5 text-xs">
                     <div className="p-3 rounded-xl glass-inset">
                       <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'مبيعات اليوم', "Today's Sales")}</div>
@@ -357,17 +427,15 @@ export const BranchesView: React.FC<Props> = ({
                     <FolderOpen className="w-3.5 h-3.5" />
                     {tr(english, 'فتح بيانات الفرع', 'Open branch data')}
                   </button>
-                  {!isManager && (
-                    <button
-                      type="button"
-                      onClick={() => handleRotate(branch)}
-                      className="p-2 rounded-xl cursor-pointer btn-glass"
-                      style={{ color: 'var(--cyan)' }}
-                      title={tr(english, 'تدوير مفتاح الفرع', 'Rotate key')}
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRotate(branch)}
+                    className="p-2 rounded-xl cursor-pointer btn-glass"
+                    style={{ color: 'var(--cyan)' }}
+                    title={tr(english, 'تدوير مفتاح الفرع', 'Rotate key')}
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             );
@@ -375,20 +443,112 @@ export const BranchesView: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Pending Price Approvals Card */}
+      <div className="rounded-2xl border p-4 space-y-3 glass-card">
+        <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>
+          {tr(english, 'طلبات اعتماد الأسعار والمنتجات الجديدة', 'Pending Price & Product Approvals')}
+        </h3>
+        <div className="rounded-xl overflow-x-auto glass-inset">
+          <table className="w-full text-xs glass-table">
+            <thead>
+              <tr style={{ color: 'var(--text-muted)' }}>
+                <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الباركود', 'Barcode')}</th>
+                <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المنتج', 'Product')}</th>
+                <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'الحالي', 'Old')}</th>
+                <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'المطلوب', 'Requested')}</th>
+                <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'القرار', 'Decision')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {prices.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-5 text-center" style={{ color: 'var(--text-muted)' }}>
+                    {tr(english, 'لا توجد طلبات اعتماد معلّقة.', 'No pending requests.')}
+                  </td>
+                </tr>
+              ) : (
+                prices.map((pr) => (
+                  <tr key={pr.id}>
+                    <td className="py-2.5 px-3 font-mono">{pr.barcode}</td>
+                    <td className="py-2.5 px-3 font-semibold">{pr.name}</td>
+                    <td className="py-2.5 px-3 text-center">{pr.old_price || tr(english, 'جديد', 'New')}</td>
+                    <td className="py-2.5 px-3 text-center font-bold" style={{ color: 'var(--gold)' }}>{pr.new_price}</td>
+                    <td className="py-2.5 px-3 text-center font-mono">{pr.branch_code}</td>
+                    <td className="py-2.5 px-3 text-center">
+                      <div className="inline-flex gap-1.5">
+                        <button type="button" onClick={() => decidePrice(pr.id, 'approve')} className="px-2.5 py-1 rounded-lg font-bold cursor-pointer btn-glass" style={{ color: 'var(--status-online)' }}>
+                          ✓ {tr(english, 'اعتماد', 'Approve')}
+                        </button>
+                        <button type="button" onClick={() => decidePrice(pr.id, 'reject')} className="px-2.5 py-1 rounded-lg font-bold cursor-pointer btn-glass" style={{ color: 'var(--status-error)' }}>
+                          ✕ {tr(english, 'رفض', 'Reject')}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Sync Log Summary */}
+      <div className="rounded-2xl border glass-card overflow-hidden">
+        <div className="px-4 py-3 border-b flex items-center justify-between" style={{ borderColor: 'var(--hairline)' }}>
+          <h3 className="text-sm font-extrabold">{tr(english, 'آخر سجلات المزامنة', 'Recent Sync Logs')}</h3>
+          <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--text-muted)' }}>{logs.length}</span>
+        </div>
+        <div className="overflow-x-auto max-h-60">
+          <table className="w-full text-xs glass-table">
+            <thead>
+              <tr style={{ color: 'var(--text-muted)' }}>
+                <th className="py-2.5 px-3 text-start">{tr(english, 'الوقت', 'Time')}</th>
+                <th className="py-2.5 px-3 text-start">{tr(english, 'الفرع', 'Branch')}</th>
+                <th className="py-2.5 px-3 text-start">{tr(english, 'النوع', 'Entity')}</th>
+                <th className="py-2.5 px-3 text-start">{tr(english, 'الحالة', 'Result')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.slice(0, 20).map((l) => (
+                <tr key={l.id}>
+                  <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(l.ts)}</td>
+                  <td className="py-2 px-3 font-mono">{l.branch_code || '—'}</td>
+                  <td className="py-2 px-3">{l.entity_type || l.direction}</td>
+                  <td className="py-2 px-3 font-bold" style={{ color: l.result === 'ok' ? 'var(--status-online)' : 'var(--status-error)' }}>{l.result}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Solid Android Key + Quick Pairing Modal */}
       {keyModal && (
-        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl p-6 border glass-modal space-y-4" style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setKeyModal(null)}>
+          <div className="w-full max-w-lg rounded-3xl p-6 border mobile-modal space-y-3.5" style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{keyModal.title}</h3>
             {keyModal.note && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{keyModal.note}</p>}
-            <div className="p-3.5 rounded-2xl font-mono text-xs break-all glass-inset" style={{ color: 'var(--cyan)' }}>
+            <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+              {tr(english, '① كود الربط السريع:', '1) Quick Pairing Code:')}
+            </div>
+            <textarea dir="ltr" readOnly rows={2} value={keyModal.pairing} className="w-full rounded-xl p-2.5 text-[11px] font-mono outline-none glass-input" />
+            <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+              {tr(english, '② المفتاح الخام:', '2) Raw Key:')}
+            </div>
+            <div className="p-3 rounded-2xl font-mono text-xs break-all glass-inset" style={{ color: 'var(--cyan)' }}>
               {keyModal.key}
             </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => copyKey(keyModal.key)} className="inline-flex items-center gap-1 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass" style={{ color: 'var(--cyan)' }}>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => copyText(keyModal.pairing, 'pairing')} className="inline-flex items-center gap-1 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
                 <Copy className="w-3.5 h-3.5" />
-                {copied ? tr(english, 'تم النسخ', 'Copied') : tr(english, 'نسخ', 'Copy')}
+                {copied === 'pairing' ? tr(english, 'تم النسخ', 'Copied') : tr(english, 'نسخ كود الربط السريع', 'Copy pairing code')}
               </button>
-              <button type="button" onClick={() => setKeyModal(null)} className="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+              <button type="button" onClick={() => copyText(keyModal.key, 'key')} className="inline-flex items-center gap-1 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass" style={{ color: 'var(--cyan)' }}>
+                <Copy className="w-3.5 h-3.5" />
+                {copied === 'key' ? tr(english, 'تم النسخ', 'Copied') : tr(english, 'نسخ المفتاح فقط', 'Copy key only')}
+              </button>
+              <button type="button" onClick={() => setKeyModal(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إغلاق', 'Close')}
               </button>
             </div>

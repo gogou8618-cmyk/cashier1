@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Clock, Eye, RefreshCw, Search, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { BarChart3, Clock, Eye, Printer, RefreshCw, Search, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { asRec, formatDateTime, formatDateTime12, getNum, getStr, money, parseSaleEvent, type ParsedSale } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
+import { triggerCleanPrint } from '../utils/posHardware';
+import { loadReceiptSettings } from './windows/receiptConfig';
 
 interface Props {
   session: SessionData;
@@ -483,18 +485,34 @@ export const SalesView: React.FC<Props> = ({
                           {money(s.total)} {tr(english, 'ج.م', 'EGP')}
                         </td>
                         <td className="py-3 px-3 text-center">
-                          <button
-                            type="button"
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              setDetailSale(s);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer btn-glass"
-                            style={{ color: 'var(--cyan)' }}
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            {tr(english, 'فتح', 'Open')}
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                setDetailSale(s);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg cursor-pointer btn-glass"
+                              style={{ color: 'var(--cyan)' }}
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              {tr(english, 'فتح', 'Open')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                setDetailSale(s);
+                                const cfg = loadReceiptSettings();
+                                setTimeout(() => triggerCleanPrint(cfg.paperWidthMm), 120);
+                              }}
+                              className="p-1.5 rounded-lg cursor-pointer btn-glass"
+                              style={{ color: 'var(--gold)' }}
+                              title={tr(english, 'طباعة الفاتورة', 'Print invoice')}
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -506,11 +524,11 @@ export const SalesView: React.FC<Props> = ({
         </>
       )}
 
-      {/* Desktop Shift Report Modal */}
+      {/* Shift Report Modal (Solid Mobile Modal + Print Action) */}
       {detailShift && shiftComparison && (
-        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setDetailShift(null)}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setDetailShift(null)}>
           <div
-            className="w-full max-w-xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-xl rounded-3xl p-6 border mobile-modal cg-print-target space-y-4 max-h-[90vh] overflow-y-auto"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -524,9 +542,19 @@ export const SalesView: React.FC<Props> = ({
                   {detailShift.closedAt ? formatDateTime12(detailShift.closedAt, english) : tr(english, 'مفتوح', 'Open')}
                 </p>
               </div>
-              <button type="button" onClick={() => setDetailShift(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 cg-no-print">
+                <button
+                  type="button"
+                  onClick={() => triggerCleanPrint(210)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{tr(english, 'طباعة', 'Print')}</span>
+                </button>
+                <button type="button" onClick={() => setDetailShift(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2 text-xs">
@@ -591,11 +619,11 @@ export const SalesView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Invoice Detail Modal */}
+      {/* Invoice Detail Modal (Solid Mobile Modal + Print Invoice) */}
       {detailSale && (
-        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setDetailSale(null)}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setDetailSale(null)}>
           <div
-            className="w-full max-w-2xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-2xl rounded-3xl p-6 border mobile-modal cg-print-target space-y-4 max-h-[90vh] overflow-y-auto"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -608,9 +636,19 @@ export const SalesView: React.FC<Props> = ({
                   {branchNameMap.get(detailSale.branchCode.toUpperCase()) || detailSale.branchCode} · {formatDateTime(detailSale.createdAt)}
                 </p>
               </div>
-              <button type="button" onClick={() => setDetailSale(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 cg-no-print">
+                <button
+                  type="button"
+                  onClick={() => triggerCleanPrint(loadReceiptSettings().paperWidthMm)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{tr(english, 'طباعة الفاتورة', 'Print Invoice')}</span>
+                </button>
+                <button type="button" onClick={() => setDetailSale(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">

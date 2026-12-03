@@ -762,14 +762,14 @@ export const DesktopPosPanel: React.FC<{
             title={tr(english, 'لبدء أو تقفيل الشفت مرر الماوس على زر الكاشير في القائمة الجانبية', 'Open/Close shift from the Cashier sidebar flyout')}
           >
             <span className={`w-3 h-3 rounded-full ${shiftActive ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-            <span className="text-xs font-bold" style={{ color: shiftActive ? '#22C55E' : mutedColor }}>
+            <span className="text-xs font-bold" style={{ color: shiftActive ? 'var(--status-online)' : mutedColor }}>
               {shiftStatusText}
             </span>
           </div>
         </div>
       </div>
       {drawerNotice && (
-        <div className="rounded-xl border px-3.5 py-2 text-xs font-bold glass-inset" style={{ borderColor: '#34D399', color: '#34D399' }}>
+        <div className="rounded-xl border px-3.5 py-2 text-xs font-bold glass-inset" style={{ borderColor: 'var(--status-online)', color: 'var(--status-online)' }}>
           {drawerNotice}
         </div>
       )}
@@ -868,7 +868,7 @@ export const DesktopPosPanel: React.FC<{
               {showSuggestions && suggestions.length > 0 && (
                 <div
                   className="absolute start-0 end-0 top-11 rounded-xl border max-h-56 overflow-y-auto z-30 divide-y glass-modal"
-                  style={{ borderColor: '#EAB949' }}
+                  style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }}
                 >
                   {suggestions.map((s) => (
                     <button
@@ -884,16 +884,16 @@ export const DesktopPosPanel: React.FC<{
                         }
                         barcodeInputRef.current?.focus();
                       }}
-                      className="w-full px-3 py-2 text-xs flex items-center justify-between cursor-pointer hover:bg-white/10"
+                      className="w-full px-3 py-2 text-xs flex items-center justify-between cursor-pointer hover:bg-[var(--row-hover)]"
                     >
                       <span className="font-bold truncate">
                         {s.name}
-                        {s.isWeighed && <span className="ms-1.5 text-[10px]" style={{ color: '#EAB949' }}>({tr(english, 'كجم', 'kg')})</span>}
+                        {s.isWeighed && <span className="ms-1.5 text-[10px]" style={{ color: 'var(--gold)' }}>({tr(english, 'كجم', 'kg')})</span>}
                       </span>
                       <span className="flex items-center gap-3 shrink-0 tabular-nums">
                         <span className="font-mono" style={{ color: mutedColor }}>#{s.barcode}</span>
-                        <span style={{ color: '#EAB949' }}>{money(s.salePrice)}</span>
-                        <span style={{ color: s.stock <= 3 ? '#FB7185' : '#34D399' }}>({s.stock})</span>
+                        <span style={{ color: 'var(--gold)' }}>{money(s.salePrice)}</span>
+                        <span style={{ color: s.stock <= 3 ? 'var(--status-error)' : 'var(--status-online)' }}>({s.stock})</span>
                       </span>
                     </button>
                   ))}
@@ -918,7 +918,7 @@ export const DesktopPosPanel: React.FC<{
                 className="w-full h-10 rounded-xl px-2 text-center text-sm font-bold tabular-nums outline-none glass-input"
               />
               {matchedProductForUnit?.isWeighed && (
-                <span className="absolute end-1.5 top-1/2 -translate-y-1/2 text-[10px] font-bold pointer-events-none" style={{ color: '#EAB949' }}>
+                <span className="absolute end-1.5 top-1/2 -translate-y-1/2 text-[10px] font-bold pointer-events-none" style={{ color: 'var(--gold)' }}>
                   {tr(english, 'كجم', 'kg')}
                 </span>
               )}
@@ -963,7 +963,7 @@ export const DesktopPosPanel: React.FC<{
                       setEditQtyModal({ line, available: prod?.stock ?? 0, value: String(line.qty) });
                     }}
                     title={tr(english, 'انقر مرتين لتعديل الكمية', 'Double-click to edit quantity')}
-                    className="grid grid-cols-12 items-center px-3 py-2 text-xs hover:bg-white/5 cursor-pointer"
+                    className="grid grid-cols-12 items-center px-3 py-2 text-xs hover:bg-[var(--row-hover)] cursor-pointer"
                   >
                     <span className="col-span-5 font-bold truncate">{line.name}</span>
                     <div className="col-span-2 flex items-center justify-center gap-1">
@@ -978,12 +978,12 @@ export const DesktopPosPanel: React.FC<{
                         }}
                         className="opacity-70 hover:opacity-100 cursor-pointer"
                       >
-                        <Pencil className="w-3 h-3" style={{ color: '#5CE1F6' }} />
+                        <Pencil className="w-3 h-3" style={{ color: 'var(--cyan)' }} />
                       </button>
                     </div>
                     <span className="col-span-2 text-center tabular-nums">{money(line.unitPrice)}</span>
                     <div className="col-span-3 flex items-center justify-end gap-2">
-                      <span className="font-bold tabular-nums" style={{ color: '#EAB949' }}>
+                      <span className="font-bold tabular-nums" style={{ color: 'var(--gold)' }}>
                         {money(line.qty * line.unitPrice)}
                       </span>
                       <button
@@ -1002,8 +1002,8 @@ export const DesktopPosPanel: React.FC<{
                             },
                           });
                         }}
-                        className="cursor-pointer hover:text-rose-400"
-                        style={{ color: '#FB7185' }}
+                        className="cursor-pointer hover:opacity-80"
+                        style={{ color: 'var(--status-error)' }}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1047,7 +1047,7 @@ export const DesktopPosPanel: React.FC<{
           </div>
 
           {cart.length > 0 && (
-            <div className="text-xs font-semibold" style={{ color: '#F59E0B' }}>
+            <div className="text-xs font-semibold" style={{ color: 'var(--status-warning)' }}>
               {tr(english, 'الكميات تُخصم من المخزون عند إتمام الدفع.', 'Quantities are deducted from inventory when payment is completed.')}
             </div>
           )}
@@ -1074,7 +1074,7 @@ export const DesktopPosPanel: React.FC<{
                 <div className="text-[11px] mb-1" style={{ color: mutedColor }}>
                   {!hasPaidText || diffAmount >= 0 ? tr(english, 'الباقي', 'Change') : tr(english, 'المتبقي', 'Remaining')}
                 </div>
-                <div className="text-lg font-extrabold tabular-nums mt-1" style={{ color: !hasPaidText ? mutedColor : diffAmount < 0 ? '#FB7185' : '#34D399' }}>
+                <div className="text-lg font-extrabold tabular-nums mt-1" style={{ color: !hasPaidText ? mutedColor : diffAmount < 0 ? 'var(--status-error)' : 'var(--status-online)' }}>
                   {!hasPaidText ? '—' : `${money(Math.abs(diffAmount))} ${tr(english, 'ج.م', 'EGP')}`}
                 </div>
               </div>
@@ -1128,13 +1128,13 @@ export const DesktopPosPanel: React.FC<{
         <button
           type="button"
           onClick={() => setHistoryOpen((v) => !v)}
-          className="w-full h-11 px-4 flex items-center justify-between cursor-pointer hover:bg-white/5"
+          className="w-full h-11 px-4 flex items-center justify-between cursor-pointer hover:bg-[var(--row-hover)]"
         >
           <div className="flex items-center gap-2 font-bold text-sm">
-            <FileText className="w-4 h-4" style={{ color: '#EAB949' }} />
+            <FileText className="w-4 h-4" style={{ color: 'var(--gold)' }} />
             <span>{tr(english, `سجل الطلبات السابقة (${recentHistory.length})`, `Previous orders (${recentHistory.length})`)}</span>
           </div>
-          {historyOpen ? <ChevronDown className="w-4 h-4" style={{ color: '#EAB949' }} /> : <ChevronUp className="w-4 h-4" style={{ color: '#EAB949' }} />}
+          {historyOpen ? <ChevronDown className="w-4 h-4" style={{ color: 'var(--gold)' }} /> : <ChevronUp className="w-4 h-4" style={{ color: 'var(--gold)' }} />}
         </button>
 
         {historyOpen && (
@@ -1152,7 +1152,7 @@ export const DesktopPosPanel: React.FC<{
                   <span className="col-span-3 font-mono font-semibold truncate">{h.invoiceNo}</span>
                   <span className="col-span-3 truncate" style={{ color: mutedColor }}>{h.time}</span>
                   <span className="col-span-1 truncate">{h.method}</span>
-                  <span className="col-span-2 text-end font-bold tabular-nums" style={{ color: '#EAB949' }}>{money(h.total)}</span>
+                  <span className="col-span-2 text-end font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(h.total)}</span>
                   <div className="col-span-3 flex items-center justify-end gap-1.5">
                     <button
                       type="button"
@@ -1181,18 +1181,18 @@ export const DesktopPosPanel: React.FC<{
       {/* Windows MessageBox Modal */}
       {boxModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => {
             if (!boxModal.dismissDisabled) setBoxModal(null);
           }}
         >
           <div
             className="w-full max-w-md rounded-2xl border p-5 space-y-4 glass-modal"
-            style={{ borderColor: '#EAB949' }}
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <span className="text-base font-bold" style={{ color: '#EAB949' }}>{boxModal.title}</span>
+              <span className="text-base font-bold" style={{ color: 'var(--gold)' }}>{boxModal.title}</span>
               {!boxModal.dismissDisabled && (
                 <button type="button" onClick={() => setBoxModal(null)} className="cursor-pointer opacity-75 hover:opacity-100">
                   <X className="w-4 h-4" />
@@ -1240,10 +1240,10 @@ export const DesktopPosPanel: React.FC<{
 
       {/* Edit Quantity Modal (AddedItemsGrid_MouseDoubleClick parity) */}
       {editQtyModal && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setEditQtyModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setEditQtyModal(null)}>
           <div
             className="w-full max-w-sm rounded-2xl border p-5 space-y-3 glass-modal"
-            style={{ borderColor: '#EAB949' }}
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-base font-bold">{tr(english, 'تعديل الكمية', 'Edit quantity')}</h3>
@@ -1258,7 +1258,7 @@ export const DesktopPosPanel: React.FC<{
               onChange={(e) => setEditQtyModal({ ...editQtyModal, value: e.target.value, error: undefined })}
               className="w-full h-10 rounded-xl px-3 text-sm font-bold outline-none glass-input"
             />
-            {editQtyModal.error && <div className="text-xs font-bold text-rose-400">{editQtyModal.error}</div>}
+            {editQtyModal.error && <div className="text-xs font-bold" style={{ color: 'var(--status-error)' }}>{editQtyModal.error}</div>}
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -1306,15 +1306,15 @@ export const DesktopPosPanel: React.FC<{
 
       {/* View Invoice Details Modal (ViewSale_Click parity) */}
       {viewSaleModal && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setViewSaleModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setViewSaleModal(null)}>
           <div
             className="w-full max-w-xl rounded-2xl border p-5 space-y-4 glass-modal"
-            style={{ borderColor: '#EAB949' }}
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <FileText className="w-5 h-5" style={{ color: '#EAB949' }} />
+                <FileText className="w-5 h-5" style={{ color: 'var(--gold)' }} />
                 <h3 className="text-lg font-bold">{tr(english, 'تفاصيل الفاتورة', 'Invoice details')}</h3>
               </div>
               <button type="button" onClick={() => setViewSaleModal(null)} className="cursor-pointer opacity-75 hover:opacity-100">
@@ -1342,7 +1342,7 @@ export const DesktopPosPanel: React.FC<{
                     <span className="col-span-5 font-semibold truncate">{it.name}</span>
                     <span className="col-span-2 text-center tabular-nums">{it.quantity}</span>
                     <span className="col-span-2 text-center tabular-nums">{money(it.unitPrice)}</span>
-                    <span className="col-span-3 text-end font-bold tabular-nums" style={{ color: '#EAB949' }}>{money(it.total)}</span>
+                    <span className="col-span-3 text-end font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(it.total)}</span>
                   </div>
                 ))}
               </div>
@@ -1350,7 +1350,7 @@ export const DesktopPosPanel: React.FC<{
 
             <div className="flex items-center justify-between rounded-xl px-4 py-3 glass-inset">
               <span className="text-sm font-bold">{tr(english, 'إجمالي الفاتورة', 'Invoice total')}</span>
-              <span className="text-lg font-extrabold tabular-nums" style={{ color: '#EAB949' }}>
+              <span className="text-lg font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>
                 {money(viewSaleModal.total)} {receiptCfg.currency}
               </span>
             </div>
@@ -1382,9 +1382,9 @@ export const DesktopPosPanel: React.FC<{
 
       {/* Print Receipt Preview Modal (using saved Receipt Settings from SettingsPage) */}
       {printSaleModal && (
-        <div className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-4" onClick={() => setPrintSaleModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setPrintSaleModal(null)}>
           <div
-            className="w-full rounded-2xl border p-5 space-y-3 bg-white text-slate-900 cg-print-target"
+            className="w-full rounded-2xl border p-5 space-y-3 bg-white text-slate-900 shadow-2xl cg-print-target"
             style={{
               maxWidth: `${Math.max(240, Math.round((receiptCfg.paperWidthMm || 80) * 4))}px`,
               borderColor: '#EAB949',
@@ -1664,7 +1664,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                   <span className="col-span-2 font-mono truncate" style={{ color: mutedColor }}>{r.dateOnly}</span>
                   <span className="col-span-3 truncate">{r.startedText}</span>
                   <span className="col-span-3 truncate" style={{ color: mutedColor }}>{r.closedText}</span>
-                  <span className="col-span-1 font-bold" style={{ color: isOpen ? '#22C55E' : '#FB7185' }}>
+                  <span className="col-span-1 font-bold" style={{ color: isOpen ? 'var(--status-online)' : 'var(--status-error)' }}>
                     {isOpen ? tr(english, 'مفتوح', 'Open') : tr(english, 'مغلق', 'Closed')}
                   </span>
                   <div className="col-span-1 text-end">
@@ -1693,10 +1693,10 @@ export const DesktopSalesShiftsPanel: React.FC<{
         const maxBar = Math.max(1, prevCash, actualCash);
 
         return (
-          <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setActiveReport(null)}>
+          <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setActiveReport(null)}>
             <div
               className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border p-5 space-y-3 glass-modal cg-print-target"
-              style={{ borderColor: '#EAB949' }}
+              style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">
@@ -1721,7 +1721,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                 ].map((m) => (
                   <div key={m.label} className="rounded-xl px-4 py-3 flex items-center justify-between glass-inset">
                     <span className="font-semibold">{m.label}</span>
-                    <span className="text-base font-extrabold tabular-nums" style={{ color: m.strong ? '#EAB949' : undefined }}>
+                    <span className="text-base font-extrabold tabular-nums" style={{ color: m.strong ? 'var(--gold)' : undefined }}>
                       {money(m.val)} {tr(english, 'ج.م', 'EGP')}
                     </span>
                   </div>
@@ -1737,12 +1737,12 @@ export const DesktopSalesShiftsPanel: React.FC<{
                     `Actual cash: ${money(actualCash)} EGP   |   Previous shift: ${money(prevCash)} EGP`
                   )}
                 </div>
-                <div className="flex items-center justify-center gap-2 py-1" style={{ color: up ? '#35D48A' : '#FF4F68' }}>
+                <div className="flex items-center justify-center gap-2 py-1" style={{ color: up ? 'var(--status-online)' : 'var(--status-error)' }}>
                   {up ? <TrendingUp className="w-6 h-6" /> : <TrendingDown className="w-6 h-6" />}
                   <span className="text-2xl font-extrabold">{Math.abs(change).toFixed(1)}%</span>
                 </div>
                 <div className="w-full h-3 rounded-full overflow-hidden glass-input">
-                  <div className="h-full rounded-full" style={{ width: `${Math.round((actualCash / maxBar) * 100)}%`, backgroundColor: '#EAB949' }} />
+                  <div className="h-full rounded-full" style={{ width: `${Math.round((actualCash / maxBar) * 100)}%`, backgroundColor: 'var(--gold)' }} />
                 </div>
               </div>
 
@@ -1975,12 +1975,12 @@ export const DesktopReturnsPanel: React.FC<{
                 key={r.eventId}
                 type="button"
                 onClick={() => selectSale(r)}
-                className="w-full grid grid-cols-12 px-3 py-2 text-xs text-start cursor-pointer hover:bg-white/5"
-                style={selectedSale?.eventId === r.eventId ? { backgroundColor: 'rgba(234,185,73,0.14)' } : undefined}
+                className="w-full grid grid-cols-12 px-3 py-2 text-xs text-start cursor-pointer hover:bg-[var(--row-hover)]"
+                style={selectedSale?.eventId === r.eventId ? { backgroundColor: 'color-mix(in srgb, var(--gold) 15%, transparent)' } : undefined}
               >
                 <span className="col-span-4 font-mono font-semibold">{r.invoiceNo}</span>
                 <span className="col-span-4" style={{ color: mutedColor }}>{r.dateText}</span>
-                <span className="col-span-2 font-bold tabular-nums" style={{ color: '#EAB949' }}>{money(r.total)}</span>
+                <span className="col-span-2 font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.total)}</span>
                 <span className="col-span-2 text-end">{r.paymentLabel}</span>
               </button>
             ))}
@@ -2013,7 +2013,7 @@ export const DesktopReturnsPanel: React.FC<{
                       <span className="col-span-4 font-bold truncate">{it.name}</span>
                       <span className="col-span-2 text-center tabular-nums">{it.soldQty}</span>
                       <span className="col-span-2 text-center tabular-nums" style={{ color: mutedColor }}>{it.returnedQty}</span>
-                      <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: '#34D399' }}>{rem}</span>
+                      <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: 'var(--status-online)' }}>{rem}</span>
                       <div className="col-span-2 text-end">
                         <input
                           type="number"
@@ -2056,9 +2056,9 @@ export const DesktopReturnsPanel: React.FC<{
       {statusMsg && <div className="text-xs font-bold" style={{ color: 'var(--cyan)' }}>{statusMsg}</div>}
 
       {confirmOpen && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setConfirmOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: '#EAB949' }} onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-base font-bold" style={{ color: '#EAB949' }}>Cashier Gold</h3>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setConfirmOpen(false)}>
+          <div className="w-full max-w-md rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold" style={{ color: 'var(--gold)' }}>Cashier Gold</h3>
             <p className="text-sm">
               {tr(english, 'هل تريد تنفيذ هذا المرتجع؟ سيتم إعادة الكمية للمخزون وخصم المبلغ من شيفت اليوم.', 'Confirm return? Stock will be restored and deducted from shift.')}
             </p>

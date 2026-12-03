@@ -57,6 +57,7 @@ export const PurchasesView: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [detailPurchase, setDetailPurchase] = useState<(ParsedPurchase & { user: string }) | null>(null);
+  const [editQtys, setEditQtys] = useState<number[]>([]);
 
   // Desktop PurchasesPage multi-line invoice builder
   const [showForm, setShowForm] = useState(true);
@@ -246,6 +247,45 @@ export const PurchasesView: React.FC<Props> = ({
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ الفاتورة', 'Failed to save purchase'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openPurchaseDetail = (p: ParsedPurchase & { user: string }) => {
+    setDetailPurchase(p);
+    setEditQtys(p.items.map((it) => it.quantity));
+  };
+
+  const savePurchaseQtyEdits = async () => {
+    if (!detailPurchase) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      for (let i = 0; i < detailPurchase.items.length; i++) {
+        const orig = detailPurchase.items[i];
+        const nextQty = Number(editQtys[i] ?? orig.quantity);
+        if (!Number.isFinite(nextQty) || nextQty < 0) continue;
+        const delta = nextQty - orig.quantity;
+        if (Math.abs(delta) > 0.0001) {
+          await client.createMobileOperation({
+            requestId: crypto.randomUUID(),
+            branchCode: detailPurchase.branchCode,
+            entityType: 'StockAdjustment',
+            operation: 'Create',
+            payload: {
+              Barcode: orig.barcode,
+              delta,
+              reason: `تعديل فاتورة مشتريات ${detailPurchase.invoiceNo}`,
+            },
+          });
+        }
+      }
+      setMessage(tr(english, 'تم حفظ تعديلات كميات فاتورة المشتريات وتحديث المخزن.', 'Purchase quantities updated and synced to stock.'));
+      setDetailPurchase(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ التعديلات', 'Failed to update quantities'));
     } finally {
       setSubmitting(false);
     }
@@ -524,7 +564,7 @@ export const PurchasesView: React.FC<Props> = ({
                 parsedPurchases.map((p) => (
                   <tr
                     key={p.eventId}
-                    onClick={() => setDetailPurchase(p)}
+                    onClick={() => openPurchaseDetail(p)}
                     className="cursor-pointer"
                   >
                     <td className="py-3 px-4 font-bold font-mono" style={{ color: 'var(--cyan)' }}>{p.invoiceNo}</td>
@@ -538,7 +578,7 @@ export const PurchasesView: React.FC<Props> = ({
                         type="button"
                         onClick={(ev) => {
                           ev.stopPropagation();
-                          setDetailPurchase(p);
+                          openPurchaseDetail(p);
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer btn-glass"
                         style={{ color: 'var(--cyan)' }}
@@ -555,11 +595,11 @@ export const PurchasesView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Purchase Detail Modal matching PurchasesHistory.cs */}
+      {/* Solid Android Purchase Detail Modal with Qty Editing */}
       {detailPurchase && (
-        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setDetailPurchase(null)}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setDetailPurchase(null)}>
           <div
-            className="w-full max-w-2xl rounded-3xl p-6 border glass-modal space-y-4 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-2xl rounded-3xl p-6 border mobile-modal space-y-4 max-h-[90vh] overflow-y-auto"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -582,7 +622,7 @@ export const PurchasesView: React.FC<Props> = ({
                   <tr style={{ color: 'var(--text-muted)' }}>
                     <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الباركود', 'Barcode')}</th>
                     <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المنتج', 'Product')}</th>
-                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكمية', 'Quantity')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكمية (قابلة للتعديل)', 'Quantity (editable)')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -590,24 +630,43 @@ export const PurchasesView: React.FC<Props> = ({
                     <tr key={idx}>
                       <td className="py-2.5 px-3 font-mono">{item.barcode}</td>
                       <td className="py-2.5 px-3 font-medium">{item.name}</td>
-                      <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>
-                        {formatQty(item.quantity, catalog.get(item.barcode)?.isWeighed)}
+                      <td className="py-2.5 px-3">
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={editQtys[idx] ?? item.quantity}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setEditQtys((prev) => prev.map((q, j) => (j === idx ? (Number.isFinite(val) ? val : 0) : q)));
+                          }}
+                          className="w-24 rounded-lg px-2.5 py-1 text-xs font-extrabold tabular-nums glass-input outline-none"
+                          style={{ color: 'var(--gold)' }}
+                        />
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setDetailPurchase(null)} className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer btn-glass">
+                {tr(english, 'إغلاق', 'Close')}
+              </button>
+              <button type="button" disabled={submitting} onClick={savePurchaseQtyEdits} className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss disabled:opacity-50">
+                {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ تعديل الكميات', 'Save qty edits')}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Quick Add New Product Modal matching desktop ProductEditor */}
+      {/* Solid Android Quick Add New Product Modal */}
       {showAddProd && (
-        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
           <form
             onSubmit={saveNewProduct}
-            className="w-full max-w-md rounded-3xl p-6 border glass-modal space-y-3.5"
+            className="w-full max-w-md rounded-3xl p-6 border mobile-modal space-y-3.5"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >

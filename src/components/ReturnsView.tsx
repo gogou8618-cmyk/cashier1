@@ -588,9 +588,9 @@ export const ReturnsView: React.FC<Props> = ({
 
       {/* Return Detail Modal */}
       {detailReturn && (
-        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4" onClick={() => setDetailReturn(null)}>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setDetailReturn(null)}>
           <div
-            className="w-full max-w-xl rounded-3xl p-6 border glass-modal space-y-4"
+            className="w-full max-w-xl rounded-3xl p-6 border mobile-modal space-y-4"
             style={{ borderColor: 'color-mix(in srgb, var(--status-error) 45%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >

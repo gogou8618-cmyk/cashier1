@@ -67,8 +67,11 @@ export function canAccessRoute(role: string | undefined | null, route: string): 
   return CASHIER_ROUTES.has(route);
 }
 
-export function getDefaultRoute(role?: string | null): string {
-  return normalizeRole(role) === 'cashier' ? 'pos' : 'dashboard';
+export function getDefaultRoute(role?: string | null, platform: 'windows' | 'mobile' = 'windows'): string {
+  if (normalizeRole(role) === 'cashier') {
+    return platform === 'mobile' ? 'returns' : 'pos';
+  }
+  return 'dashboard';
 }
 
 export function canManageBranches(role?: string | null): boolean {

@@ -270,15 +270,29 @@ export const DesktopStockPanel: React.FC<{
             type="button"
             onClick={() => setLowStockOnly((v) => !v)}
             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
-              lowStockOnly
-                ? 'bg-rose-500/20 border-rose-400/70 text-rose-400 backdrop-blur-md'
-                : 'btn-glass'
+              lowStockOnly ? 'backdrop-blur-md' : 'btn-glass'
             }`}
+            style={
+              lowStockOnly
+                ? {
+                    backgroundColor: 'color-mix(in srgb, var(--status-error) 16%, transparent)',
+                    borderColor: 'var(--status-error)',
+                    color: 'var(--status-error)',
+                  }
+                : undefined
+            }
           >
-            <AlertTriangle className="w-4 h-4" style={{ color: '#F59E0B' }} />
+            <AlertTriangle className="w-4 h-4" style={{ color: 'var(--status-warning)' }} />
             <span>{tr(english, 'الأصناف التي وصلت لحد التنبيه فقط', 'Low stock alert items only')}</span>
             {alertCount > 0 && (
-              <span className="px-2 py-0.5 rounded-md border border-rose-500/60 bg-rose-500/15 text-rose-400 text-[11px] font-extrabold tabular-nums">
+              <span
+                className="px-2 py-0.5 rounded-md border text-[11px] font-extrabold tabular-nums"
+                style={{
+                  borderColor: 'color-mix(in srgb, var(--status-error) 60%, transparent)',
+                  backgroundColor: 'color-mix(in srgb, var(--status-error) 14%, transparent)',
+                  color: 'var(--status-error)',
+                }}
+              >
                 {alertCount}
               </span>
             )}
@@ -303,7 +317,7 @@ export const DesktopStockPanel: React.FC<{
         </div>
       </div>
 
-      {msg && <div className="text-xs font-bold" style={{ color: '#34D399' }}>{msg}</div>}
+      {msg && <div className="text-xs font-bold" style={{ color: 'var(--status-online)' }}>{msg}</div>}
 
       {/* DataGrid matching StockPage.xaml columns */}
       <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
@@ -326,12 +340,12 @@ export const DesktopStockPanel: React.FC<{
             filtered.map((r) => {
               const isLow = r.quantity <= r.minStock;
               return (
-                <div key={r.barcode} className="grid grid-cols-12 px-4 py-2.5 text-xs items-center hover:bg-white/[0.04] transition-colors">
+                <div key={r.barcode} className="grid grid-cols-12 px-4 py-2.5 text-xs items-center hover:bg-[var(--row-hover)] transition-colors">
                   <span className="col-span-2 font-mono truncate">{r.barcode}</span>
                   <span className="col-span-1 font-mono truncate" style={{ color: mutedColor }}>{r.sku || '—'}</span>
                   <span className="col-span-3 font-bold truncate">{r.name}</span>
                   <span className="col-span-2 truncate" style={{ color: mutedColor }}>{r.warehouseName}</span>
-                  <span className="col-span-1 font-extrabold tabular-nums" style={{ color: isLow ? '#FB7185' : '#34D399' }}>
+                  <span className="col-span-1 font-extrabold tabular-nums" style={{ color: isLow ? 'var(--status-error)' : 'var(--status-online)' }}>
                     {isLow ? `${r.quantity} (≤ ${r.minStock})` : r.quantity}
                   </span>
                   <span className="col-span-1 font-bold tabular-nums">{money(r.salePrice)}</span>
@@ -342,7 +356,7 @@ export const DesktopStockPanel: React.FC<{
                       className="p-1.5 rounded-lg cursor-pointer btn-glass"
                       title={tr(english, 'حركة الصنف', 'Movements')}
                     >
-                      <Clock className="w-4 h-4" style={{ color: '#A78BFA' }} />
+                      <Clock className="w-4 h-4" style={{ color: 'var(--cyan)' }} />
                     </button>
                   </div>
                   <div className="col-span-1 flex justify-center">
@@ -360,10 +374,10 @@ export const DesktopStockPanel: React.FC<{
                           isWeighed: r.isWeighed,
                         })
                       }
-                      className="p-1.5 rounded-lg cursor-pointer hover:bg-white/10"
+                      className="p-1.5 rounded-lg cursor-pointer hover:bg-[var(--row-hover)]"
                       title={tr(english, 'تعديل المنتج', 'Edit product')}
                     >
-                      <Pencil className="w-4 h-4" style={{ color: '#EAB949' }} />
+                      <Pencil className="w-4 h-4" style={{ color: 'var(--gold)' }} />
                     </button>
                   </div>
                 </div>
@@ -375,7 +389,7 @@ export const DesktopStockPanel: React.FC<{
 
       {/* StockReportDialog Modal */}
       {showStockReport && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setShowStockReport(false)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setShowStockReport(false)}>
           <div className="w-full max-w-3xl rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">{tr(english, 'تقارير المخزن', 'Stock reports')}</h3>
@@ -399,7 +413,7 @@ export const DesktopStockPanel: React.FC<{
                       <span className="col-span-3 font-mono">{r.barcode}</span>
                       <span className="col-span-4 font-bold truncate">{r.name}</span>
                       <span className="col-span-3 truncate" style={{ color: mutedColor }}>{r.warehouseName}</span>
-                      <span className="col-span-2 text-end font-bold tabular-nums" style={{ color: low ? '#FB7185' : '#34D399' }}>
+                      <span className="col-span-2 text-end font-bold tabular-nums" style={{ color: low ? 'var(--status-error)' : 'var(--status-online)' }}>
                         {low ? `${r.quantity} (≤ ${r.minStock})` : r.quantity}
                       </span>
                     </div>
@@ -418,7 +432,7 @@ export const DesktopStockPanel: React.FC<{
 
       {/* Item Movements Modal */}
       {movementsModal && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setMovementsModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setMovementsModal(null)}>
           <div className="w-full max-w-3xl rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div>
@@ -464,7 +478,7 @@ export const DesktopStockPanel: React.FC<{
 
       {/* ProductEditor Modal (Add / Edit) */}
       {editorModal && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setEditorModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setEditorModal(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">
               {editorModal.mode === 'add' ? tr(english, 'إضافة منتج جديد', 'Add new product') : tr(english, 'تعديل المنتج', 'Edit product')}
@@ -536,7 +550,7 @@ export const DesktopStockPanel: React.FC<{
                 <span className="font-semibold">{tr(english, 'يباع بالوزن (كجم)', 'Sold by weight (kg)')}</span>
               </label>
             </div>
-            {editorModal.error && <div className="text-xs font-bold text-rose-400">{editorModal.error}</div>}
+            {editorModal.error && <div className="text-xs font-bold" style={{ color: 'var(--status-error)' }}>{editorModal.error}</div>}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setEditorModal(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
                 {tr(english, 'إلغاء', 'Cancel')}
@@ -752,7 +766,7 @@ export const DesktopPurchasesPanel: React.FC<{
         </div>
       </div>
 
-      {msg && <div className="text-xs font-bold" style={{ color: '#5CE1F6' }}>{msg}</div>}
+      {msg && <div className="text-xs font-bold" style={{ color: 'var(--cyan)' }}>{msg}</div>}
 
       {/* Editable Current Purchase Items Grid */}
       <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
@@ -790,7 +804,8 @@ export const DesktopPurchasesPanel: React.FC<{
                   <button
                     type="button"
                     onClick={() => setRows((prev) => prev.filter((x) => x.barcode !== r.barcode))}
-                    className="cursor-pointer text-rose-400"
+                    className="cursor-pointer hover:opacity-80"
+                    style={{ color: 'var(--status-error)' }}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -837,7 +852,7 @@ export const DesktopPurchasesPanel: React.FC<{
                     }
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass"
                   >
-                    <Eye className="w-3.5 h-3.5" style={{ color: '#5CE1F6' }} />
+                    <Eye className="w-3.5 h-3.5" style={{ color: 'var(--cyan)' }} />
                     <span>{tr(english, 'عرض / تعديل', 'View / Edit')}</span>
                   </button>
                 </div>
@@ -849,7 +864,7 @@ export const DesktopPurchasesPanel: React.FC<{
 
       {/* Purchase History Edit/View Modal */}
       {histModal && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setHistModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setHistModal(null)}>
           <div className="w-full max-w-xl rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, 'فاتورة مشتريات', 'Purchase invoice')} — {histModal.entry.invoiceNo}</h3>
             <div className="text-xs" style={{ color: mutedColor }}>{histModal.entry.date}</div>
@@ -916,7 +931,7 @@ export const DesktopPurchasesPanel: React.FC<{
 
       {/* Quick Add Product modal from PurchasesPage */}
       {showAddProd && (
-        <div className="fixed inset-0 z-50 bg-black/10 flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, 'إضافة منتج جديد', 'Add new product')}</h3>
             <div className="space-y-2 text-xs">
@@ -934,7 +949,7 @@ export const DesktopPurchasesPanel: React.FC<{
                 />
                 <span className="font-semibold">{tr(english, 'يباع بالوزن (كجم)', 'Sold by weight (kg)')}</span>
               </label>
-              {newProd.error && <div className="text-xs font-bold text-rose-400">{newProd.error}</div>}
+              {newProd.error && <div className="text-xs font-bold" style={{ color: 'var(--status-error)' }}>{newProd.error}</div>}
             </div>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowAddProd(false)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">{tr(english, 'إلغاء', 'Cancel')}</button>
@@ -1126,7 +1141,7 @@ export const DesktopTransfersPanel: React.FC<{
         </button>
       </div>
 
-      {msg && <div className="text-xs font-bold" style={{ color: '#5CE1F6' }}>{msg}</div>}
+      {msg && <div className="text-xs font-bold" style={{ color: 'var(--cyan)' }}>{msg}</div>}
 
       <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
         <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
@@ -1145,7 +1160,7 @@ export const DesktopTransfersPanel: React.FC<{
               <span className="col-span-1 text-center font-bold tabular-nums">{t.qty}</span>
               <span className="col-span-2 truncate">{t.from}</span>
               <span className="col-span-2 truncate">{t.to}</span>
-              <span className="col-span-1 text-end font-semibold" style={{ color: '#34D399' }}>{t.status}</span>
+              <span className="col-span-1 text-end font-semibold" style={{ color: 'var(--status-online)' }}>{t.status}</span>
             </div>
           ))}
         </div>
@@ -1249,7 +1264,7 @@ export const DesktopShopPurchasePanel: React.FC<{
         <button type="button" onClick={save} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
           {tr(english, 'حفظ عملية شراء المنتج للمحل', 'Save shop purchase')}
         </button>
-        {msg && <div className="text-xs font-bold" style={{ color: '#EAB949' }}>{msg}</div>}
+        {msg && <div className="text-xs font-bold" style={{ color: 'var(--gold)' }}>{msg}</div>}
       </div>
 
       <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
@@ -1263,7 +1278,7 @@ export const DesktopShopPurchasePanel: React.FC<{
           {rows.map((r) => (
             <div key={r.id} className="grid grid-cols-12 px-4 py-2 text-xs">
               <span className="col-span-5 font-semibold truncate">{r.desc}</span>
-              <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: '#EAB949' }}>{money(r.amount)}</span>
+              <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.amount)}</span>
               <span className="col-span-2 truncate" style={{ color: mutedColor }}>{r.user}</span>
               <span className="col-span-3 text-end" style={{ color: mutedColor }}>{r.time}</span>
             </div>
@@ -1377,7 +1392,7 @@ export const DesktopTraderPaymentPanel: React.FC<{
         <button type="button" onClick={save} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
           {tr(english, 'حفظ دفعة التاجر', 'Save trader payment')}
         </button>
-        {msg && <div className="text-xs font-bold" style={{ color: '#EAB949' }}>{msg}</div>}
+        {msg && <div className="text-xs font-bold" style={{ color: 'var(--gold)' }}>{msg}</div>}
       </div>
 
       <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
@@ -1391,7 +1406,7 @@ export const DesktopTraderPaymentPanel: React.FC<{
           {rows.map((r) => (
             <div key={r.id} className="grid grid-cols-12 px-4 py-2 text-xs">
               <span className="col-span-5 font-semibold truncate">{r.desc}</span>
-              <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: '#EAB949' }}>{money(r.amount)}</span>
+              <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.amount)}</span>
               <span className="col-span-2 truncate" style={{ color: mutedColor }}>{r.user}</span>
               <span className="col-span-3 text-end" style={{ color: mutedColor }}>{r.time}</span>
             </div>

@@ -42,7 +42,7 @@ export const PWAInstallButton: React.FC<Props> = ({ english, compact = false }) 
 
       {showGuide && (
         <div
-          className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => setShowGuide(false)}
         >
           <div
