@@ -111,7 +111,7 @@ public partial class PosPage : Page
                 HistoryGrid.Columns[3].Header = TT("الإجمالي", "Total");
             }
         }
-        catch { }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
     }
 
     (Sale sale, List<CartLine> lines)? LoadSale(long id)

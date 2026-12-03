@@ -82,7 +82,7 @@ public partial class DashboardPage : Page
                 .Select((x, i) => new RecentInvoice((i + 1).ToString("000"), x.InvoiceNo, x.CreatedAt.ToString("yyyy-MM-dd"), x.Total.ToString("#,##0.##"))).ToList();
             RecentInvoices.ItemsSource = rows.Count > 0 ? rows : new List<RecentInvoice> { new("001", T("لا توجد فواتير", "No invoices"), "—", "0.00") };
         }
-        catch { RecentInvoices.ItemsSource = new[] { new RecentInvoice("001", T("لا توجد فواتير", "No invoices"), "—", "0.00") }; }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); RecentInvoices.ItemsSource = new[] { new RecentInvoice("001", T("لا توجد فواتير", "No invoices"), "—", "0.00") }; }
     }
 
     void LoadDashboard()
@@ -200,8 +200,9 @@ public partial class DashboardPage : Page
             ActivityList.ItemsSource = rowsAct.Count > 0 ? rowsAct : new List<ActivityRow> { new(T("جاهز للعمل", "Ready to work"), Fmt.Time12(DateTime.Now)) };
             LoadRecent();
         }
-        catch
+        catch (Exception ex)
         {
+            System.Diagnostics.Debug.WriteLine(ex);
             Sales.Text = "0.00"; Purchases.Text = "0.00"; Expenses.Text = "0.00"; Invoices.Text = "0"; Products.Text = "0"; Customers.Text = "0"; StockValue.Text = "0.00"; NetSales.Text = "0.00";
             TopProductsList.ItemsSource = new[] { new TopProduct("1", T("لا توجد بيانات بعد", "No data yet"), "0", 0) };
             RecentInvoices.ItemsSource = new[] { new RecentInvoice("001", T("لا توجد فواتير", "No invoices"), "—", "0.00") };
@@ -321,6 +322,6 @@ public partial class DashboardPage : Page
             var rows = q.ToList();
             return Enumerable.Range(1, days).Select(d => rows.Where(x => x.CreatedAt.Day == d).Sum(x => x.Total)).ToArray();
         }
-        catch { return new decimal[days]; }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); return new decimal[days]; }
     }
 }
