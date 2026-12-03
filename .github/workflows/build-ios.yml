@@ -26,47 +26,48 @@ jobs:
           npm run ios:sync
 
       - name: Inspect Xcode environment
+        working-directory: ios/App
         run: |
           xcodebuild -version
-          xcodebuild -project ios/App/App.xcodeproj -list
+          xcodebuild -project App.xcodeproj -list
 
-      - name: Resolve Swift packages and build unsigned iOS IPA
+      - name: Resolve Swift packages
+        working-directory: ios/App
         run: |
-          rm -rf ios/build ios/ipa "Cashier Gold.ipa"
-
+          rm -rf build ipa "../../Cashier Gold.ipa"
           xcodebuild \
-            -project ios/App/App.xcodeproj \
+            -project App.xcodeproj \
             -scheme App \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath ios/build \
-            -skipPackagePluginValidation \
-            -skipMacroValidation \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
             -resolvePackageDependencies
 
+      - name: Build unsigned iOS app and package IPA
+        working-directory: ios/App
+        run: |
           xcodebuild \
-            -project ios/App/App.xcodeproj \
+            -project App.xcodeproj \
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath ios/build \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
             -skipPackagePluginValidation \
             -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            EXPANDED_CODE_SIGN_IDENTITY="" \
             build
 
-          APP_PATH="ios/build/Build/Products/Release-iphoneos/App.app"
+          APP_PATH="$PWD/build/DerivedData/Build/Products/Release-iphoneos/App.app"
           if [ ! -d "$APP_PATH" ]; then
-            APP_PATH=$(find ios/build -name "App.app" -type d | head -n 1)
+            APP_PATH=$(find "$PWD/build" -name "App.app" -type d | head -n 1)
           fi
           test -n "$APP_PATH" && test -d "$APP_PATH"
 
-          mkdir -p ios/ipa/Payload
-          cp -R "$APP_PATH" ios/ipa/Payload/App.app
-          (cd ios/ipa && zip -qry "../../Cashier Gold.ipa" Payload)
+          mkdir -p "$PWD/ipa/Payload"
+          cp -R "$APP_PATH" "$PWD/ipa/Payload/App.app"
+          (cd "$PWD/ipa" && zip -qry "../../Cashier Gold.ipa" Payload)
+          ls -lh "../../Cashier Gold.ipa"
 
       - name: Upload Cashier Gold IPA
         uses: actions/upload-artifact@v4

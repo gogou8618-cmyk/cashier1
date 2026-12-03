@@ -68,6 +68,10 @@
  <SolidColorBrush x:Key="GlassFooterBrush" Color="#F0080D16"/>
  <SolidColorBrush x:Key="SearchBrush" Color="#DC0B1320"/>
  <SolidColorBrush x:Key="UserToolbarBrush" Color="#DC101B2E"/>
+ <SolidColorBrush x:Key="GlassModalBrush" Color="#940A111E"/>
+ <SolidColorBrush x:Key="GlassModalTextBrush" Color="#F4F7FB"/>
+ <SolidColorBrush x:Key="GlassModalMutedBrush" Color="#CBD5E1"/>
+ <SolidColorBrush x:Key="GlassModalInputBrush" Color="#8C070C16"/>
  <SolidColorBrush x:Key="DonutTrackBrush" Color="#223145"/>
  <SolidColorBrush x:Key="ChartBarBrush" Color="#5CE1F6"/>
  <LinearGradientBrush x:Key="KpiBlueGradient" StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#1B6FD8" Offset="0"/><GradientStop Color="#0A2F63" Offset="1"/></LinearGradientBrush>

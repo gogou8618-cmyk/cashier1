@@ -9,6 +9,15 @@
     <AssemblyName>CashierGold-Setup</AssemblyName>
     <RootNamespace>CashierGoldSetup</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\src\CashierGold.App\Assets\cashier-gold.ico</ApplicationIcon>
+    <Version>1.1.1</Version>
+    <AssemblyVersion>1.1.1.0</AssemblyVersion>
+    <FileVersion>1.1.1.0</FileVersion>
+    <Product>Cashier Gold Setup</Product>
+    <Company>Cashier Gold</Company>
+    <Authors>Abdulrahman</Authors>
+    <Description>Cashier Gold Windows Installer</Description>
+    <Copyright>Copyright © Cashier Gold</Copyright>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>

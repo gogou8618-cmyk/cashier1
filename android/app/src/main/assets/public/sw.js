@@ -87,7 +87,7 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "revision": "46e5d54bcdcdc5e725b48bcab4eb7fcb"
   }, {
     "url": "index.html",
-    "revision": "9c42e212c88095743f4192ce49be2670"
+    "revision": "6db8215d1fb5c7e380fedff1c00a787c"
   }, {
     "url": "cashier-gold-logo.png",
     "revision": "0ea48dfba5366a52703505ff775a20b4"
@@ -98,10 +98,22 @@ define(['./workbox-7e5eb42b'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-BBnX5xw4.js",
     "revision": null
   }, {
-    "url": "assets/index-GHkyecN0.js",
+    "url": "assets/index-BOGymyiR.css",
     "revision": null
   }, {
-    "url": "assets/index-D31o_UjT.css",
+    "url": "assets/index-B8gF3yNf.js",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_fe5f409a.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_d256013e.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_95fe1734.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/image_8ca7522f.png",
     "revision": null
   }, {
     "url": "assets/aistudio/image_455bf94a.png",

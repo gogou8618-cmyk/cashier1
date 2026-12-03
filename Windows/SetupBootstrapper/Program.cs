@@ -104,23 +104,18 @@ internal static class Program
             if (!File.Exists(exe)) throw new FileNotFoundException("CashierGold.App.exe was not installed.", exe);
 
             string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            string shortcut = Path.Combine(desktop, "Cashier Gold.lnk");
-            string ps = "$ws=New-Object -ComObject WScript.Shell;" +
-                        "$s=$ws.CreateShortcut('" + shortcut.Replace("'", "''") + "');" +
-                        "$s.TargetPath='" + exe.Replace("'", "''") + "';" +
-                        "$s.WorkingDirectory='" + installDir.Replace("'", "''") + "';" +
-                        "$s.IconLocation='" + Path.Combine(installDir, "cashier-gold.ico").Replace("'", "''") + ",0';" +
-                        "$s.Save();";
-            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(ps));
-            using (Process proc = Process.Start(new ProcessStartInfo
-            {
-                FileName = "powershell.exe", Arguments = "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + encoded,
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
-            })!)
-            {
-                proc.WaitForExit();
-                if (proc.ExitCode != 0) throw new InvalidOperationException("Could not create desktop shortcut: " + proc.StandardError.ReadToEnd());
-            }
+            string shortcutPath = Path.Combine(desktop, "Cashier Gold.lnk");
+            Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) throw new InvalidOperationException("WScript.Shell COM component is unavailable.");
+            object? shell = Activator.CreateInstance(shellType);
+            if (shell == null) throw new InvalidOperationException("Failed to initialize WScript.Shell.");
+            object? lnk = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { shortcutPath });
+            if (lnk == null) throw new InvalidOperationException("Failed to create desktop shortcut object.");
+            Type lnkType = lnk.GetType();
+            lnkType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { exe });
+            lnkType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { installDir });
+            lnkType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { Path.Combine(installDir, "cashier-gold.ico") + ",0" });
+            lnkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
 
             Process.Start(new ProcessStartInfo { FileName = exe, WorkingDirectory = installDir, UseShellExecute = true });
             return 0;

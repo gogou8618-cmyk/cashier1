@@ -25,8 +25,8 @@ public static class ThemeManager
         Set("AppBackground", dark ? "#060A12" : "#EDF2F7");
         Set("HeaderBrush", dark ? "#F2111B2E" : "#F2F8FAFC");
         SetGradient("CardBrush", dark
-            ? new[] { ("#ED131D30", 0d), ("#E60F1727", 0.50d), ("#F20A101C", 1d) }
-            : new[] { ("#F7FFFFFF", 0d), ("#EDF8FBFF", 0.52d), ("#E2E8F0F8", 1d) });
+            ? new[] { ("#C8131D30", 0d), ("#BE0F1727", 0.50d), ("#CC0A101C", 1d) }
+            : new[] { ("#E0FFFFFF", 0d), ("#D6F8FBFF", 0.52d), ("#CEE8F0F8", 1d) });
         SetGradient("CardGoldBrush", dark
             ? new[] { ("#F0121A2C", 0d), ("#E80E1423", 0.50d), ("#F5090D16", 1d) }
             : new[] { ("#F8FFFAEB", 0d), ("#EEF9EBC3", 0.55d), ("#F5FFFFFF", 1d) });
@@ -57,6 +57,12 @@ public static class ThemeManager
         Set("GlassToolbarBrush", dark ? "#DC0B121E" : "#EEF8FAFC");
         Set("SearchBrush", dark ? "#DC0B1320" : "#F5FFFFFF");
         Set("UserToolbarBrush", dark ? "#DC101B2E" : "#F5FFFFFF");
+
+        // Fixed dark smoked translucent glass for ALL messages & prompts (Dark + Light)
+        Set("GlassModalBrush", "#940A111E");
+        Set("GlassModalTextBrush", "#F4F7FB");
+        Set("GlassModalMutedBrush", "#CBD5E1");
+        Set("GlassModalInputBrush", "#8C070C16");
 
         // ---- interactive accent: crystal cyan & brushed gold ----
         Set("CyanBrush", dark ? "#5CE1F6" : "#088296");

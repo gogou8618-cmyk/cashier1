@@ -24,6 +24,15 @@ interface ReturnDraftLine {
   returnNow: string;
 }
 
+const roundQty = (n: number): number => Math.round((n + Number.EPSILON) * 1000) / 1000;
+
+const normalizeNumericInput = (raw: string): string =>
+  raw
+    .trim()
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٫،,]/g, '.');
+
 export const ReturnsView: React.FC<Props> = ({
   session,
   english,
@@ -67,8 +76,8 @@ export const ReturnsView: React.FC<Props> = ({
       setBranches(validBranches);
       const target = branchFilter || 'ALL';
       const [retRes, saleRes, prodRes] = await Promise.all([
-        fetchMobileOperationsCompat(client, validBranches, target, 'Return', { fromDate: fromDate || undefined, toDate: toDate || undefined, limit: 500 }),
-        fetchMobileOperationsCompat(client, validBranches, target, 'Sale', { fromDate: fromDate || undefined, toDate: toDate || undefined, limit: 500 }),
+        fetchMobileOperationsCompat(client, validBranches, target, 'Return', { limit: 1000 }),
+        fetchMobileOperationsCompat(client, validBranches, target, 'Sale', { limit: 1000 }),
         fetchMobileOperationsCompat(client, validBranches, target, 'Product', { limit: 1000 }),
       ]);
       setReturnEvents(retRes.events);
@@ -79,7 +88,7 @@ export const ReturnsView: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [client, branchFilter, fromDate, toDate, english]);
+  }, [client, branchFilter, english]);
 
   useEffect(() => {
     load();
@@ -101,10 +110,14 @@ export const ReturnsView: React.FC<Props> = ({
     return m;
   }, [productEvents]);
 
+  const allReturnsRaw = useMemo(() => returnEvents.map(parseSaleEvent), [returnEvents]);
+
   const parsedReturns = useMemo(() => {
-    return returnEvents
-      .map(parseSaleEvent)
+    return allReturnsRaw
       .filter((r) => {
+        const day = (r.createdAt || '').slice(0, 10);
+        if (fromDate && day && day < fromDate) return false;
+        if (toDate && day && day > toDate) return false;
         if (!search.trim()) return true;
         const q = search.trim().toLowerCase();
         return (
@@ -114,9 +127,7 @@ export const ReturnsView: React.FC<Props> = ({
           r.items.some((i) => i.name.toLowerCase().includes(q) || i.barcode.toLowerCase().includes(q))
         );
       });
-  }, [returnEvents, search]);
-
-  const allReturnsRaw = useMemo(() => returnEvents.map(parseSaleEvent), [returnEvents]);
+  }, [allReturnsRaw, fromDate, toDate, search]);
 
   const searchableSales = useMemo(() => {
     const q = invoiceSearch.trim().toLowerCase();
@@ -128,33 +139,58 @@ export const ReturnsView: React.FC<Props> = ({
   }, [saleEvents, invoiceSearch]);
 
   const summaryStats = useMemo(() => {
-    const grossSales = saleEvents.map(parseSaleEvent).filter((s) => !s.isReturn).reduce((acc, s) => acc + Math.abs(s.total), 0);
+    const grossSales = saleEvents
+      .map(parseSaleEvent)
+      .filter((s) => !s.isReturn)
+      .filter((s) => {
+        const day = (s.createdAt || '').slice(0, 10);
+        if (fromDate && day && day < fromDate) return false;
+        if (toDate && day && day > toDate) return false;
+        return true;
+      })
+      .reduce((acc, s) => acc + Math.abs(s.total), 0);
     const totalReturns = parsedReturns.reduce((acc, r) => acc + Math.abs(r.total), 0);
     const netAfterReturns = grossSales - totalReturns;
     return { grossSales, totalReturns, netAfterReturns, count: parsedReturns.length };
-  }, [saleEvents, parsedReturns]);
+  }, [saleEvents, parsedReturns, fromDate, toDate]);
 
   const selectSaleForReturn = (sale: ParsedSale) => {
     setError(null);
     setPendingConfirm(false);
     setSelectedSale(sale);
+    const targetInv = sale.invoiceNo.trim();
     const returnedByBarcode = new Map<string, number>();
     for (const r of allReturnsRaw) {
-      if (r.originalInvoiceNo === sale.invoiceNo && r.branchCode.toUpperCase() === sale.branchCode.toUpperCase()) {
+      if (r.originalInvoiceNo.trim() === targetInv && r.branchCode.toUpperCase() === sale.branchCode.toUpperCase()) {
         for (const it of r.items) {
-          returnedByBarcode.set(it.barcode, (returnedByBarcode.get(it.barcode) || 0) + Math.abs(it.quantity));
+          const bc = it.barcode.trim();
+          if (!bc) continue;
+          returnedByBarcode.set(bc, roundQty((returnedByBarcode.get(bc) || 0) + Math.abs(it.quantity)));
         }
       }
     }
-    const rows: ReturnDraftLine[] = sale.items
+
+    const soldByBarcode = new Map<string, { barcode: string; name: string; sold: number }>();
+    for (const it of sale.items) {
+      const bc = it.barcode.trim();
+      if (!bc || !(it.quantity > 0)) continue;
+      const cur = soldByBarcode.get(bc);
+      if (cur) {
+        cur.sold = roundQty(cur.sold + it.quantity);
+      } else {
+        soldByBarcode.set(bc, { barcode: bc, name: it.name || bc, sold: roundQty(it.quantity) });
+      }
+    }
+
+    const rows: ReturnDraftLine[] = [...soldByBarcode.values()]
       .map((it) => {
         const already = returnedByBarcode.get(it.barcode) || 0;
-        const remaining = Math.max(0, it.quantity - already);
+        const remaining = roundQty(Math.max(0, it.sold - already));
         return {
           barcode: it.barcode,
           name: it.name,
           isWeighed: weighedMap.get(it.barcode) || false,
-          sold: it.quantity,
+          sold: it.sold,
           returned: already,
           remaining,
           returnNow: '0',
@@ -171,9 +207,9 @@ export const ReturnsView: React.FC<Props> = ({
     if (!selectedSale) return null;
     const lines: Array<{ barcode: string; quantity: number }> = [];
     for (const row of draftLines) {
-      const text = (row.returnNow || '0').trim().replace('٫', '.').replace(',', '.');
+      const text = normalizeNumericInput(row.returnNow || '0');
       if (!text || text === '0') continue;
-      const qty = Number(text);
+      const qty = roundQty(Number(text));
       if (!Number.isFinite(qty) || qty <= 0) {
         setError(tr(english, `كمية غير صحيحة للصنف: ${row.name}`, `Invalid quantity for: ${row.name}`));
         return null;
@@ -192,7 +228,7 @@ export const ReturnsView: React.FC<Props> = ({
         setError(tr(english, `الكمية أكبر من المتاح للصنف: ${row.name}`, `Quantity exceeds available for: ${row.name}`));
         return null;
       }
-      lines.push({ barcode: row.barcode, quantity: qty });
+      lines.push({ barcode: row.barcode, quantity: roundQty(Math.min(qty, row.remaining)) });
     }
     if (lines.length === 0) {
       setError(tr(english, 'حدد كمية مرتجع على الأقل.', 'Specify at least one return quantity.'));

@@ -22,8 +22,21 @@ jobs:
 
       - name: Build Cashier Gold Windows Installer & Portable App
         shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          ./Windows/scripts/Build-CashierGold-Setup.ps1
+          $pfxTemp = Join-Path $env:RUNNER_TEMP "cashiergold-codesign.pfx"
+          if (![string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_BASE64)) {
+            [IO.File]::WriteAllBytes($pfxTemp, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64.Trim()))
+            $env:WINDOWS_CERT_PFX_PATH = $pfxTemp
+          }
+          try {
+            ./Windows/scripts/Build-CashierGold-Setup.ps1
+          }
+          finally {
+            if (Test-Path $pfxTemp) { Remove-Item $pfxTemp -Force -ErrorAction SilentlyContinue }
+          }
 
       - name: Upload Cashier Gold Windows Setup (.exe)
         uses: actions/upload-artifact@v4

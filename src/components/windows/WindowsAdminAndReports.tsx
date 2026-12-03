@@ -444,16 +444,20 @@ export const DesktopReportsPanel: React.FC<{
         {msg && <div className="text-xs font-bold" style={{ color: 'var(--status-error)' }}>{msg}</div>}
       </div>
 
-      {/* Printable Financial Summary Modal */}
+      {/* Printable Financial Summary Modal (dark smoked glass dialog) */}
       {printReportOpen && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setPrintReportOpen(false)}>
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 p-5 space-y-3 bg-white text-slate-900 shadow-2xl cg-print-target" onClick={(e) => e.stopPropagation()}>
-            <div className="text-center border-b border-slate-200 pb-3">
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setPrintReportOpen(false)}>
+          <div
+            className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal cg-print-target"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-center border-b pb-3" style={{ borderColor: 'var(--border)' }}>
               <div className="text-lg font-extrabold">{tr(english, 'تقرير المبيعات', 'Sales Report')}</div>
-              <div className="text-xs text-slate-500 mt-0.5">{fromDate} — {toDate}</div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>{fromDate} — {toDate}</div>
             </div>
             <div className="space-y-2 text-sm">
-              <div className="flex justify-between font-extrabold">
+              <div className="flex justify-between font-extrabold" style={{ color: 'var(--gold)' }}>
                 <span>{tr(english, 'إجمالي المبيعات', 'Total sales')}</span>
                 <span className="tabular-nums">{money(salesTotal)} {currSuffix}</span>
               </div>
@@ -466,8 +470,8 @@ export const DesktopReportsPanel: React.FC<{
                 <span className="font-bold tabular-nums">{money(averageInvoice)} {currSuffix}</span>
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 cg-no-print">
-              <button type="button" onClick={() => setPrintReportOpen(false)} className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">
+            <div className="flex justify-end gap-2 pt-3 border-t cg-no-print" style={{ borderColor: 'var(--border)' }}>
+              <button type="button" onClick={() => setPrintReportOpen(false)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer win-btn-slate">
                 {tr(english, 'إغلاق', 'Close')}
               </button>
               <button type="button" onClick={() => triggerCleanPrint()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
@@ -481,7 +485,7 @@ export const DesktopReportsPanel: React.FC<{
 
       {/* InventoryReportDialog Modal (matching InventoryReportDialog.cs 9 columns) */}
       {inventoryDialogRows && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setInventoryDialogRows(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setInventoryDialogRows(null)}>
           <div className="w-full max-w-5xl rounded-2xl border p-5 space-y-3 glass-modal cg-print-target" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -1065,7 +1069,7 @@ export const DesktopBranchesPanel: React.FC<{
 
       {/* Add Branch Modal */}
       {addModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setAddModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setAddModal(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, 'إضافة فرع جديد', 'Add new branch')}</h3>
             <div>
@@ -1111,7 +1115,7 @@ export const DesktopBranchesPanel: React.FC<{
 
       {/* Edit Branch Modal */}
       {editModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setEditModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setEditModal(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, `إعدادات الفرع ${editModal.code}`, `Branch Settings (${editModal.code})`)}</h3>
             <div>
@@ -1169,7 +1173,7 @@ export const DesktopBranchesPanel: React.FC<{
 
       {/* ShowKeyDialog Pairing Modal */}
       {keyDialog && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setKeyDialog(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setKeyDialog(null)}>
           <div className="w-full max-w-lg rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2">
               <Lock className="w-5 h-5" style={{ color: 'var(--gold)' }} />
@@ -1384,7 +1388,7 @@ export const DesktopUsersPanel: React.FC<{
 
       {/* Add/Edit User Modal matching UserEditor in UsersPage.xaml.cs */}
       {editor && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setEditor(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setEditor(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">
               {editor.mode === 'add' ? tr(english, 'إضافة مستخدم', 'Add User') : tr(english, 'تعديل مستخدم', 'Edit User')}
@@ -1485,7 +1489,7 @@ export const DesktopUsersPanel: React.FC<{
 
       {/* Delete Confirm */}
       {deleteConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setDeleteConfirm(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setDeleteConfirm(null)}>
           <div className="w-full max-w-sm rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-bold">{tr(english, `حذف المستخدم ${deleteConfirm.username}؟`, `Delete user ${deleteConfirm.username}?`)}</div>
             <div className="flex justify-end gap-2">
@@ -2066,7 +2070,7 @@ export const DesktopSettingsPanel: React.FC<{
       </div>
 
       {resetReceiptConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setResetReceiptConfirm(false)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setResetReceiptConfirm(false)}>
           <div className="w-full max-w-sm rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="text-sm font-bold">{tr(english, 'هل أنت متأكد من إرجاع إعدادات الرسيت الافتراضية؟', 'Reset receipt settings to defaults?')}</div>
             <div className="flex justify-end gap-2">

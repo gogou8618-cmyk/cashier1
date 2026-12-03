@@ -47,10 +47,27 @@ Write-Host "Infrastructure source is compiled directly into CashierGold.App; no 
 dotnet publish $project -c Release -r win-x64 --self-contained true -p:BuildProjectReferences=true -p:PublishSingleFile=false -p:PublishTrimmed=false -p:PublishReadyToRun=false -o $defaultPublish
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+function Invoke-CodeSign {
+    param([string]$TargetPath)
+    $pfxPath = $env:WINDOWS_CERT_PFX_PATH
+    if ([string]::IsNullOrWhiteSpace($pfxPath) -or !(Test-Path $pfxPath)) { return }
+    $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if ($null -eq $signtool) { throw "signtool.exe was not found under Windows Kits 10." }
+    $signArgs = @("sign", "/fd", "SHA256", "/tr", "http://timestamp.digicert.com", "/td", "SHA256", "/f", $pfxPath)
+    if (![string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)) {
+        $signArgs += @("/p", $env:WINDOWS_CERT_PASSWORD)
+    }
+    $signArgs += $TargetPath
+    & $signtool.FullName @signArgs
+    if ($LASTEXITCODE -ne 0) { throw "Code signing failed for $TargetPath" }
+}
+
 if (!(Test-Path $defaultPublish)) { throw "Default publish folder was not created: $defaultPublish" }
 Copy-Item (Join-Path $defaultPublish "*") $out -Recurse -Force
 if (!(Test-Path $exe)) { throw "CashierGold.App.exe was not created." }
 Copy-Item (Join-Path $root "src\CashierGold.App\Assets\cashier-gold.ico") (Join-Path $out "cashier-gold.ico") -Force
+Invoke-CodeSign -TargetPath $exe
 Write-Host "PUBLISH SUCCESS" -ForegroundColor Green
 
 Compress-Archive -Path (Join-Path $out "*") -DestinationPath $payload -CompressionLevel Optimal -Force
@@ -65,6 +82,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $builtSetup = Join-Path $setupPublish "CashierGold-Setup.exe"
 if (!(Test-Path $builtSetup)) { throw "Standalone Setup.exe was not created." }
 Copy-Item $builtSetup $setup -Force
+Invoke-CodeSign -TargetPath $setup
 Write-Host ""
 Write-Host "SETUP SUCCESS" -ForegroundColor Green
 Write-Host $setup -ForegroundColor Green

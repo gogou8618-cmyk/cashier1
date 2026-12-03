@@ -17,7 +17,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { createClient } from '../../api';
+import { ApiError, createClient } from '../../api';
 import { tr } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
@@ -844,7 +844,7 @@ export const DesktopPosPanel: React.FC<{
 
       {/* Row 2: Main Split (Right: Input Bar + AddedItemsGrid | Left: Current Invoice + Paid/Remaining + Pay buttons) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-        <div className="lg:col-span-7 rounded-2xl border p-4 flex flex-col gap-3 glass-card">
+        <div className="lg:col-span-7 rounded-2xl border p-4 flex flex-col gap-3 glass-card relative z-20">
           <div className="grid grid-cols-12 gap-2 relative">
             <div className="col-span-7 relative">
               <input
@@ -1053,7 +1053,7 @@ export const DesktopPosPanel: React.FC<{
           )}
 
           <div>
-            <div className="text-2xl font-extrabold tabular-nums" style={{ color: darkTheme ? '#F7D378' : '#B07D19' }}>
+            <div className="text-2xl font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>
               {tr(english, `الإجمالي: ${money(totalAmount)} ج.م`, `Total: ${money(totalAmount)} EGP`)}
             </div>
 
@@ -1181,7 +1181,7 @@ export const DesktopPosPanel: React.FC<{
       {/* Windows MessageBox Modal */}
       {boxModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4"
           onClick={() => {
             if (!boxModal.dismissDisabled) setBoxModal(null);
           }}
@@ -1240,7 +1240,7 @@ export const DesktopPosPanel: React.FC<{
 
       {/* Edit Quantity Modal (AddedItemsGrid_MouseDoubleClick parity) */}
       {editQtyModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setEditQtyModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setEditQtyModal(null)}>
           <div
             className="w-full max-w-sm rounded-2xl border p-5 space-y-3 glass-modal"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }}
@@ -1306,7 +1306,7 @@ export const DesktopPosPanel: React.FC<{
 
       {/* View Invoice Details Modal (ViewSale_Click parity) */}
       {viewSaleModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setViewSaleModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setViewSaleModal(null)}>
           <div
             className="w-full max-w-xl rounded-2xl border p-5 space-y-4 glass-modal"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }}
@@ -1380,109 +1380,126 @@ export const DesktopPosPanel: React.FC<{
         </div>
       )}
 
-      {/* Print Receipt Preview Modal (using saved Receipt Settings from SettingsPage) */}
+      {/* Print Receipt Preview Modal (dark smoked glass frame + thermal paper preview inside) */}
       {printSaleModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setPrintSaleModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setPrintSaleModal(null)}>
           <div
-            className="w-full rounded-2xl border p-5 space-y-3 bg-white text-slate-900 shadow-2xl cg-print-target"
-            style={{
-              maxWidth: `${Math.max(240, Math.round((receiptCfg.paperWidthMm || 80) * 4))}px`,
-              borderColor: '#EAB949',
-              fontSize: `${receiptCfg.fontSize}px`,
-            }}
+            className="w-full max-w-md rounded-2xl border p-4 space-y-3 glass-modal"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 58%, var(--border))' }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="text-center border-b border-dashed border-slate-300 pb-3 space-y-1">
-              {receiptCfg.showLogo && (
-                <img src={receiptCfg.logoDataUrl || '/cashier-gold-logo.png'} alt="Logo" className="w-14 h-14 mx-auto object-contain" />
-              )}
-              <div className="font-extrabold" style={{ fontSize: `${receiptCfg.headerFontSize}px` }}>
-                {receiptCfg.storeName || 'Cashier Gold'}
+            <div className="flex items-center justify-between cg-no-print">
+              <div className="flex items-center gap-2">
+                <Printer className="w-4 h-4" style={{ color: 'var(--gold)' }} />
+                <span className="text-sm font-bold">{tr(english, 'معاينة طباعة الإيصال', 'Receipt Print Preview')}</span>
               </div>
-              {receiptCfg.receiptTitle && <div className="font-bold text-slate-700">{receiptCfg.receiptTitle}</div>}
-              {receiptCfg.receiptSubtitle && <div className="text-xs text-slate-500">{receiptCfg.receiptSubtitle}</div>}
-              {receiptCfg.showStoreInfo && (receiptCfg.storeAddress || receiptCfg.storePhone) && (
-                <div className="text-[11px] text-slate-500">
-                  {receiptCfg.storeAddress} {receiptCfg.storePhone}
-                </div>
-              )}
-              {receiptCfg.headerNote && <div className="text-xs text-slate-600">{receiptCfg.headerNote}</div>}
+              <button type="button" onClick={() => setPrintSaleModal(null)} className="cursor-pointer opacity-80 hover:opacity-100">
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <div className="text-xs space-y-1 border-b border-dashed border-slate-300 pb-2">
-              {receiptCfg.showInvoiceNumber && (
-                <div className="flex justify-between">
-                  <span>{receiptCfg.invoiceNumberLabel}</span>
-                  <span className="font-mono font-bold">{printSaleModal.invoiceNo}</span>
+            <div className="max-h-[68vh] overflow-y-auto flex justify-center rounded-xl p-2 glass-inset">
+              <div
+                className="w-full rounded-xl border p-4 space-y-3 bg-white text-slate-900 shadow-lg cg-print-target"
+                style={{
+                  maxWidth: `${Math.max(240, Math.round((receiptCfg.paperWidthMm || 80) * 4))}px`,
+                  borderColor: '#EAB949',
+                  fontSize: `${receiptCfg.fontSize}px`,
+                }}
+              >
+                <div className="text-center border-b border-dashed border-slate-300 pb-3 space-y-1">
+                  {receiptCfg.showLogo && (
+                    <img src={receiptCfg.logoDataUrl || '/cashier-gold-logo.png'} alt="Logo" className="w-14 h-14 mx-auto object-contain" />
+                  )}
+                  <div className="font-extrabold" style={{ fontSize: `${receiptCfg.headerFontSize}px` }}>
+                    {receiptCfg.storeName || 'Cashier Gold'}
+                  </div>
+                  {receiptCfg.receiptTitle && <div className="font-bold text-slate-700">{receiptCfg.receiptTitle}</div>}
+                  {receiptCfg.receiptSubtitle && <div className="text-xs text-slate-500">{receiptCfg.receiptSubtitle}</div>}
+                  {receiptCfg.showStoreInfo && (receiptCfg.storeAddress || receiptCfg.storePhone) && (
+                    <div className="text-[11px] text-slate-500">
+                      {receiptCfg.storeAddress} {receiptCfg.storePhone}
+                    </div>
+                  )}
+                  {receiptCfg.headerNote && <div className="text-xs text-slate-600">{receiptCfg.headerNote}</div>}
                 </div>
-              )}
-              {receiptCfg.showDateTime && (
-                <div className="flex justify-between">
-                  <span>{receiptCfg.dateTimeLabel}</span>
-                  <span>{printSaleModal.time}</span>
-                </div>
-              )}
-              {receiptCfg.showUser && (
-                <div className="flex justify-between">
-                  <span>{receiptCfg.userLabel}</span>
-                  <span>{printSaleModal.cashier}</span>
-                </div>
-              )}
-              {receiptCfg.showPaymentMethod && (
-                <div className="flex justify-between">
-                  <span>{receiptCfg.paymentLabel}</span>
-                  <span className="font-bold">{printSaleModal.method}</span>
-                </div>
-              )}
-            </div>
 
-            <div className="text-xs space-y-1.5 border-b border-dashed border-slate-300 pb-3">
-              <div className="flex justify-between font-bold text-slate-700">
-                <span>{receiptCfg.itemLabel}</span>
-                <span>{receiptCfg.lineTotalLabel}</span>
-              </div>
-              {printSaleModal.items.map((it, idx) => (
-                <div key={idx} className="flex justify-between gap-2">
-                  <span className="truncate">
-                    {receiptCfg.showItemNumber ? `${idx + 1}. ` : ''}{it.name}
-                    {receiptCfg.showQuantity ? ` × ${it.quantity}` : ''}
-                    {receiptCfg.showUnitPrice ? ` (${money(it.unitPrice)})` : ''}
-                  </span>
-                  {receiptCfg.showLineTotal && <span className="font-bold tabular-nums shrink-0">{money(it.total)}</span>}
+                <div className="text-xs space-y-1 border-b border-dashed border-slate-300 pb-2">
+                  {receiptCfg.showInvoiceNumber && (
+                    <div className="flex justify-between">
+                      <span>{receiptCfg.invoiceNumberLabel}</span>
+                      <span className="font-mono font-bold">{printSaleModal.invoiceNo}</span>
+                    </div>
+                  )}
+                  {receiptCfg.showDateTime && (
+                    <div className="flex justify-between">
+                      <span>{receiptCfg.dateTimeLabel}</span>
+                      <span>{printSaleModal.time}</span>
+                    </div>
+                  )}
+                  {receiptCfg.showUser && (
+                    <div className="flex justify-between">
+                      <span>{receiptCfg.userLabel}</span>
+                      <span>{printSaleModal.cashier}</span>
+                    </div>
+                  )}
+                  {receiptCfg.showPaymentMethod && (
+                    <div className="flex justify-between">
+                      <span>{receiptCfg.paymentLabel}</span>
+                      <span className="font-bold">{printSaleModal.method}</span>
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
 
-            {receiptCfg.showTotal && (
-              <div className="flex justify-between text-base font-extrabold border border-slate-900 rounded px-3 py-1.5">
-                <span>{receiptCfg.totalLabel}</span>
-                <span className="tabular-nums">{money(printSaleModal.total)} {receiptCfg.currency}</span>
-              </div>
-            )}
-
-            {receiptCfg.showPaidAmount && printSaleModal.paidAmount !== undefined && (
-              <div className="text-xs space-y-1">
-                <div className="flex justify-between">
-                  <span>{receiptCfg.paidLabel}</span>
-                  <span className="font-bold">{money(printSaleModal.paidAmount)} {receiptCfg.currency}</span>
+                <div className="text-xs space-y-1.5 border-b border-dashed border-slate-300 pb-3">
+                  <div className="flex justify-between font-bold text-slate-700">
+                    <span>{receiptCfg.itemLabel}</span>
+                    <span>{receiptCfg.lineTotalLabel}</span>
+                  </div>
+                  {printSaleModal.items.map((it, idx) => (
+                    <div key={idx} className="flex justify-between gap-2">
+                      <span className="truncate">
+                        {receiptCfg.showItemNumber ? `${idx + 1}. ` : ''}{it.name}
+                        {receiptCfg.showQuantity ? ` × ${it.quantity}` : ''}
+                        {receiptCfg.showUnitPrice ? ` (${money(it.unitPrice)})` : ''}
+                      </span>
+                      {receiptCfg.showLineTotal && <span className="font-bold tabular-nums shrink-0">{money(it.total)}</span>}
+                    </div>
+                  ))}
                 </div>
-                {receiptCfg.showChange && (
-                  <div className="flex justify-between">
-                    <span>{receiptCfg.changeLabel}</span>
-                    <span className="font-bold">{money(Math.abs(printSaleModal.paidAmount - printSaleModal.total))} {receiptCfg.currency}</span>
+
+                {receiptCfg.showTotal && (
+                  <div className="flex justify-between text-base font-extrabold border border-slate-900 rounded px-3 py-1.5">
+                    <span>{receiptCfg.totalLabel}</span>
+                    <span className="tabular-nums">{money(printSaleModal.total)} {receiptCfg.currency}</span>
                   </div>
                 )}
+
+                {receiptCfg.showPaidAmount && printSaleModal.paidAmount !== undefined && (
+                  <div className="text-xs space-y-1">
+                    <div className="flex justify-between">
+                      <span>{receiptCfg.paidLabel}</span>
+                      <span className="font-bold">{money(printSaleModal.paidAmount)} {receiptCfg.currency}</span>
+                    </div>
+                    {receiptCfg.showChange && (
+                      <div className="flex justify-between">
+                        <span>{receiptCfg.changeLabel}</span>
+                        <span className="font-bold">{money(Math.abs(printSaleModal.paidAmount - printSaleModal.total))} {receiptCfg.currency}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {receiptCfg.footerNote && <div className="text-center text-xs text-slate-600">{receiptCfg.footerNote}</div>}
+                <div className="text-center text-[11px] font-bold text-amber-700">Design by Abdulrahman</div>
               </div>
-            )}
+            </div>
 
-            {receiptCfg.footerNote && <div className="text-center text-xs text-slate-600">{receiptCfg.footerNote}</div>}
-            <div className="text-center text-[11px] font-bold text-amber-700">Design by Abdulrahman</div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 cg-no-print">
+            <div className="flex items-center justify-end gap-2 pt-1 cg-no-print">
               <button
                 type="button"
                 onClick={() => setPrintSaleModal(null)}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer win-btn-slate"
               >
                 {tr(english, 'إغلاق', 'Close')}
               </button>
@@ -1693,7 +1710,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
         const maxBar = Math.max(1, prevCash, actualCash);
 
         return (
-          <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setActiveReport(null)}>
+          <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setActiveReport(null)}>
             <div
               className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border p-5 space-y-3 glass-modal cg-print-target"
               style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }}
@@ -1809,11 +1826,14 @@ export const DesktopReturnsPanel: React.FC<{
         const returnedByInvoice = new Map<string, Map<string, number>>();
         for (const ev of ops.events) {
           if (ev.entityType !== 'Return') continue;
-          const invRef = getStr(ev.payload, 'OriginalInvoiceNo', 'originalInvoiceNo', 'InvoiceNo', 'invoiceNo');
+          const invRef = getStr(ev.payload, 'OriginalInvoiceNo', 'originalInvoiceNo', 'InvoiceNo', 'invoiceNo').trim();
+          if (!invRef) continue;
           if (!returnedByInvoice.has(invRef)) returnedByInvoice.set(invRef, new Map());
           const inner = returnedByInvoice.get(invRef)!;
           for (const it of extractItems(ev.payload)) {
-            inner.set(it.barcode, (inner.get(it.barcode) ?? 0) + it.quantity);
+            const bc = it.barcode.trim();
+            if (!bc) continue;
+            inner.set(bc, Math.round(((inner.get(bc) ?? 0) + Math.abs(it.quantity) + Number.EPSILON) * 1000) / 1000);
           }
         }
 
@@ -1823,10 +1843,26 @@ export const DesktopReturnsPanel: React.FC<{
           if (ev.entityType !== 'Sale') continue;
           const s = (ev.payload.Sale ?? ev.payload.sale ?? ev.payload) as Record<string, unknown>;
           if (Boolean(s.IsReturn ?? s.isReturn)) continue;
-          const invNo = getStr(s, 'InvoiceNo', 'invoiceNo') || ev.eventId.slice(0, 8);
+          const invNo = (getStr(s, 'InvoiceNo', 'invoiceNo') || ev.eventId.slice(0, 8)).trim();
           if (q && !invNo.toLowerCase().includes(q)) continue;
           const retMap = returnedByInvoice.get(invNo);
-          const rawItems = extractItems(ev.payload);
+          const merged = new Map<string, { barcode: string; name: string; soldQty: number; returnedQty: number; unitPrice: number }>();
+          for (const it of extractItems(ev.payload)) {
+            const bc = it.barcode.trim();
+            if (!bc || !(it.quantity > 0)) continue;
+            const prev = merged.get(bc);
+            if (prev) {
+              prev.soldQty = Math.round((prev.soldQty + it.quantity + Number.EPSILON) * 1000) / 1000;
+            } else {
+              merged.set(bc, {
+                barcode: bc,
+                name: it.name,
+                soldQty: Math.round((it.quantity + Number.EPSILON) * 1000) / 1000,
+                returnedQty: retMap?.get(bc) ?? 0,
+                unitPrice: it.unitPrice,
+              });
+            }
+          }
           const mRaw = getStr(s, 'PaymentMethod', 'paymentMethod') || 'Cash';
           rows.push({
             eventId: ev.eventId,
@@ -1834,13 +1870,7 @@ export const DesktopReturnsPanel: React.FC<{
             dateText: formatDateTime12(ev.createdAt || getStr(s, 'CreatedAt', 'createdAt'), english),
             total: getNum(s, 'Total', 'total'),
             paymentLabel: mRaw.toLowerCase() === 'card' ? tr(english, 'بطاقة', 'Card') : tr(english, 'نقدي', 'Cash'),
-            items: rawItems.map((it) => ({
-              barcode: it.barcode,
-              name: it.name,
-              soldQty: it.quantity,
-              returnedQty: retMap?.get(it.barcode) ?? 0,
-              unitPrice: it.unitPrice,
-            })),
+            items: [...merged.values()],
           });
         }
         setSales(rows.slice(0, 200));
@@ -1860,7 +1890,7 @@ export const DesktopReturnsPanel: React.FC<{
     const init: Record<string, string> = {};
     for (const it of r.items) init[it.barcode] = '0';
     setReturnQtys(init);
-    const anyLeft = r.items.some((it) => it.soldQty - it.returnedQty > 0);
+    const anyLeft = r.items.some((it) => it.soldQty - it.returnedQty > 1e-6);
     setStatusMsg(anyLeft ? '' : tr(english, 'كل أصناف هذه الفاتورة مرتجعة بالكامل.', 'All items on this invoice are already returned.'));
   };
 
@@ -1868,19 +1898,21 @@ export const DesktopReturnsPanel: React.FC<{
     if (!selectedSale) return;
     const picked: Array<{ barcode: string; name: string; qty: number; unitPrice: number }> = [];
     for (const it of selectedSale.items) {
-      const rem = it.soldQty - it.returnedQty;
+      const rem = Math.round((Math.max(0, it.soldQty - it.returnedQty) + Number.EPSILON) * 1000) / 1000;
       if (rem <= 0) continue;
       const rawQty = (returnQtys[it.barcode] || '0')
         .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
         .replace(/[٫،,]/g, '.');
-      const val = parseFloat(rawQty) || 0;
+      const val = Math.round(((parseFloat(rawQty) || 0) + Number.EPSILON) * 1000) / 1000;
       if (val <= 0) continue;
-      if (val > rem) {
+      if (val > rem + 1e-6) {
         setStatusMsg(tr(english, `الكمية أكبر من المتاح للصنف: ${it.name}`, `Quantity exceeds available for: ${it.name}`));
         setConfirmOpen(false);
         return;
       }
-      picked.push({ barcode: it.barcode, name: it.name, qty: val, unitPrice: it.unitPrice });
+      const clampedQty = Math.round((Math.min(val, rem) + Number.EPSILON) * 1000) / 1000;
+      picked.push({ barcode: it.barcode, name: it.name, qty: clampedQty, unitPrice: it.unitPrice });
     }
     if (picked.length === 0) {
       setStatusMsg(tr(english, 'حدد كمية مرتجع على الأقل.', 'Specify at least one return quantity.'));
@@ -1889,28 +1921,44 @@ export const DesktopReturnsPanel: React.FC<{
     }
 
     try {
-      const retNo = `RET-${Date.now().toString().slice(-5)}`;
-      const tot = picked.reduce((acc, p) => acc + p.qty * p.unitPrice, 0);
-      await client.createMobileOperation({
-        requestId: crypto.randomUUID(),
-        branchCode: selectedBranch || 'MAIN',
-        entityType: 'Return',
-        operation: 'Create',
-        payload: {
-          InvoiceNo: selectedSale.invoiceNo,
-          OriginalInvoiceNo: selectedSale.invoiceNo,
-          ReturnNo: retNo,
-          Total: tot,
-          CreatedAt: new Date().toISOString(),
-          Items: picked.map((p) => ({
-            Barcode: p.barcode,
-            Name: p.name,
-            Quantity: p.qty,
-            UnitPrice: p.unitPrice,
-            Total: p.qty * p.unitPrice,
-          })),
-        },
-      });
+      const reqId = crypto.randomUUID();
+      const targetBranch = selectedBranch || 'MAIN';
+      let retNo = '';
+      try {
+        const res = await client.createMobileReturn({
+          requestId: reqId,
+          branchCode: targetBranch,
+          originalInvoiceNo: selectedSale.invoiceNo,
+          items: picked.map((p) => ({ barcode: p.barcode, quantity: p.qty })),
+        });
+        retNo = res.invoiceNo || `RET-${Date.now().toString().slice(-5)}`;
+      } catch (apiErr) {
+        if (!(apiErr instanceof ApiError && (apiErr.status === 404 || apiErr.status === 405))) {
+          throw apiErr;
+        }
+        retNo = `RET-${Date.now().toString().slice(-5)}`;
+        const tot = picked.reduce((acc, p) => acc + p.qty * p.unitPrice, 0);
+        await client.createMobileOperation({
+          requestId: reqId,
+          branchCode: targetBranch,
+          entityType: 'Return',
+          operation: 'Create',
+          payload: {
+            InvoiceNo: selectedSale.invoiceNo,
+            OriginalInvoiceNo: selectedSale.invoiceNo,
+            ReturnNo: retNo,
+            Total: tot,
+            CreatedAt: new Date().toISOString(),
+            Items: picked.map((p) => ({
+              Barcode: p.barcode,
+              Name: p.name,
+              Quantity: p.qty,
+              UnitPrice: p.unitPrice,
+              Total: p.qty * p.unitPrice,
+            })),
+          },
+        });
+      }
       setStatusMsg(tr(english, `تم تنفيذ المرتجع بنجاح. رقم مستند المرتجع: ${retNo}`, `Return completed. Reference: ${retNo}`));
       setSelectedSale(null);
       setConfirmOpen(false);
@@ -2056,7 +2104,7 @@ export const DesktopReturnsPanel: React.FC<{
       {statusMsg && <div className="text-xs font-bold" style={{ color: 'var(--cyan)' }}>{statusMsg}</div>}
 
       {confirmOpen && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setConfirmOpen(false)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setConfirmOpen(false)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-base font-bold" style={{ color: 'var(--gold)' }}>Cashier Gold</h3>
             <p className="text-sm">

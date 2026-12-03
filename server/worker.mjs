@@ -554,6 +554,17 @@ async function handleMobileOperations(req, url, env, auth) {
   return { status: 201, body: { accepted: true, eventId, entityType: type, branchCode: branch } };
 }
 
+const roundReturnQty = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
+async function ensureMobileReturnBalancesTable(env) {
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS mobile_return_balances (" +
+    "company_code TEXT NOT NULL, branch_code TEXT NOT NULL, invoice_no TEXT NOT NULL, barcode TEXT NOT NULL, " +
+    "sold_quantity REAL NOT NULL CHECK(sold_quantity>=0), " +
+    "returned_quantity REAL NOT NULL DEFAULT 0 CHECK(returned_quantity>=0 AND returned_quantity<=sold_quantity), " +
+    "PRIMARY KEY(company_code,branch_code,invoice_no,barcode))"
+  ).run();
+}
+
 async function handleMobileReturn(req, env, auth) {
   if (!auth.viaUserToken || !ALLOWED_USER_ROLES.has(auth.userRole)) return { status: 403, body: { error: "تنفيذ المرتجع يتطلب تسجيل دخول مستخدم" } };
   const b = await req.json().catch(() => ({})), branch = await mobileBranch(env, auth, b.branchCode);
@@ -562,34 +573,121 @@ async function handleMobileReturn(req, env, auth) {
   const eventId = auth.companyCode + ":MOBILE_RETURN:" + requestId;
   const duplicate = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
   if (duplicate) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
-  const sales = await env.DB.prepare("SELECT event_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Sale' AND operation='Create' AND held=0 ORDER BY id DESC LIMIT 5000").bind(auth.companyCode, branch).all();
-  let saleRow = null, original = null, sold = new Map();
+
+  const sales = await env.DB.prepare("SELECT event_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Sale' AND operation='Create' AND held=0 ORDER BY id DESC LIMIT 10000").bind(auth.companyCode, branch).all();
+  let saleRow = null, original = null, saleItems = [], sold = new Map();
   for (const row of (sales.results || [])) {
     const p = eventPayload(row.payload), sale = p.Sale || p.sale || p;
-    if (String(sale.InvoiceNo || sale.invoiceNo || "") !== originalInvoiceNo) continue;
-    saleRow = row; original = { ...sale, CreatedAt: sale.CreatedAt || row.created_at };
-    for (const item of (Array.isArray(p.Items) ? p.Items : [])) { const barcode=String(item.Barcode || "").trim(); if(barcode) sold.set(barcode,(sold.get(barcode)||0)+Number(item.Quantity||0)); }
+    const invNo = String(sale.InvoiceNo ?? sale.invoiceNo ?? sale.InvoiceNumber ?? sale.invoiceNumber ?? p.InvoiceNo ?? p.invoiceNo ?? row.event_id ?? "").trim();
+    if (invNo !== originalInvoiceNo) continue;
+    saleRow = row;
+    original = { ...sale, CreatedAt: sale.CreatedAt || sale.createdAt || row.created_at };
+    saleItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
+    for (const item of saleItems) {
+      const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
+      const qty = Number(item.Quantity ?? item.quantity ?? 0);
+      if (barcode && Number.isFinite(qty) && qty > 0) sold.set(barcode, roundReturnQty((sold.get(barcode) || 0) + qty));
+    }
     break;
   }
   if (!saleRow || !original || !sold.size) return { status: 404, body: { error: "فاتورة البيع الأصلية غير موجودة" } };
-  const returnedEvents = await env.DB.prepare("SELECT payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 LIMIT 5000").bind(auth.companyCode, branch).all();
+
+  await ensureMobileReturnBalancesTable(env);
+
+  const returnedEvents = await env.DB.prepare("SELECT payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 ORDER BY id DESC LIMIT 10000").bind(auth.companyCode, branch).all();
   const returned = new Map();
-  for (const row of (returnedEvents.results || [])) { const p=eventPayload(row.payload); if(String(p.OriginalInvoiceNo||"")!==originalInvoiceNo) continue; for(const item of (Array.isArray(p.Items)?p.Items:[])){const barcode=String(item.Barcode||"").trim();if(barcode)returned.set(barcode,(returned.get(barcode)||0)+Number(item.Quantity||0));} }
-  const seen = new Set(), lines=[];
-  for (const item of b.items) { const barcode=String(item.barcode||item.Barcode||"").trim(), quantity=Number(item.quantity??item.Quantity); if(!barcode||!Number.isFinite(quantity)||quantity<=0||seen.has(barcode)) return { status:400, body:{error:"باركود أو كمية المرتجع غير صالحة"} }; seen.add(barcode); const remaining=(sold.get(barcode)||0)-(returned.get(barcode)||0); if(quantity>remaining) return {status:409,body:{error:"كمية المرتجع أكبر من الكمية المتبقية",barcode,remaining}}; const source=(Array.isArray(eventPayload(saleRow.payload).Items)?eventPayload(saleRow.payload).Items:[]).find(x=>String(x.Barcode||"").trim()===barcode)||{}; lines.push({Barcode:barcode,Name:String(source.Name||barcode),Quantity:quantity,UnitPrice:Number(source.UnitPrice||0),Total:quantity*Number(source.UnitPrice||0)}); }
-  const total=lines.reduce((sum,x)=>sum+x.Total,0), timestamp=now(), invoice="R-MOB-"+Date.now();
-  const payload={Sale:{InvoiceNo:invoice,CreatedAt:timestamp,Total:total,Subtotal:total,Discount:0,Tax:0,PaymentMethod:String(original.PaymentMethod||"Cash"),IsReturn:true},OriginalInvoiceNo:originalInvoiceNo,BranchCode:branch,WarehouseName:String(eventPayload(saleRow.payload).WarehouseName||""),Items:lines};
-  const statements=[];
-  for (const line of lines) statements.push(env.DB.prepare("INSERT INTO mobile_return_balances(company_code,branch_code,invoice_no,barcode,sold_quantity,returned_quantity) VALUES(?,?,?,?,?,?) ON CONFLICT(company_code,branch_code,invoice_no,barcode) DO UPDATE SET sold_quantity=excluded.sold_quantity,returned_quantity=MAX(returned_quantity,excluded.returned_quantity)").bind(auth.companyCode,branch,originalInvoiceNo,line.Barcode,sold.get(line.Barcode)||0,returned.get(line.Barcode)||0));
-  for (const line of lines) statements.push(env.DB.prepare("UPDATE mobile_return_balances SET returned_quantity=returned_quantity+? WHERE company_code=? AND branch_code=? AND invoice_no=? AND barcode=?").bind(line.Quantity,auth.companyCode,branch,originalInvoiceNo,line.Barcode));
-  statements.push(env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)").bind(eventId,auth.companyCode,branch,"android:"+auth.username,"Return","Create",JSON.stringify(payload),timestamp,timestamp));
-  try { await env.DB.batch(statements); } catch {
-    const existing=await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId,auth.companyCode).first();
-    if(existing)return {status:200,body:{accepted:true,eventId,duplicate:true}};
-    return {status:409,body:{error:"كمية المرتجع تجاوزت المتبقي أو تعذر حفظه"}};
+  for (const row of (returnedEvents.results || [])) {
+    const p = eventPayload(row.payload);
+    const refInv = String(p.OriginalInvoiceNo ?? p.originalInvoiceNo ?? "").trim();
+    if (refInv !== originalInvoiceNo) continue;
+    const rItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
+    for (const item of rItems) {
+      const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
+      const qty = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
+      if (barcode && Number.isFinite(qty) && qty > 0) returned.set(barcode, roundReturnQty((returned.get(barcode) || 0) + qty));
+    }
   }
-  await log(env,branch,"mobile","Return",lines.length,"ok","مرتجع من تطبيق Android",auth.companyCode);
-  return {status:201,body:{accepted:true,eventId,invoiceNo:invoice,total,originalInvoiceNo}};
+
+  const balRows = await env.DB.prepare("SELECT barcode,returned_quantity FROM mobile_return_balances WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=?").bind(auth.companyCode, branch, originalInvoiceNo).all();
+  const balReturned = new Map();
+  for (const br of (balRows.results || [])) {
+    const bc = String(br.barcode || "").trim();
+    const rq = Number(br.returned_quantity || 0);
+    if (bc && Number.isFinite(rq) && rq > 0) balReturned.set(bc, roundReturnQty(Math.max(balReturned.get(bc) || 0, rq)));
+  }
+
+  const seen = new Set(), lines = [];
+  for (const item of b.items) {
+    const barcode = String(item.barcode ?? item.Barcode ?? "").trim();
+    const rawQty = Number(item.quantity ?? item.Quantity);
+    if (!barcode || !Number.isFinite(rawQty) || rawQty <= 0 || seen.has(barcode)) {
+      return { status: 400, body: { error: "باركود أو كمية المرتجع غير صالحة" } };
+    }
+    seen.add(barcode);
+    const soldQty = sold.get(barcode) || 0;
+    const alreadyQty = roundReturnQty(Math.max(returned.get(barcode) || 0, balReturned.get(barcode) || 0));
+    const remaining = roundReturnQty(Math.max(0, soldQty - alreadyQty));
+    if (rawQty > remaining + 1e-6 || remaining <= 0) {
+      return { status: 409, body: { error: "كمية المرتجع أكبر من الكمية المتبقية", barcode, remaining } };
+    }
+    const quantity = roundReturnQty(Math.min(rawQty, remaining));
+    if (!(quantity > 0)) {
+      return { status: 409, body: { error: "كمية المرتجع أكبر من الكمية المتبقية", barcode, remaining } };
+    }
+    const source = saleItems.find(x => String(x.Barcode ?? x.barcode ?? "").trim() === barcode) || {};
+    const unitPrice = Number(source.UnitPrice ?? source.unitPrice ?? source.Price ?? source.price ?? 0) || 0;
+    const lineTotal = Math.round((quantity * unitPrice + Number.EPSILON) * 100) / 100;
+    lines.push({ Barcode: barcode, Name: String(source.Name ?? source.name ?? barcode), Quantity: quantity, UnitPrice: unitPrice, Total: lineTotal });
+  }
+
+  const total = Math.round((lines.reduce((sum, x) => sum + x.Total, 0) + Number.EPSILON) * 100) / 100;
+  const timestamp = now(), invoice = "R-MOB-" + Date.now();
+  const salePayloadObj = eventPayload(saleRow.payload);
+  const payload = {
+    Sale: { InvoiceNo: invoice, CreatedAt: timestamp, Total: total, Subtotal: total, Discount: 0, Tax: 0, PaymentMethod: String(original.PaymentMethod || original.paymentMethod || "Cash"), CashierName: auth.username, IsReturn: true },
+    OriginalInvoiceNo: originalInvoiceNo,
+    EmployeeName: auth.username,
+    BranchCode: branch,
+    WarehouseName: String(salePayloadObj.WarehouseName || salePayloadObj.warehouseName || ""),
+    Items: lines
+  };
+
+  const statements = [];
+  for (const line of lines) {
+    const lineSold = roundReturnQty(sold.get(line.Barcode) || 0);
+    const lineReturned = Math.min(lineSold, roundReturnQty(returned.get(line.Barcode) || 0));
+    statements.push(
+      env.DB.prepare(
+        "INSERT INTO mobile_return_balances(company_code,branch_code,invoice_no,barcode,sold_quantity,returned_quantity) VALUES(?,?,?,?,?,?) " +
+        "ON CONFLICT(company_code,branch_code,invoice_no,barcode) DO UPDATE SET sold_quantity=excluded.sold_quantity,returned_quantity=MIN(excluded.sold_quantity,MAX(returned_quantity,excluded.returned_quantity))"
+      ).bind(auth.companyCode, branch, originalInvoiceNo, line.Barcode, lineSold, lineReturned)
+    );
+  }
+  for (const line of lines) {
+    statements.push(
+      env.DB.prepare(
+        "UPDATE mobile_return_balances SET returned_quantity=CASE " +
+        "WHEN (returned_quantity+?)>sold_quantity AND (returned_quantity+?)<=sold_quantity+0.0005 THEN sold_quantity " +
+        "ELSE ROUND(returned_quantity+?,4) END " +
+        "WHERE company_code=? AND branch_code=? AND invoice_no=? AND barcode=?"
+      ).bind(line.Quantity, line.Quantity, line.Quantity, auth.companyCode, branch, originalInvoiceNo, line.Barcode)
+    );
+  }
+  statements.push(
+    env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)")
+      .bind(eventId, auth.companyCode, branch, "android:" + auth.username, "Return", "Create", JSON.stringify(payload), timestamp, timestamp)
+  );
+
+  try {
+    await env.DB.batch(statements);
+  } catch (err) {
+    const existing = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
+    if (existing) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
+    await log(env, branch, "mobile", "Return", lines.length, "error", err?.message || "return batch failed", auth.companyCode);
+    return { status: 409, body: { error: "كمية المرتجع تجاوزت المتبقي أو تعذر حفظه" } };
+  }
+  await log(env, branch, "mobile", "Return", lines.length, "ok", "مرتجع من تطبيق Android", auth.companyCode);
+  return { status: 201, body: { accepted: true, eventId, invoiceNo: invoice, total, originalInvoiceNo } };
 }
 
 async function handleAdmin(req, url, env, auth) {

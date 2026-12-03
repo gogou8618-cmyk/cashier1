@@ -389,7 +389,7 @@ export const DesktopStockPanel: React.FC<{
 
       {/* StockReportDialog Modal */}
       {showStockReport && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setShowStockReport(false)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setShowStockReport(false)}>
           <div className="w-full max-w-3xl rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">{tr(english, 'تقارير المخزن', 'Stock reports')}</h3>
@@ -432,7 +432,7 @@ export const DesktopStockPanel: React.FC<{
 
       {/* Item Movements Modal */}
       {movementsModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setMovementsModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setMovementsModal(null)}>
           <div className="w-full max-w-3xl rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <div>
@@ -478,7 +478,7 @@ export const DesktopStockPanel: React.FC<{
 
       {/* ProductEditor Modal (Add / Edit) */}
       {editorModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setEditorModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setEditorModal(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">
               {editorModal.mode === 'add' ? tr(english, 'إضافة منتج جديد', 'Add new product') : tr(english, 'تعديل المنتج', 'Edit product')}
@@ -864,7 +864,7 @@ export const DesktopPurchasesPanel: React.FC<{
 
       {/* Purchase History Edit/View Modal */}
       {histModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setHistModal(null)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setHistModal(null)}>
           <div className="w-full max-w-xl rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, 'فاتورة مشتريات', 'Purchase invoice')} — {histModal.entry.invoiceNo}</h3>
             <div className="text-xs" style={{ color: mutedColor }}>{histModal.entry.date}</div>
@@ -931,7 +931,7 @@ export const DesktopPurchasesPanel: React.FC<{
 
       {/* Quick Add Product modal from PurchasesPage */}
       {showAddProd && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold">{tr(english, 'إضافة منتج جديد', 'Add new product')}</h3>
             <div className="space-y-2 text-xs">

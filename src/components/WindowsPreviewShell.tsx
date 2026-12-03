@@ -1364,6 +1364,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   const flyoutTimerRef = useRef<number | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
   const posBtnRef = useRef<HTMLDivElement | null>(null);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [pendingShiftCmd, setPendingShiftCmd] = useState<{ action: 'Start' | 'Close'; seq: number } | null>(null);
   const [stockNavOpts, setStockNavOpts] = useState<{ lowStockOnly: boolean; addProduct: boolean; seq: number }>({
     lowStockOnly: false,
@@ -1404,6 +1405,17 @@ export const WindowsPreviewShell: React.FC<Props> = ({
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(ev.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [userMenuOpen]);
 
   useEffect(() => {
     if (session && !canAccessRoute(session.role, route)) {
@@ -1524,10 +1536,10 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                 <img src="/cashier-gold-logo.png" alt="Cashier Gold" className="w-full h-full object-contain drop-shadow-[0_6px_18px_rgba(234,185,73,0.35)]" />
               </div>
 
-              <h2 className="text-3xl font-extrabold mt-4" style={{ color: darkTheme ? '#F7D378' : '#B07D19' }}>
+              <h2 className="text-3xl font-extrabold mt-4" style={{ color: 'var(--gold)' }}>
                 Cashier Gold
               </h2>
-              <div className="text-sm font-extrabold mt-1" style={{ color: darkTheme ? '#EAB949' : '#B07D19' }}>
+              <div className="text-sm font-extrabold mt-1" style={{ color: 'var(--gold)' }}>
                 Design by Abdulrahman
               </div>
               <div className="text-xl font-bold mt-2">{tr(english, 'مرحباً بك', 'Welcome')}</div>
@@ -1538,9 +1550,9 @@ export const WindowsPreviewShell: React.FC<Props> = ({
               <div
                 className="mt-5 inline-flex items-center gap-2 px-4 py-1.5 rounded-xl border text-xs font-bold"
                 style={{
-                  backgroundColor: darkTheme ? 'rgba(14, 63, 48, 0.65)' : 'rgba(230, 248, 241, 0.75)',
-                  borderColor: darkTheme ? 'rgba(52, 211, 153, 0.7)' : '#0D9466',
-                  color: darkTheme ? '#34D399' : '#0D9466',
+                  backgroundColor: 'color-mix(in srgb, var(--status-online) 16%, transparent)',
+                  borderColor: 'color-mix(in srgb, var(--status-online) 60%, transparent)',
+                  color: 'var(--status-online)',
                 }}
               >
                 <ShieldCheck className="w-4 h-4" />
@@ -1554,7 +1566,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                 handleDesktopLogin();
               }}
               className="md:col-span-7 rounded-3xl border p-7 flex flex-col justify-center glass-card"
-              style={{ borderColor: darkTheme ? 'rgba(92, 225, 246, 0.35)' : 'rgba(8, 130, 150, 0.32)' }}
+              style={{ borderColor: 'color-mix(in srgb, var(--cyan) 36%, var(--border))' }}
             >
               <h1 className="text-3xl font-bold">{tr(english, 'تسجيل الدخول', 'Sign in')}</h1>
               <p className="text-xs mt-1 mb-5" style={{ color: 'var(--text-muted)' }}>
@@ -1629,9 +1641,9 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                     }}
                     className="px-4 py-2 rounded-xl text-xs font-bold border cursor-pointer"
                     style={{
-                      backgroundColor: 'rgba(92, 225, 246, 0.14)',
-                      borderColor: 'rgba(92, 225, 246, 0.45)',
-                      color: darkTheme ? '#5CE1F6' : '#088296',
+                      backgroundColor: 'color-mix(in srgb, var(--cyan) 14%, transparent)',
+                      borderColor: 'color-mix(in srgb, var(--cyan) 45%, transparent)',
+                      color: 'var(--cyan)',
                     }}
                   >
                     {tr(english, 'دخول سريع لتجربة البرنامج (owner)', 'Quick Demo Sign-in (owner)')}
@@ -1655,7 +1667,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
             {tr(english, 'نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير', 'Integrated sales, inventory & reports system')}
           </span>
           <span className="sm:hidden" />
-          <span className="text-center font-extrabold text-sm whitespace-nowrap" style={{ color: darkTheme ? '#F7D378' : '#B07D19' }}>
+          <span className="text-center font-extrabold text-sm whitespace-nowrap" style={{ color: 'var(--gold)' }}>
             👑 Design by Abdulrahman
           </span>
           <span className="text-end font-semibold">Cashier Gold</span>
@@ -1756,12 +1768,12 @@ export const WindowsPreviewShell: React.FC<Props> = ({
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative z-10">
           {/* Translucent Workspace Toolbar (Clock, Language, User Chip) */}
           <div
-            className="h-14 px-4 border-b flex items-center justify-between gap-3 shrink-0"
+            className="h-14 px-4 border-b flex items-center justify-between gap-3 shrink-0 relative z-30"
             style={{
-              backgroundColor: darkTheme ? 'rgba(9, 15, 26, 0.50)' : 'rgba(248, 250, 252, 0.62)',
+              backgroundColor: darkTheme ? 'rgba(9, 15, 26, 0.56)' : 'rgba(255, 255, 255, 0.82)',
               backdropFilter: 'blur(20px) saturate(165%)',
               WebkitBackdropFilter: 'blur(20px) saturate(165%)',
-              borderColor: darkTheme ? 'rgba(92, 225, 246, 0.22)' : 'rgba(8, 130, 150, 0.18)',
+              borderColor: 'color-mix(in srgb, var(--cyan) 28%, var(--border))',
             }}
           >
             <div className="flex items-center gap-2 text-sm font-bold tabular-nums" dir="ltr">
@@ -1769,7 +1781,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
               <span>{formatLiveClock12(now, english)}</span>
             </div>
 
-            <div className="flex items-center gap-2 relative">
+            <div ref={userMenuRef} className="flex items-center gap-2 relative">
               <button
                 type="button"
                 onClick={onToggleLanguage}
@@ -1970,7 +1982,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
           <aside
             ref={asideRef}
             dir="rtl"
-            className="w-60 shrink-0 border-s flex flex-col p-2.5 select-none relative z-20 win-sidebar"
+            className="w-60 shrink-0 border-s flex flex-col p-2.5 select-none relative z-30 win-sidebar"
             style={{
               borderColor: 'rgba(92, 225, 246, 0.40)',
               color: '#f4f7fb',
@@ -2101,7 +2113,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
         <span className="truncate" style={{ color: 'var(--text-primary)' }}>
           {tr(english, 'نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير', 'Integrated sales, inventory, customers & reports')}
         </span>
-        <span className="text-center font-extrabold text-sm whitespace-nowrap" style={{ color: darkTheme ? '#F7D378' : '#B07D19' }}>
+        <span className="text-center font-extrabold text-sm whitespace-nowrap" style={{ color: 'var(--gold)' }}>
           👑 Design by Abdulrahman
         </span>
         <span className="text-end font-semibold">Cashier Gold</span>

@@ -161,6 +161,36 @@ const refreshed = await refreshRes.json();
 ok(refreshRes.status === 200 && !!refreshed.accessToken && !!refreshed.refreshToken, "تجديد الجلسة وإصدار refresh token جديد");
 const reusedRefresh = await worker.fetch(new Request("https://x/api/auth/refresh", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: firstRefresh }) }), env);
 ok(reusedRefresh.status === 401, "منع إعادة استخدام refresh token القديم");
+// Mobile Return tests: regular, fractional float precision (0.1 + 0.2 of 0.3), over-return rejection, and missing table recovery
+await call("POST", "/api/sync/push", "owner-secret", [
+  env2("MOBILE-SALE-RET-TEST", "MAIN", "Sale", "Create", {
+    Sale: { InvoiceNo: "M-RET-1", Total: 300, CreatedAt: today + "T10:30:00" },
+    BranchCode: "MAIN",
+    Items: [
+      { Barcode: "RET-WEIGHED", Name: "ذهب وزن", Quantity: 0.3, UnitPrice: 1000 },
+      { Barcode: "RET-UNIT", Name: "خاتم", Quantity: 2, UnitPrice: 100 }
+    ]
+  })
+]);
+const mobRet1 = await worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${refreshed.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ret-req-1", branchCode: "MAIN", originalInvoiceNo: "M-RET-1", items: [{ barcode: "RET-WEIGHED", quantity: 0.1 }, { barcode: "RET-UNIT", quantity: 1 }] })
+}), env);
+ok(mobRet1.status === 201, "المرتجع الجزئي من الموبايل ينجح");
+const mobRet2 = await worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${refreshed.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ret-req-2", branchCode: "MAIN", originalInvoiceNo: "M-RET-1", items: [{ barcode: "RET-WEIGHED", quantity: 0.2 }] })
+}), env);
+ok(mobRet2.status === 201, "إكمال المرتجع الكسري الموزون بدون خطأ الفواصل العشرية");
+const mobRetOver = await worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${refreshed.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ret-req-3", branchCode: "MAIN", originalInvoiceNo: "M-RET-1", items: [{ barcode: "RET-WEIGHED", quantity: 0.1 }] })
+}), env);
+ok(mobRetOver.status === 409, "رفض المرتجع عند تجاوز الكمية المتبقية");
+
 await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "mobile-owner", passwordHash, role: "Owner", displayName: "Mobile Owner", active: false });
 const disabledAccess = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${refreshed.accessToken}` } }), env);
 ok(disabledAccess.status === 401, "إلغاء وصول التوكن فور تعطيل حساب المالك");

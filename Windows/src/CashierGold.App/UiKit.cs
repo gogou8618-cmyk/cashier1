@@ -18,29 +18,33 @@ public static class UiKit
         ?? Application.Current?.MainWindow;
 
     /// <summary>Borderless glass dialog with gold frame, icon + title bar and close button.</summary>
-    public static Window Shell(string title, string icon, double width, double height, FrameworkElement body, Window? owner = null, bool resizable = false)
+    public static Window Shell(string title, string icon, double width, double height, FrameworkElement body, Window? owner = null, bool resizable = false, bool darkGlass = false)
     {
         var win = new Window { Width = width, Height = height, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = (owner ?? ActiveWindow()) is { IsVisible: true } ow ? ow : null };
         if (win.Owner == null) win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         if (resizable) win.ResizeMode = ResizeMode.CanResizeWithGrip;
-        Chrome(win, title, icon, body);
+        Chrome(win, title, icon, body, darkGlass);
         return win;
     }
 
     /// <summary>Turns any Window into the borderless glass dialog style.</summary>
-    public static void Chrome(Window win, string title, string icon, FrameworkElement body)
+    public static void Chrome(Window win, string title, string icon, FrameworkElement body, bool darkGlass = false)
     {
         win.WindowStyle = WindowStyle.None; win.AllowsTransparency = true; win.Background = Brushes.Transparent;
         win.ShowInTaskbar = false; if (win.ResizeMode == ResizeMode.CanResize) win.ResizeMode = ResizeMode.NoResize;
         win.FlowDirection = LanguageManager.Direction;
+        var titleTextBrush = Res(darkGlass ? "GlassModalTextBrush" : "ChromeTextBrush");
+        var contentTextBrush = Res(darkGlass ? "GlassModalTextBrush" : "TextBrush");
+        var surfaceBrush = Res(darkGlass ? "GlassModalBrush" : "CardBrush");
+
         var head = new Grid { Height = 52 };
         head.ColumnDefinitions.Add(new ColumnDefinition());
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(18, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center };
         titleRow.Children.Add(Icons.Img(icon, 26, new Thickness(0, 0, 10, 0)));
-        titleRow.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.Bold, Foreground = Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center });
+        titleRow.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.Bold, Foreground = titleTextBrush, VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(titleRow);
-        var close = new Button { Width = 40, Height = 32, Margin = new Thickness(8, 0, 12, 0), Style = St("IconButtonStyle"), Content = Icons.Img("cross", 20), ToolTip = LanguageManager.IsArabic ? "إغلاق" : "Close" };
+        var close = new Button { Width = 40, Height = 32, Margin = new Thickness(8, 0, 12, 0), Style = St("IconButtonStyle"), Foreground = titleTextBrush, Content = Icons.Img("cross", 20), ToolTip = LanguageManager.IsArabic ? "إغلاق" : "Close" };
         close.Click += (_, _) => { try { win.DialogResult = false; } catch { win.Close(); } };
         Grid.SetColumn(close, 1); head.Children.Add(close);
         var headBorder = new Border { Background = Res("GlassTitleBrush"), BorderBrush = Res("GlassEdgeBrush"), BorderThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(18, 18, 0, 0), Child = head };
@@ -56,14 +60,14 @@ public static class UiKit
         host.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(18),
-            Background = Res("AppBackground"),
+            Background = new SolidColorBrush(Color.FromArgb(24, 0, 0, 0)),
             IsHitTestVisible = false,
-            Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 5, Opacity = 0.62, Color = Colors.Black }
+            Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 5, Opacity = 0.55, Color = Colors.Black }
         });
         var fgBorder = new Border
         {
             CornerRadius = new CornerRadius(18),
-            Background = Res("CardBrush"),
+            Background = surfaceBrush,
             BorderBrush = Res("GlassEdgeBrush"),
             BorderThickness = new Thickness(1.4),
             Child = root,
@@ -72,7 +76,7 @@ public static class UiKit
         };
         host.Children.Add(fgBorder);
         win.Content = host;
-        TextElement.SetForeground(fgBorder, Res("TextBrush"));
+        TextElement.SetForeground(fgBorder, contentTextBrush);
         TextOptions.SetTextFormattingMode(fgBorder, TextFormattingMode.Display);
         TextOptions.SetTextRenderingMode(fgBorder, TextRenderingMode.ClearType);
         win.KeyDown += (_, e) => { if (e.Key == Key.Escape) { try { win.DialogResult = false; } catch { win.Close(); } } };
@@ -92,19 +96,23 @@ public static class UiKit
         bool ar = LanguageManager.IsArabic;
         string? output = null;
         Window? win = null;
+        var modalText = Res("GlassModalTextBrush");
+        var modalMuted = Res("GlassModalMutedBrush");
+        var modalInput = Res("GlassModalInputBrush");
         var body = new StackPanel { Margin = new Thickness(26, 20, 26, 0), FlowDirection = LanguageManager.Direction };
-        body.Children.Add(new TextBlock { Text = heading, FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = Res("TextBrush"), Margin = new Thickness(0, 0, 0, 10) });
-        var input = new TextBox { Text = initial, Height = 44, FontSize = 16, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+        body.Children.Add(new TextBlock { Text = heading, FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = modalText, Margin = new Thickness(0, 0, 0, 10) });
+        var input = new TextBox { Text = initial, Height = 44, FontSize = 16, Background = modalInput, Foreground = modalText, CaretBrush = modalText, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
         var host = new Grid(); host.Children.Add(input);
         if (!string.IsNullOrEmpty(unit))
-            host.Children.Add(new TextBlock { Text = unit, Foreground = Res("MutedTextBrush"), FontSize = 14, Margin = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, IsHitTestVisible = false });
+            host.Children.Add(new TextBlock { Text = unit, Foreground = modalMuted, FontSize = 14, Margin = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, IsHitTestVisible = false });
         body.Children.Add(host);
-        if (!string.IsNullOrEmpty(note)) body.Children.Add(new TextBlock { Text = note, Foreground = Res("MutedTextBrush"), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap });
-        var err = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(240, 90, 90)), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        if (!string.IsNullOrEmpty(note)) body.Children.Add(new TextBlock { Text = note, Foreground = modalMuted, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap });
+        var err = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(251, 113, 133)), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         body.Children.Add(err);
         var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 20), FlowDirection = FlowDirection.LeftToRight };
         var ok = DialogButton(ar ? "حفظ" : "Save", true);
         var cancel = DialogButton(ar ? "إلغاء" : "Cancel", false);
+        cancel.Background = modalInput; cancel.Foreground = modalText;
         ok.IsDefault = true; cancel.IsCancel = true;
         ok.Click += (_, _) =>
         {
@@ -114,7 +122,7 @@ public static class UiKit
         };
         cancel.Click += (_, _) => { win!.DialogResult = false; };
         btns.Children.Add(ok); btns.Children.Add(cancel); body.Children.Add(btns);
-        win = Shell(title, icon, 440, 100, body);
+        win = Shell(title, icon, 440, 100, body, darkGlass: true);
         win.SizeToContent = SizeToContent.Height; win.MinWidth = 440;
         win.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
         win.ShowDialog();
@@ -135,19 +143,22 @@ public static class UiKit
         var result = buttons switch { MessageBoxButton.YesNo => MessageBoxResult.No, MessageBoxButton.YesNoCancel => MessageBoxResult.Cancel, MessageBoxButton.OKCancel => MessageBoxResult.Cancel, _ => MessageBoxResult.OK };
         Window? win = null;
 
+        var modalText = Res("GlassModalTextBrush");
+        var modalInput = Res("GlassModalInputBrush");
         var msgPanel = new Grid { Margin = new Thickness(26, 22, 26, 8) };
         msgPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         msgPanel.ColumnDefinitions.Add(new ColumnDefinition());
-        var iconHost = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Background = Res("InputBrush"), BorderBrush = Res("GlassEdgeBrush"), BorderThickness = new Thickness(1.2), Margin = new Thickness(0, 0, 18, 0), VerticalAlignment = VerticalAlignment.Top, Child = Icons.Img(icon, 38) };
+        var iconHost = new Border { Width = 64, Height = 64, CornerRadius = new CornerRadius(32), Background = modalInput, BorderBrush = Res("GlassEdgeBrush"), BorderThickness = new Thickness(1.2), Margin = new Thickness(0, 0, 18, 0), VerticalAlignment = VerticalAlignment.Top, Child = Icons.Img(icon, 38) };
         ((Image)iconHost.Child).HorizontalAlignment = HorizontalAlignment.Center;
         msgPanel.Children.Add(iconHost);
-        var tb = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 15, Foreground = Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center, LineHeight = 24, MaxWidth = 420 };
+        var tb = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 15, Foreground = modalText, VerticalAlignment = VerticalAlignment.Center, LineHeight = 24, MaxWidth = 420 };
         Grid.SetColumn(tb, 1); msgPanel.Children.Add(tb);
 
         var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(24, 10, 24, 20), FlowDirection = FlowDirection.LeftToRight };
         Button Mk(string label, MessageBoxResult r, bool primary)
         {
             var b = DialogButton(label, primary);
+            if (!primary) { b.Background = modalInput; b.Foreground = modalText; }
             b.Click += (_, _) => { result = r; win!.DialogResult = true; };
             return b;
         }
@@ -172,7 +183,7 @@ public static class UiKit
         }
         var body = new StackPanel { FlowDirection = LanguageManager.Direction };
         body.Children.Add(msgPanel); body.Children.Add(btns);
-        win = Shell(string.IsNullOrWhiteSpace(caption) ? "Cashier Gold" : caption, "crown", 540, 100, body);
+        win = Shell(string.IsNullOrWhiteSpace(caption) ? "Cashier Gold" : caption, "crown", 540, 100, body, darkGlass: true);
         win.SizeToContent = SizeToContent.Height; win.MinWidth = 540; win.MaxWidth = 640;
         win.PreviewKeyDown += (_, e) =>
         {

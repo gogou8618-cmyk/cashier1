@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS events (
   created_at TEXT, received_at TEXT NOT NULL,
   held INTEGER NOT NULL DEFAULT 0);  -- 0 = يُوزَّع, 1 = بانتظار اعتماد المالك, 2 = مرفوض
 CREATE INDEX IF NOT EXISTS ix_events_pull ON events(id, held, entity_type);
+CREATE TABLE IF NOT EXISTS mobile_return_balances (
+  company_code TEXT NOT NULL, branch_code TEXT NOT NULL, invoice_no TEXT NOT NULL, barcode TEXT NOT NULL,
+  sold_quantity REAL NOT NULL CHECK(sold_quantity>=0), returned_quantity REAL NOT NULL DEFAULT 0 CHECK(returned_quantity>=0 AND returned_quantity<=sold_quantity),
+  PRIMARY KEY(company_code,branch_code,invoice_no,barcode));
 CREATE TABLE IF NOT EXISTS product_prices (
   barcode TEXT PRIMARY KEY, price REAL NOT NULL, updated_at TEXT NOT NULL, decided_by TEXT);
 CREATE TABLE IF NOT EXISTS product_prices_by_company (

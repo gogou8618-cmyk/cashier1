@@ -7,6 +7,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\cashier-gold.ico</ApplicationIcon>
+    <Version>1.1.1</Version>
+    <AssemblyVersion>1.1.1.0</AssemblyVersion>
+    <FileVersion>1.1.1.0</FileVersion>
+    <Product>Cashier Gold</Product>
+    <Company>Cashier Gold</Company>
+    <Authors>Abdulrahman</Authors>
+    <Description>Cashier Gold - Sales &amp; Inventory Management</Description>
+    <Copyright>Copyright © Cashier Gold</Copyright>
     <PublishTrimmed>false</PublishTrimmed>
     <PublishSingleFile>false</PublishSingleFile>
     <SelfContained>true</SelfContained>
