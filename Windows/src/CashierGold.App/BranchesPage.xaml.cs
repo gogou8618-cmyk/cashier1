@@ -224,15 +224,21 @@ public partial class BranchesPage : Page
         catch (Exception ex) { BranchNote.Text = ex.Message; }
     }
 
-    // نافذة بسيطة بنفس ألوان البرنامج
+    // نافذة زجاجية داكنة موحّدة
     Window MakeDialog(string title, double width, out StackPanel panel)
     {
-        panel = new StackPanel { Margin = new Thickness(18) };
-        var w = new Window { Title = T(title), Width = width, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = Window.GetWindow(this), FlowDirection = FlowDirection.RightToLeft, ResizeMode = ResizeMode.NoResize, Content = panel };
-        w.SetResourceReference(Window.BackgroundProperty, "AppBackground"); w.SetResourceReference(Window.ForegroundProperty, "TextBrush");
+        panel = new StackPanel { Margin = new Thickness(24, 18, 24, 20), FlowDirection = LanguageManager.Direction };
+        var w = UiKit.Shell(T(title), "store", width, 100, panel, Window.GetWindow(this), darkGlass: true);
+        w.SizeToContent = SizeToContent.Height;
+        w.MinWidth = width;
         return w;
     }
-    static TextBlock Lbl(string t) => new() { Text = LanguageManager.T(t), Margin = new Thickness(0, 8, 0, 2) };
+    static TextBlock Lbl(string t)
+    {
+        var tb = new TextBlock { Text = LanguageManager.T(t), Margin = new Thickness(4, 8, 4, 3), FontWeight = FontWeights.SemiBold };
+        tb.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+        return tb;
+    }
 
     /// <summary>يقترح كود فرع تلقائي (BR002, BR003, ...) بناءً على أعلى كود BR موجود محليًا، عشان صاحب الشركة متحتاجش يخترع كود بنفسه.</summary>
     string SuggestNextBranchCode()
@@ -258,15 +264,21 @@ public partial class BranchesPage : Page
         var pairing = BranchPairing.Encode(cfg.ServerUrl, cfg.CompanyCode, key, code, name);
 
         var body = new StackPanel { Margin = new Thickness(26, 16, 26, 0), FlowDirection = LanguageManager.Direction };
-        body.Children.Add(new TextBlock { Text = T(note), TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold, Foreground = UiKit.Res("TextBrush") });
+        var noteTb = new TextBlock { Text = T(note), TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
+        noteTb.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+        body.Children.Add(noteTb);
 
-        body.Children.Add(new TextBlock { Text = T("① الطريقة السريعة (الأسهل): انسخ كود الربط ده، وفي جهاز الفرع افتح (الإعدادات) والصقه في خانة \"ربط سريع من فرع آخر\" واضغط \"ربط تلقائي\" — هيتملى كل حاجة ويتحفظ ويتختبر لوحده."), TextWrapping = TextWrapping.Wrap, Foreground = UiKit.Res("MutedTextBrush"), Margin = new Thickness(0, 14, 0, 6), FontSize = 12 });
+        var step1Tb = new TextBlock { Text = T("① الطريقة السريعة (الأسهل): انسخ كود الربط ده، وفي جهاز الفرع افتح (الإعدادات) والصقه في خانة \"ربط سريع من فرع آخر\" واضغط \"ربط تلقائي\" — هيتملى كل حاجة ويتحفظ ويتختبر لوحده."), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 14, 0, 6), FontSize = 12 };
+        step1Tb.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+        body.Children.Add(step1Tb);
         var pairBox = new TextBox { Text = pairing, IsReadOnly = true, FlowDirection = FlowDirection.LeftToRight, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, Height = 76, FontSize = 11 };
         body.Children.Add(pairBox);
         var copyPair = UiKit.DialogButton(T("نسخ كود الربط السريع"), true);
         copyPair.Click += (_, __) => { try { Clipboard.SetText(pairing); } catch { } };
 
-        body.Children.Add(new TextBlock { Text = T("② أو يدويًا (لو حبيت تكتب البيانات بنفسك): المفتاح فقط"), TextWrapping = TextWrapping.Wrap, Foreground = UiKit.Res("MutedTextBrush"), Margin = new Thickness(0, 18, 0, 6), FontSize = 12 });
+        var step2Tb = new TextBlock { Text = T("② أو يدويًا (لو حبيت تكتب البيانات بنفسك): المفتاح فقط"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 18, 0, 6), FontSize = 12 };
+        step2Tb.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+        body.Children.Add(step2Tb);
         var keyBox = new TextBox { Text = key, IsReadOnly = true, FlowDirection = FlowDirection.LeftToRight };
         body.Children.Add(keyBox);
         var copyKey = UiKit.DialogButton(T("نسخ المفتاح فقط"), false);
@@ -348,14 +360,20 @@ public partial class BranchesPage : Page
         if (!OwnerCanManage || s is not Button btn || btn.Tag is not string code) { LanguageManager.Box(T("إدارة الفروع تحتاج مدير النظام (Admin) ومفتاح مالك متصل بالخادم.")); return; }
         Branch? local;
         using (var db = new AppDbContext()) local = db.Branches.AsNoTracking().FirstOrDefault(x => x.Code == code);
-        var w = MakeDialog("إعدادات الفرع " + code, 440, out var p);
-        var name = new TextBox { Text = local?.Name ?? code }; var active = new CheckBox { Content = T("الفرع مفعّل"), IsChecked = local?.IsActive ?? true, Margin = new Thickness(0, 10, 0, 0), Foreground = (System.Windows.Media.Brush)FindResource("TextBrush") };
+        var w = MakeDialog("إعدادات الفرع " + code, 500, out var p);
+        var name = new TextBox { Text = local?.Name ?? code };
+        var active = new CheckBox { Content = T("الفرع مفعّل"), IsChecked = local?.IsActive ?? true, Margin = new Thickness(4, 12, 4, 0), FontSize = 13.5, FontWeight = FontWeights.SemiBold };
+        active.SetResourceReference(CheckBox.ForegroundProperty, "TextBrush");
         p.Children.Add(Lbl("كود الفرع (لا يتغير بعد الإنشاء لأنه يربط بيانات الفرع)")); p.Children.Add(new TextBox { Text = code, IsReadOnly = true, FlowDirection = FlowDirection.LeftToRight });
         p.Children.Add(Lbl("اسم الفرع")); p.Children.Add(name); p.Children.Add(active);
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
-        var save = new Button { Content = T("حفظ"), Margin = new Thickness(0, 0, 6, 0) }; var rot = new Button { Content = T("تغيير مفتاح الفرع"), Margin = new Thickness(0, 0, 6, 0) }; var test = new Button { Content = T("اختبار الاتصال") };
+        var row = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0), FlowDirection = LanguageManager.Direction };
+        var save = UiKit.DialogButton(T("حفظ"), true); save.Margin = new Thickness(0, 0, 8, 6);
+        var rot = UiKit.DialogButton(T("تغيير مفتاح الفرع"), false); rot.Margin = new Thickness(0, 0, 8, 6);
+        var test = UiKit.DialogButton(T("اختبار الاتصال"), false); test.Margin = new Thickness(0, 0, 0, 6);
         row.Children.Add(save); row.Children.Add(rot); row.Children.Add(test); p.Children.Add(row);
-        var msg = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) }; p.Children.Add(msg);
+        var msg = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 10, 4, 0) };
+        msg.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+        p.Children.Add(msg);
         save.Click += async (_, __) =>
         {
             var n = name.Text.Trim(); if (n.Length == 0) { msg.Text = T("الاسم مطلوب."); return; }

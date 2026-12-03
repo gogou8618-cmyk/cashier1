@@ -77,8 +77,9 @@ public static class StockReportDialog
         var note = new TextBlock
         {
             Text = T2("مرتّبة من الأقل كمية إلى الأكثر، عشان تلاحظ بسرعة إيه اللي قرب يخلص.", "Sorted from the lowest quantity to the highest, so you can spot what's about to run out."),
-            TextWrapping = TextWrapping.Wrap, Foreground = UiKit.Res("MutedTextBrush"), Margin = new Thickness(2, 0, 2, 10)
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 10)
         };
+        note.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
         body.Children.Add(note);
         body.Children.Add(UiKit.Card(grid, 0, 8));
 

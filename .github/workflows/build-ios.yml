@@ -2,6 +2,17 @@ name: Build Cashier Gold iOS
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macOS runner pool'
+        required: false
+        default: 'macos-15'
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - macos-26
+          - macos-latest
   push:
     branches: [main, master]
 
@@ -10,7 +21,8 @@ permissions:
 
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,11 +46,14 @@ jobs:
       - name: Resolve Swift packages
         working-directory: ios/App
         run: |
-          rm -rf build ipa "../../Cashier Gold.ipa"
+          rm -rf build ipa "$GITHUB_WORKSPACE/Cashier Gold.ipa"
           xcodebuild \
             -project App.xcodeproj \
             -scheme App \
+            -destination 'generic/platform=iOS' \
             -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
             -resolvePackageDependencies
 
       - name: Build unsigned iOS app and package IPA
@@ -56,6 +71,11 @@ jobs:
             -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
             build
 
           APP_PATH="$PWD/build/DerivedData/Build/Products/Release-iphoneos/App.app"
@@ -66,8 +86,8 @@ jobs:
 
           mkdir -p "$PWD/ipa/Payload"
           cp -R "$APP_PATH" "$PWD/ipa/Payload/App.app"
-          (cd "$PWD/ipa" && zip -qry "../../Cashier Gold.ipa" Payload)
-          ls -lh "../../Cashier Gold.ipa"
+          (cd "$PWD/ipa" && zip -qry "$GITHUB_WORKSPACE/Cashier Gold.ipa" Payload)
+          ls -lh "$GITHUB_WORKSPACE/Cashier Gold.ipa"
 
       - name: Upload Cashier Gold IPA
         uses: actions/upload-artifact@v4

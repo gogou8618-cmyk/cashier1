@@ -64,11 +64,14 @@ public partial class PurchasesPage
         grid.Columns.Add(new DataGridTextColumn { Header = T2("الكمية", "Quantity"), Binding = new System.Windows.Data.Binding("Quantity") { StringFormat = "0.###", Mode = System.Windows.Data.BindingMode.TwoWay, UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.LostFocus }, Width = 130 });
 
         var body = new StackPanel { Margin = new Thickness(20, 16, 20, 18) };
+        var dateTb = new TextBlock { Text = Fmt.DateTime12(purchase.CreatedAt), Margin = new Thickness(0, 4, 0, 0) };
+        dateTb.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
         body.Children.Add(UiKit.Card(new StackPanel { Children = {
             new TextBlock { Text = T2("فاتورة رقم: ", "Invoice: ") + purchase.InvoiceNo, FontWeight = FontWeights.Bold, FontSize = 16 },
-            new TextBlock { Text = Fmt.DateTime12(purchase.CreatedAt), Foreground = UiKit.Res("MutedTextBrush"), Margin = new Thickness(0, 4, 0, 0) } } }, 14, 0));
+            dateTb } }, 14, 0));
         body.Children.Add(UiKit.Card(grid, 4, 8));
-        var note = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = UiKit.Res("MutedTextBrush"), Margin = new Thickness(2, 0, 2, 8) };
+        var note = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) };
+        note.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
         note.Text = canEdit ? T2("يمكنك تعديل الكمية عند وجود خطأ (صاحب المحل والمدير فقط). سيتم تعديل رصيد المخزن بالفرق تلقائيًا. الكمية صفر = حذف الصنف من الفاتورة.", "You can fix a wrong quantity (owner/manager only). Stock is adjusted by the difference automatically. Quantity 0 removes the item.")
                             : T2("عرض فقط — تعديل الفواتير متاح لصاحب المحل والمدير.", "View only — editing invoices is for the owner and manager.");
         body.Children.Add(note);

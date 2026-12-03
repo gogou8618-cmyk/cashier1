@@ -141,6 +141,7 @@ public partial class StockPage : Page
         var p = db.Products.Find(row.ProductId);
         if (p == null) return;
         var originalSalePrice = p.SalePrice;
+        var originalMinStock = p.MinStock;
         var originalName = p.Name;
         var originalSku = p.Sku;
         var originalActive = p.IsActive;
@@ -150,7 +151,7 @@ public partial class StockPage : Page
         {
             db.SaveChanges();
             bool isBranch002 = string.Equals(Environment.GetEnvironmentVariable("CASHIERGOLD_PROFILE"), "BR002", StringComparison.OrdinalIgnoreCase);
-            if (!isBranch002 && (p.SalePrice != originalSalePrice || p.IsWeighed != originalWeighed || p.Name != originalName || p.Sku != originalSku || p.IsActive != originalActive))
+            if (!isBranch002 && (p.SalePrice != originalSalePrice || p.MinStock != originalMinStock || p.IsWeighed != originalWeighed || p.Name != originalName || p.Sku != originalSku || p.IsActive != originalActive))
             {
                 db.SyncQueue.Add(new SyncQueue { EntityType = "Product", EntityId = p.Id, Operation = "Upsert", Payload = SyncPayload.Product(p) });
                 db.SaveChanges();
@@ -191,23 +192,25 @@ public partial class StockPage : Page
         var body = new StackPanel { Margin = new Thickness(20, 16, 20, 18) };
         var head = new StackPanel();
         head.Children.Add(new TextBlock { Text = row.Name, FontSize = 18, FontWeight = FontWeights.Bold });
-        head.Children.Add(new TextBlock
+        var headInfo = new TextBlock
         {
             Text = $"{T2("الباركود", "Barcode")}: {row.Barcode}" + (string.IsNullOrWhiteSpace(row.Sku) ? "" : $"   •   SKU: {row.Sku}") + $"   •   {T2("الرصيد الحالي", "Current stock")}: {row.QtyText}",
-            Foreground = UiKit.Res("MutedTextBrush"),
             Margin = new Thickness(0, 4, 0, 0)
-        });
+        };
+        headInfo.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+        head.Children.Add(headInfo);
         body.Children.Add(UiKit.Card(head, 12, 0));
 
         if (moves.Count == 0)
         {
-            body.Children.Add(UiKit.Card(new TextBlock
+            var emptyTb = new TextBlock
             {
                 Text = T2("لا توجد حركات مسجلة لهذا الصنف.", "No movements recorded for this item."),
-                Foreground = UiKit.Res("MutedTextBrush"),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 14, 0, 14)
-            }, 14, 8));
+            };
+            emptyTb.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
+            body.Children.Add(UiKit.Card(emptyTb, 14, 8));
         }
         else
         {

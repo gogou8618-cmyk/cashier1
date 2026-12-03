@@ -31,11 +31,15 @@ public partial class SalesPage:Page{
   var previousActualCash=previousShift==null ? 0m : Math.Max(0m, previousShift.CashSales - previousShift.TraderPayments - previousShift.ShopPurchases);
   var change=previousActualCash==0m ? (actualCash>0m?100m:0m) : ((actualCash-previousActualCash)/previousActualCash)*100m;
   bool ar=LanguageManager.IsArabic; string cur=LanguageManager.Currency;
-  var gold=UiKit.Res("GoldBrush"); var up=change>=0; 
+  var gold=new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#EAB949")); gold.Freeze(); var up=change>=0; 
   var panel=new StackPanel{Margin=new Thickness(22,16,22,18)};
   var headCard=new StackPanel();
-  headCard.Children.Add(new TextBlock{Text=LanguageManager.T($"تقرير شفت {r.UserName}"),FontSize=24,FontWeight=FontWeights.Bold,Foreground=UiKit.Res("TextBrush")});
-  headCard.Children.Add(new TextBlock{Text=$"{Fmt.DateTime12(r.StartedAt)}  —  {Fmt.DateTime12(r.ClosedAt)}",Foreground=UiKit.Res("MutedTextBrush"),Margin=new Thickness(0,5,0,0)});
+  var hTitle=new TextBlock{Text=LanguageManager.T($"تقرير شفت {r.UserName}"),FontSize=24,FontWeight=FontWeights.Bold};
+  hTitle.SetResourceReference(TextBlock.ForegroundProperty,"TextBrush");
+  var hSub=new TextBlock{Text=$"{Fmt.DateTime12(r.StartedAt)}  —  {Fmt.DateTime12(r.ClosedAt)}",Margin=new Thickness(0,5,0,0)};
+  hSub.SetResourceReference(TextBlock.ForegroundProperty,"MutedTextBrush");
+  headCard.Children.Add(hTitle);
+  headCard.Children.Add(hSub);
   panel.Children.Add(headCard);
   void M(string icon,string label,decimal v,bool strong=false){ panel.Children.Add(UiKit.Card(UiKit.MetricRow(icon,LanguageManager.T(label),$"{v:#,##0.##} {cur}",strong?gold:null),13,4)); }
   panel.Children.Add(new Border{Height=10});
@@ -45,8 +49,12 @@ public partial class SalesPage:Page{
   M("bag","شراء منتج للمحل",r.ShopPurchases);
   M("db","إجمالي النقدية الفعلية بعد خصم المصاريف",actualCash,true);
   var cmp=new StackPanel();
-  cmp.Children.Add(new TextBlock{Text=LanguageManager.T("مقارنة المبيعات مع آخر يوم بيع لنفس المستخدم"),FontSize=16,FontWeight=FontWeights.Bold,Foreground=UiKit.Res("TextBrush")});
-  cmp.Children.Add(new TextBlock{Text=ar ? $"النقدية الفعلية اليوم: {actualCash:#,##0.##} ج.م   |   في الشفت السابق: {previousActualCash:#,##0.##} ج.م" : $"Actual cash today: {actualCash:#,##0.##} EGP   |   Previous shift: {previousActualCash:#,##0.##} EGP",FontSize=13,Margin=new Thickness(0,8,0,8),Foreground=UiKit.Res("MutedTextBrush"),TextWrapping=TextWrapping.Wrap});
+  var cmpTitle=new TextBlock{Text=LanguageManager.T("مقارنة المبيعات مع آخر يوم بيع لنفس المستخدم"),FontSize=16,FontWeight=FontWeights.Bold};
+  cmpTitle.SetResourceReference(TextBlock.ForegroundProperty,"TextBrush");
+  var cmpSub=new TextBlock{Text=ar ? $"النقدية الفعلية اليوم: {actualCash:#,##0.##} ج.م   |   في الشفت السابق: {previousActualCash:#,##0.##} ج.م" : $"Actual cash today: {actualCash:#,##0.##} EGP   |   Previous shift: {previousActualCash:#,##0.##} EGP",FontSize=13,Margin=new Thickness(0,8,0,8),TextWrapping=TextWrapping.Wrap};
+  cmpSub.SetResourceReference(TextBlock.ForegroundProperty,"MutedTextBrush");
+  cmp.Children.Add(cmpTitle);
+  cmp.Children.Add(cmpSub);
   var pctRow=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,2,0,6)};
   pctRow.Children.Add(Icons.Img(up?"up":"down",28,new Thickness(0,0,8,0)));
   pctRow.Children.Add(new TextBlock{Text=$"{Math.Abs(change):0.#}%",FontSize=30,FontWeight=FontWeights.Bold,Foreground=new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(up?"#35D48A":"#FF4F68")),VerticalAlignment=VerticalAlignment.Center});

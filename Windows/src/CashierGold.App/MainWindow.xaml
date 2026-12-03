@@ -35,8 +35,8 @@
       <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
        <Button x:Name="HeaderThemeBtn" Width="34" Height="30" Content="" Foreground="#FFD34B" Style="{StaticResource IconButtonStyle}" Click="Theme_Click" ToolTip="Switch theme" Margin="0,0,6,0"/>
        <Button x:Name="MenuButton" Width="34" Height="30" Content="{local:Ico menu}" Style="{StaticResource IconButtonStyle}" Click="Menu_Click" ToolTip="Menu" Margin="0,0,8,0"/>
-       <Button x:Name="MinimizeButton" Content="—" Width="34" Height="30" Style="{StaticResource CaptionButtonStyle}" Click="Minimize_Click" ToolTip="Minimize"/>
-       <Button x:Name="MaximizeButton" Content="□" Width="34" Height="30" Style="{StaticResource CaptionButtonStyle}" Click="Maximize_Click" ToolTip="Maximize"/>
+       <Button x:Name="MinimizeButton" Content="—" Width="34" Height="30" Foreground="{DynamicResource ChromeTextBrush}" Style="{StaticResource CaptionButtonStyle}" Click="Minimize_Click" ToolTip="Minimize"/>
+       <Button x:Name="MaximizeButton" Content="□" Width="34" Height="30" Foreground="{DynamicResource ChromeTextBrush}" Style="{StaticResource CaptionButtonStyle}" Click="Maximize_Click" ToolTip="Maximize"/>
        <Button x:Name="CloseButton" Content="×" Width="34" Height="30" Style="{StaticResource CaptionButtonStyle}" Click="Close_Click" ToolTip="Close" Foreground="White" Background="#D92D3F" BorderBrush="#FF66707A" BorderThickness="1" FontFamily="Segoe UI Symbol" FontWeight="Bold"/>
       </StackPanel>
      </Grid>
@@ -68,9 +68,9 @@
         </StackPanel>
        </Button>
        <Popup Grid.Column="3" x:Name="UserPopup" PlacementTarget="{Binding ElementName=UserChip}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-        <Border TextElement.Foreground="{DynamicResource TextBrush}" Margin="8" Padding="10" Width="230" CornerRadius="14" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.4" FlowDirection="RightToLeft">
+        <Border TextElement.Foreground="{DynamicResource GlassModalTextBrush}" Margin="8" Padding="10" Width="230" CornerRadius="14" Background="{DynamicResource GlassModalBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.4" FlowDirection="RightToLeft">
          <StackPanel>
-          <Button Style="{StaticResource ActionButtonStyle}" Click="PopupLogout_Click" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon logout}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="PopupLogoutText" Text="تسجيل الخروج" VerticalAlignment="Center"/></StackPanel></Button>
+          <Button Style="{StaticResource ActionButtonStyle}" Background="{DynamicResource GlassModalInputBrush}" Foreground="{DynamicResource GlassModalTextBrush}" BorderBrush="#3DFFFFFF" Click="PopupLogout_Click" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon logout}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="PopupLogoutText" Text="تسجيل الخروج" VerticalAlignment="Center"/></StackPanel></Button>
          </StackPanel>
         </Border>
        </Popup>
@@ -118,10 +118,10 @@
         <Grid x:Name="CashierFlyoutHost" MouseEnter="CashierFlyoutHost_MouseEnter" MouseLeave="CashierFlyoutHost_MouseLeave">
          <Button x:Name="PosBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="POS_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon cart}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="الكاشير" VerticalAlignment="Center"/></StackPanel></Button>
          <Popup x:Name="CashierFlyout" PlacementTarget="{Binding ElementName=PosBtn}" Placement="Left" AllowsTransparency="True" StaysOpen="True" PopupAnimation="Slide">
-          <Border TextElement.Foreground="{DynamicResource TextBrush}" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource GoldBrush}" BorderThickness="1" CornerRadius="12" Padding="8" Width="190" FlowDirection="RightToLeft">
+          <Border TextElement.Foreground="{DynamicResource GlassModalTextBrush}" Background="{DynamicResource GlassModalBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.4" CornerRadius="14" Padding="8" Width="195" FlowDirection="RightToLeft">
            <StackPanel>
-            <Button Click="StartShiftFlyout_Click" Style="{StaticResource ActionButtonStyle}" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon play}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="FlyStartText" Text="بدء شفت جديد" VerticalAlignment="Center"/></StackPanel></Button>
-            <Button Click="CloseShiftFlyout_Click" Style="{StaticResource ActionButtonStyle}" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon stop}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="FlyCloseText" Text="تقفيل الشفت" VerticalAlignment="Center"/></StackPanel></Button>
+            <Button Click="StartShiftFlyout_Click" Style="{StaticResource ActionButtonStyle}" Background="{DynamicResource GlassModalInputBrush}" Foreground="{DynamicResource GlassModalTextBrush}" BorderBrush="#3DFFFFFF" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon play}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="FlyStartText" Text="بدء شفت جديد" VerticalAlignment="Center"/></StackPanel></Button>
+            <Button Click="CloseShiftFlyout_Click" Style="{StaticResource ActionButtonStyle}" Background="{DynamicResource GlassModalInputBrush}" Foreground="{DynamicResource GlassModalTextBrush}" BorderBrush="#3DFFFFFF" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon stop}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="FlyCloseText" Text="تقفيل الشفت" VerticalAlignment="Center"/></StackPanel></Button>
            </StackPanel>
           </Border>
          </Popup>

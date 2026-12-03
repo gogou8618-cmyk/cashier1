@@ -41,17 +41,49 @@ public class UserEditor:Window
  public UserEditor(AppUser? existing)
  {
   isEdit=existing!=null;
-  Title=LanguageManager.T(isEdit?"تعديل مستخدم":"إضافة مستخدم"); Width=460; Height=520; FlowDirection=LanguageManager.Direction;
-  var p=new StackPanel{Margin=new Thickness(20)};
-  p.Children.Add(new TextBlock{Text=LanguageManager.T("اسم المستخدم")});p.Children.Add(name);
-  p.Children.Add(new TextBlock{Text=LanguageManager.T("الاسم الظاهر")});p.Children.Add(display);
-  p.Children.Add(new TextBlock{Text=LanguageManager.T(isEdit?"كلمة المرور (اختياري للتعديل)":"كلمة المرور")});p.Children.Add(pass);
-  p.Children.Add(new TextBlock{Text=LanguageManager.T("الصلاحية")});role.ItemsSource=new[]{"Cashier","Manager","Owner"};p.Children.Add(role);
-  p.Children.Add(new TextBlock{Text=LanguageManager.T("الفرع")});
-  using(var db=new AppDbContext()){branch.ItemsSource=db.Branches.AsNoTracking().ToList();branch.DisplayMemberPath="Name";branch.SelectedValuePath="Id";}p.Children.Add(branch);
-  var b=new Button{Content=LanguageManager.T("حفظ"),Margin=new Thickness(4,20,4,4)};b.Click+=(_,__)=>Save();p.Children.Add(b);Content=p;
+  bool ar=LanguageManager.IsArabic;
+  Title=LanguageManager.T(isEdit?"تعديل مستخدم":"إضافة مستخدم");
+  Width=480; MinWidth=450; SizeToContent=SizeToContent.Height;
+  Owner=UiKit.ActiveWindow() is {IsVisible:true} ow?ow:null;
+  WindowStartupLocation=Owner!=null?WindowStartupLocation.CenterOwner:WindowStartupLocation.CenterScreen;
+  FlowDirection=LanguageManager.Direction;
+
+  var p=new StackPanel{Margin=new Thickness(26,18,26,22),FlowDirection=LanguageManager.Direction};
+  void AddLbl(string t){var l=new TextBlock{Text=t,FontSize=13,FontWeight=FontWeights.SemiBold,Margin=new Thickness(4,8,4,4)};l.SetResourceReference(TextBlock.ForegroundProperty,"MutedTextBrush");p.Children.Add(l);}
+
+  AddLbl(LanguageManager.T("اسم المستخدم")); p.Children.Add(name);
+  AddLbl(LanguageManager.T("الاسم الظاهر")); p.Children.Add(display);
+  AddLbl(LanguageManager.T(isEdit?"كلمة المرور (اختياري للتعديل)":"كلمة المرور")); p.Children.Add(pass);
+
+  AddLbl(LanguageManager.T("الصلاحية"));
+  role.Margin=new Thickness(4); role.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+  role.ItemsSource=new[]{"Cashier","Manager","Owner"};
+  p.Children.Add(role);
+
+  AddLbl(LanguageManager.T("الفرع"));
+  branch.Margin=new Thickness(4); branch.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+  var branchText=new FrameworkElementFactory(typeof(TextBlock));
+  branchText.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Name"));
+  branch.ItemTemplate=new DataTemplate{VisualTree=branchText};
+  branch.SelectedValuePath="Id";
+  using(var db=new AppDbContext()){branch.ItemsSource=db.Branches.AsNoTracking().OrderBy(x=>x.Name).ToList();}
+  p.Children.Add(branch);
+
+  var btns=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,18,0,0),FlowDirection=LanguageManager.Direction};
+  var save=UiKit.DialogButton(ar?"حفظ":"Save",true);
+  save.Margin=new Thickness(0);
+  save.Click+=(_,__)=>Save();
+  var cancel=UiKit.DialogButton(ar?"إلغاء":"Cancel",false);
+  cancel.IsCancel=true;
+  cancel.Margin=ar?new Thickness(0,0,10,0):new Thickness(10,0,0,0);
+  cancel.Click+=(_,__)=>{DialogResult=false;Close();};
+  btns.Children.Add(save); btns.Children.Add(cancel); p.Children.Add(btns);
+
   if(existing!=null){name.Text=existing.UserName;display.Text=existing.DisplayName;role.SelectedItem=existing.Role;branch.SelectedValue=existing.BranchId;User=new AppUser{Id=existing.Id,UserName=existing.UserName,DisplayName=existing.DisplayName,Role=existing.Role,BranchId=existing.BranchId,PasswordHash=existing.PasswordHash,IsActive=existing.IsActive};}
   else {role.SelectedIndex=0;if(branch.Items.Count>0)branch.SelectedIndex=0;}
+
+  UiKit.Chrome(this,Title,isEdit?"edit":"users",p,darkGlass:true);
+  Loaded+=(_,__)=>name.Focus();
  }
  void Save()
  {

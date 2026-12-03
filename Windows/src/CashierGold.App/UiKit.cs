@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -17,8 +18,131 @@ public static class UiKit
         Application.Current?.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && w.IsVisible)
         ?? Application.Current?.MainWindow;
 
+    sealed class OwnerBackdropState
+    {
+        public int Count;
+        public Effect? PreviousEffect;
+        public FrameworkElement? EffectTarget;
+        public Panel? DimHost;
+        public Border? DimOverlay;
+    }
+
+    static readonly ConditionalWeakTable<Window, OwnerBackdropState> BackdropStates = new();
+
+    static Brush FrozenBrush(string hex)
+    {
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        b.Freeze();
+        return b;
+    }
+
+    static Brush FrozenGradient(params (string color, double offset)[] stops)
+    {
+        var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        foreach (var (c, o) in stops)
+            g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(c), o));
+        g.Freeze();
+        return g;
+    }
+
+    static void ApplyDarkGlassResources(FrameworkElement target)
+    {
+        var r = target.Resources;
+        r["TextBrush"] = FrozenBrush("#F8FAFC");
+        r["MutedTextBrush"] = FrozenBrush("#CBD5E1");
+        r["ButtonTextBrush"] = FrozenBrush("#F8FAFC");
+        r["GlassModalTextBrush"] = FrozenBrush("#F8FAFC");
+        r["GlassModalMutedBrush"] = FrozenBrush("#CBD5E1");
+        r["InputBrush"] = FrozenBrush("#AD060B15");
+        r["InputFocusBrush"] = FrozenBrush("#DB0C1526");
+        r["GlassModalInputBrush"] = FrozenBrush("#AD060B15");
+        r["BorderBrush"] = FrozenBrush("#52647D9E");
+        r["SpecularTopBrush"] = FrozenBrush("#38F4FAFF");
+        r["ButtonBrush"] = FrozenBrush("#A6131E30");
+        r["ButtonHoverBrush"] = FrozenBrush("#CF1C2C46");
+        r["ButtonPressedBrush"] = FrozenBrush("#E8253A57");
+        r["HeaderBrush"] = FrozenBrush("#C8111B2E");
+        r["InsetBrush"] = FrozenBrush("#9E090F1A");
+        r["RowBrush"] = FrozenBrush("#78111A2B");
+        r["ProgressTrackBrush"] = FrozenBrush("#2A3B52");
+        r["GoldBrush"] = FrozenBrush("#EAB949");
+        r["GoldBrightBrush"] = FrozenBrush("#F7D378");
+        r["GoldSoftBrush"] = FrozenBrush("#4A3812");
+        r["CyanBrush"] = FrozenBrush("#5CE1F6");
+        r["LinkBrush"] = FrozenBrush("#5CE1F6");
+        r["DangerBrush"] = FrozenBrush("#FB7185");
+        r["DangerSoftBrush"] = FrozenBrush("#441524");
+        r["SuccessBrush"] = FrozenBrush("#34D399");
+        r["SuccessSoftBrush"] = FrozenBrush("#0E3F30");
+        r["WarningBrush"] = FrozenBrush("#F59E0B");
+        r["CardBrush"] = FrozenGradient(("#9E131D30", 0d), ("#A80D1524", 1d));
+        r["CardGoldBrush"] = FrozenGradient(("#A6121A2C", 0d), ("#B2090D16", 1d));
+        r["GlassEdgeBrush"] = FrozenGradient(("#CCF7D378", 0d), ("#AAEAB949", 0.5d), ("#88B8862E", 1d));
+        r["GlassEdgeSoftBrush"] = FrozenGradient(("#885CE1F6", 0d), ("#66FFFFFF", 0.35d), ("#88EAB949", 0.65d), ("#775CE1F6", 1d));
+    }
+
+    public static void BindOwnerBackdrop(Window win)
+    {
+        Window? owner = win.Owner;
+        if (owner == null || !owner.IsVisible || owner == win) return;
+        bool active = false;
+        void Attach()
+        {
+            if (active || owner.Dispatcher.HasShutdownStarted) return;
+            active = true;
+            var state = BackdropStates.GetOrCreateValue(owner);
+            if (state.Count == 0)
+            {
+                var root = owner.Content as FrameworkElement;
+                state.EffectTarget = root;
+                if (root != null)
+                {
+                    state.PreviousEffect = root.Effect;
+                    root.Effect = new BlurEffect { Radius = 7.5, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
+                }
+                Panel? hostPanel = root as Panel ?? (root as Border)?.Child as Panel ?? (root as Decorator)?.Child as Panel;
+                if (hostPanel != null)
+                {
+                    var dim = new Border
+                    {
+                        Background = new SolidColorBrush(Color.FromArgb(0x62, 0x02, 0x06, 0x12)),
+                        IsHitTestVisible = false
+                    };
+                    if (hostPanel is Grid)
+                    {
+                        Grid.SetRowSpan(dim, 32);
+                        Grid.SetColumnSpan(dim, 32);
+                    }
+                    Panel.SetZIndex(dim, int.MaxValue);
+                    hostPanel.Children.Add(dim);
+                    state.DimHost = hostPanel;
+                    state.DimOverlay = dim;
+                }
+            }
+            state.Count++;
+        }
+        void Release()
+        {
+            if (!active || owner.Dispatcher.HasShutdownStarted) return;
+            active = false;
+            if (!BackdropStates.TryGetValue(owner, out var state)) return;
+            state.Count = Math.Max(0, state.Count - 1);
+            if (state.Count == 0)
+            {
+                if (state.EffectTarget != null) state.EffectTarget.Effect = state.PreviousEffect;
+                if (state.DimHost != null && state.DimOverlay != null) state.DimHost.Children.Remove(state.DimOverlay);
+                state.EffectTarget = null;
+                state.PreviousEffect = null;
+                state.DimHost = null;
+                state.DimOverlay = null;
+            }
+        }
+        Attach();
+        win.Closed += (_, _) => Release();
+    }
+
     /// <summary>Borderless glass dialog with gold frame, icon + title bar and close button.</summary>
-    public static Window Shell(string title, string icon, double width, double height, FrameworkElement body, Window? owner = null, bool resizable = false, bool darkGlass = false)
+    public static Window Shell(string title, string icon, double width, double height, FrameworkElement body, Window? owner = null, bool resizable = false, bool darkGlass = true)
     {
         var win = new Window { Width = width, Height = height, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = (owner ?? ActiveWindow()) is { IsVisible: true } ow ? ow : null };
         if (win.Owner == null) win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -28,8 +152,13 @@ public static class UiKit
     }
 
     /// <summary>Turns any Window into the borderless glass dialog style.</summary>
-    public static void Chrome(Window win, string title, string icon, FrameworkElement body, bool darkGlass = false)
+    public static void Chrome(Window win, string title, string icon, FrameworkElement body, bool darkGlass = true)
     {
+        if (win.Owner == null && ActiveWindow() is { IsVisible: true } ow && ow != win)
+        {
+            win.Owner = ow;
+            win.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
         win.WindowStyle = WindowStyle.None; win.AllowsTransparency = true; win.Background = Brushes.Transparent;
         win.ShowInTaskbar = false; if (win.ResizeMode == ResizeMode.CanResize) win.ResizeMode = ResizeMode.NoResize;
         win.FlowDirection = LanguageManager.Direction;
@@ -74,11 +203,14 @@ public static class UiKit
             ClipToBounds = true,
             SnapsToDevicePixels = true
         };
+        if (darkGlass) ApplyDarkGlassResources(fgBorder);
         host.Children.Add(fgBorder);
         win.Content = host;
         TextElement.SetForeground(fgBorder, contentTextBrush);
         TextOptions.SetTextFormattingMode(fgBorder, TextFormattingMode.Display);
         TextOptions.SetTextRenderingMode(fgBorder, TextRenderingMode.ClearType);
+        BindOwnerBackdrop(win);
+        win.Loaded += (_, _) => { try { PlaceholderService.RefreshAll(fgBorder); } catch { } };
         win.KeyDown += (_, e) => { if (e.Key == Key.Escape) { try { win.DialogResult = false; } catch { win.Close(); } } };
     }
 
@@ -200,8 +332,13 @@ public static class UiKit
     }
 
     // ---------- shared building blocks ----------
-    public static Border Card(UIElement child, double pad = 14, double margin = 5) => new()
-    { Background = Res("CardBrush"), BorderBrush = Res("GlassEdgeSoftBrush"), BorderThickness = new Thickness(1.1), CornerRadius = new CornerRadius(14), Padding = new Thickness(pad), Margin = new Thickness(0, margin, 0, margin), Child = child };
+    public static Border Card(UIElement child, double pad = 14, double margin = 5)
+    {
+        var b = new Border { BorderThickness = new Thickness(1.1), CornerRadius = new CornerRadius(14), Padding = new Thickness(pad), Margin = new Thickness(0, margin, 0, margin), Child = child };
+        b.SetResourceReference(Border.BackgroundProperty, "CardBrush");
+        b.SetResourceReference(Border.BorderBrushProperty, "GlassEdgeSoftBrush");
+        return b;
+    }
 
     public static Grid MetricRow(string icon, string label, string value, Brush? valueBrush = null)
     {
@@ -210,9 +347,12 @@ public static class UiKit
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.Children.Add(Icons.Img(icon, 26, new Thickness(0, 0, 12, 0)));
-        var l = new TextBlock { Text = label, FontSize = 15, Foreground = Res("MutedTextBrush"), VerticalAlignment = VerticalAlignment.Center };
+        var l = new TextBlock { Text = label, FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
+        l.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
         Grid.SetColumn(l, 1); g.Children.Add(l);
-        var v = new TextBlock { Text = value, FontSize = 18, FontWeight = FontWeights.Bold, Foreground = valueBrush ?? Res("TextBrush"), VerticalAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
+        var v = new TextBlock { Text = value, FontSize = 18, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
+        if (valueBrush != null) v.Foreground = valueBrush;
+        else v.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
         Grid.SetColumn(v, 2); g.Children.Add(v);
         return g;
     }

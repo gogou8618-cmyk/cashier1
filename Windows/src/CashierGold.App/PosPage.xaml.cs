@@ -142,11 +142,14 @@ public partial class PosPage : Page
         grid.Columns.Add(new DataGridTextColumn { Header = TT("السعر", "Price"), Binding = new System.Windows.Data.Binding("UnitPrice") { StringFormat = "#,##0.##" }, Width = 100 });
         grid.Columns.Add(new DataGridTextColumn { Header = TT("الإجمالي", "Total"), Binding = new System.Windows.Data.Binding("LineTotal") { StringFormat = "#,##0.##" }, Width = 110 });
         var body = new StackPanel { Margin = new Thickness(20, 16, 20, 18) };
+        var invMeta = new TextBlock { Text = Fmt.DateTime12(sale.CreatedAt) + "   •   " + (sale.PaymentMethod == "Cash" ? TT("نقدي", "Cash") : TT("بطاقة", "Card")), Margin = new Thickness(0, 4, 0, 0) };
+        invMeta.SetResourceReference(TextBlock.ForegroundProperty, "MutedTextBrush");
         body.Children.Add(UiKit.Card(new StackPanel { Children = {
             new TextBlock { Text = TT("فاتورة رقم: ", "Invoice: ") + sale.InvoiceNo, FontWeight = FontWeights.Bold, FontSize = 16 },
-            new TextBlock { Text = Fmt.DateTime12(sale.CreatedAt) + "   •   " + (sale.PaymentMethod == "Cash" ? TT("نقدي", "Cash") : TT("بطاقة", "Card")), Foreground = UiKit.Res("MutedTextBrush"), Margin = new Thickness(0, 4, 0, 0) } } }, 14, 0));
+            invMeta } }, 14, 0));
         body.Children.Add(UiKit.Card(grid, 4, 8));
-        body.Children.Add(UiKit.Card(UiKit.MetricRow("cash", TT("إجمالي الفاتورة", "Invoice total"), $"{sale.Total:#,##0.##} {LanguageManager.Currency}", UiKit.Res("GoldBrush")), 14, 0));
+        var modalGold = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#EAB949")); modalGold.Freeze();
+        body.Children.Add(UiKit.Card(UiKit.MetricRow("cash", TT("إجمالي الفاتورة", "Invoice total"), $"{sale.Total:#,##0.##} {LanguageManager.Currency}", modalGold), 14, 0));
         var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0), FlowDirection = FlowDirection.LeftToRight };
         Window? win = null;
         var closeB = new Button { Content = TT("إغلاق", "Close"), Style = (Style)FindResource("ActionButtonStyle"), MinWidth = 110, Height = 42 };

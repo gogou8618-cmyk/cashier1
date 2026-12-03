@@ -101,7 +101,7 @@
  <Button x:Name="ClearButton" Click="Clear_Click" Style="{StaticResource ActionButtonStyle}" Width="128" Height="62" Margin="0,0,6,0" Padding="6,4">
   <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" VerticalAlignment="Center">
    <Image Source="{local:Icon refresh}" Width="30" Height="30" VerticalAlignment="Center" Margin="0,0,8,0"/>
-   <TextBlock x:Name="ClearButtonLabel" Text="تفريغ" Foreground="White" FontWeight="Bold" FontSize="15" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+   <TextBlock x:Name="ClearButtonLabel" Text="تفريغ" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontWeight="Bold" FontSize="15" VerticalAlignment="Center" HorizontalAlignment="Center"/>
   </StackPanel>
  </Button>
  <Button x:Name="CardButton" Click="Card_Click" Style="{StaticResource CardPaymentButtonStyle}" Width="128" Height="62" Margin="0,0,6,0" Padding="6,4">

@@ -59,10 +59,10 @@ public static class ThemeManager
         Set("UserToolbarBrush", dark ? "#DC101B2E" : "#F5FFFFFF");
 
         // Fixed dark smoked translucent glass for ALL messages & prompts (Dark + Light)
-        Set("GlassModalBrush", "#940A111E");
-        Set("GlassModalTextBrush", "#F4F7FB");
+        Set("GlassModalBrush", "#A60C1423");
+        Set("GlassModalTextBrush", "#F8FAFC");
         Set("GlassModalMutedBrush", "#CBD5E1");
-        Set("GlassModalInputBrush", "#8C070C16");
+        Set("GlassModalInputBrush", "#AB060B15");
 
         // ---- interactive accent: crystal cyan & brushed gold ----
         Set("CyanBrush", dark ? "#5CE1F6" : "#088296");
