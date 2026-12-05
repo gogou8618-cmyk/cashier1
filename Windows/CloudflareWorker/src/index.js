@@ -93,6 +93,15 @@ async function issueSession(env, username, companyCode = "MAIN") {
   return { accessToken, refreshToken, expiresIn: ACCESS_TOKEN_SECONDS };
 }
 
+// FIX86: granular mobile-account roles (owner/admin/manager/cashier) — previously only
+// owner/admin could even log in here, which silently locked out every Manager/Cashier
+// mobile account created from the app's "Users" page (they got "invalid credentials").
+const ALLOWED_USER_ROLES = new Set(["owner", "admin", "manager", "cashier"]);
+function normalizeUserRole(raw) {
+  const r = String(raw || "").trim().toLowerCase();
+  return r === "employee" ? "cashier" : r;
+}
+
 async function handleAuthLogin(req, env) {
   const b = await req.json().catch(() => ({}));
   const username = String(b.username || "").trim(), password = String(b.password || ""), companyCode = String(b.companyCode || "MAIN").trim().toUpperCase();
@@ -101,12 +110,12 @@ async function handleAuthLogin(req, env) {
   const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
   if (!company || !company.active) return { status: 401, body: { error: "بيانات الدخول غير صحيحة" } };
   const row = await env.DB.prepare("SELECT username,password_hash,role,display_name,active FROM owner_users WHERE username=? AND company_code=?").bind(username, companyCode).first();
-  const role = String(row?.role || "").toLowerCase();
-  if (!row || !row.active || (role !== "owner" && role !== "admin")) { await log(env, null, "auth", "Login", 1, "blocked", username); return { status: 401, body: { error: "بيانات الدخول غير صحيحة" } }; }
+  const role = normalizeUserRole(row?.role);
+  if (!row || !row.active || !ALLOWED_USER_ROLES.has(role)) { await log(env, null, "auth", "Login", 1, "blocked", username); return { status: 401, body: { error: "بيانات الدخول غير صحيحة" } }; }
   if (!(await verifyPbkdf2(password, row.password_hash))) { await log(env, null, "auth", "Login", 1, "blocked", username); return { status: 401, body: { error: "بيانات الدخول غير صحيحة" } }; }
   const session = await issueSession(env, username, companyCode);
   await log(env, null, "auth", "Login", 1, "ok", username);
-  return { status: 200, body: { ...session, displayName: row.display_name || username, companyCode } };
+  return { status: 200, body: { ...session, displayName: row.display_name || username, companyCode, role: row.role } };
 }
 
 async function handleAuthRefresh(req, env) {
@@ -117,11 +126,11 @@ async function handleAuthRefresh(req, env) {
   const row = await env.DB.prepare("SELECT username,company_code,expires_at,revoked FROM refresh_tokens WHERE token_hash=?").bind(hash).first();
   if (!row || row.revoked || new Date(row.expires_at).getTime() < Date.now()) return { status: 401, body: { error: "انتهت الجلسة، الرجاء تسجيل الدخول مرة أخرى" } };
   const user = await env.DB.prepare("SELECT username,role,active,display_name FROM owner_users WHERE username=? AND company_code=?").bind(row.username, row.company_code || "MAIN").first();
-  const role = String(user?.role || "").toLowerCase();
-  if (!user || !user.active || (role !== "owner" && role !== "admin")) return { status: 401, body: { error: "الحساب غير نشط" } };
+  const role = normalizeUserRole(user?.role);
+  if (!user || !user.active || !ALLOWED_USER_ROLES.has(role)) return { status: 401, body: { error: "الحساب غير نشط" } };
   await env.DB.prepare("UPDATE refresh_tokens SET revoked=1 WHERE token_hash=?").bind(hash).run(); // دوران رمز التجديد
   const session = await issueSession(env, user.username, row.company_code || "MAIN");
-  return { status: 200, body: { ...session, displayName: user.display_name || user.username, companyCode: row.company_code || "MAIN" } };
+  return { status: 200, body: { ...session, displayName: user.display_name || user.username, companyCode: row.company_code || "MAIN", role: user.role } };
 }
 
 async function handleAuthLogout(req, env) {
@@ -152,12 +161,15 @@ async function authenticate(req, env) {
     // تحقق من حالة الحساب وصلاحيته في كل طلب، حتى يُسحب الوصول فور تعطيل المالك أو تغيير دوره.
     const companyCode = String(payload.companyCode || "MAIN").toUpperCase();
     const user = await env.DB.prepare("SELECT role,active FROM owner_users WHERE username=? AND company_code=?").bind(payload.sub, companyCode).first();
-    const role = String(user?.role || "").toLowerCase();
-    if (!user || !user.active || (role !== "owner" && role !== "admin"))
-      return { error: "الحساب غير نشط أو لم تعد لديه صلاحية المالك", status: 401 };
+    const userRole = normalizeUserRole(user?.role);
+    if (!user || !user.active || !ALLOWED_USER_ROLES.has(userRole))
+      return { error: "الحساب غير نشط أو لم تعد لديه الصلاحية", status: 401 };
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { error: "الشركة غير نشطة", status: 401 };
-    return { role: "owner", viaUserToken: true, username: payload.sub, companyCode };
+    // "role" يبقى علامة عامة على وجود جلسة مستخدم صالحة (يُستخدم في مسارات المزامنة القديمة)،
+    // والصلاحية الفعلية (owner/admin/manager/cashier) في "userRole" — كل endpoint إداري
+    // لازم يتحقق من userRole صراحةً قبل تنفيذ أي عملية حساسة.
+    return { role: "owner", userRole, viaUserToken: true, username: payload.sub, companyCode };
   }
   const key = (req.headers.get("X-CashierGold-Key") || "").trim();
   if (!key) return { error: "مفتاح الاتصال مفقود", status: 401 };
@@ -609,6 +621,11 @@ async function handleMobileReturn(req, env, auth) {
 
 async function handleAdmin(req, url, env, auth) {
   if (auth.role !== "owner") return { status: 403, body: { error: "هذه العملية لصاحب الشركة فقط" } };
+  // FIX86: قبل إضافة صلاحيات Manager/Cashier، كان أي مستخدم موبايل مسجّل دخوله (مهما كان دوره)
+  // يمر من هنا تلقائيًا لأن auth.role تبقى "owner" كعلامة عامة فقط. دلوقتي لازم نتحقق من
+  // userRole الفعلي — الإدارة (مستخدمين/فروع/أسعار) تبقى لصاحب الشركة أو مدير النظام فقط.
+  if (auth.viaUserToken && auth.userRole !== "owner" && auth.userRole !== "admin")
+    return { status: 403, body: { error: "هذه الصلاحية متاحة لصاحب الشركة أو مدير النظام فقط" } };
   const path = url.pathname, m = req.method;
   if (path === "/api/admin/companies" && m === "POST") {
     if (!auth.viaMasterKey) return { status: 403, body: { error: "إنشاء الشركات متاح بمفتاح الإدارة المركزي فقط" } };
@@ -664,24 +681,30 @@ async function handleAdmin(req, url, env, auth) {
     }
   }
   if (path === "/api/admin/users" && m === "GET") {
-    const rs = await env.DB.prepare("SELECT username,role,display_name,active,updated_at FROM owner_users WHERE company_code=? AND lower(username)<>'gold' AND lower(role)='owner' ORDER BY username").bind(auth.companyCode).all();
+    // FIX86: كان بيعرض حسابات "Owner" فقط ويخفي gold؛ دلوقتي يعرض كل الحسابات (Owner/Admin/Manager/Cashier)
+    // عشان صاحب الشركة يشوف حساب gold موجود (من غير كلمة المرور)، وباقي أدوات الحماية بتمنع تعديله/حذفه.
+    const rs = await env.DB.prepare("SELECT username,role,display_name,active,updated_at FROM owner_users WHERE company_code=? ORDER BY username").bind(auth.companyCode).all();
     return { status: 200, body: { users: (rs.results || []).map(u => ({ ...u, active: !!u.active })) } };
   }
   if (path === "/api/admin/users" && m === "POST") {
+    // FIX86: كان بيسمح بإنشاء حساب "Owner" فقط من هنا؛ دلوقتي يسمح أيضًا بإنشاء Manager/Cashier
+    // (نفس الصلاحيات اللي صفحة "المستخدمين" في تطبيق الموبايل بترسلها بالفعل).
     const b = await req.json().catch(() => ({}));
-    const username = String(b.username || "").trim(), password = String(b.password || ""), role = String(b.role || "").trim().toLowerCase();
+    const username = String(b.username || "").trim(), password = String(b.password || ""), roleRaw = String(b.role || "owner").trim().toLowerCase();
     const companyCode = auth.viaMasterKey ? String(b.companyCode || "MAIN").trim().toUpperCase() : auth.companyCode;
-    if (!username || username.length > 64 || password.length < 8 || role !== "owner")
-      return { status: 400, body: { error: "إضافة حساب مالك فقط متاحة هنا؛ حساب الأدمن ثابت ومحمي" } };
+    const roleMap = { owner: "Owner", manager: "Manager", cashier: "Cashier" };
+    const storedRole = roleMap[roleRaw];
+    if (!username || username.length > 64 || password.length < 8 || !storedRole)
+      return { status: 400, body: { error: "بيانات المستخدم غير صحيحة (كلمة المرور 8 أحرف على الأقل والدور مالك/مدير/كاشير)" } };
     if (username.toLowerCase() === "gold") return { status: 403, body: { error: "حساب مدير النظام gold محمي" } };
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { status: 404, body: { error: "الشركة غير موجودة أو موقوفة" } };
     if (await env.DB.prepare("SELECT 1 x FROM owner_users WHERE username=?").bind(username).first()) return { status: 409, body: { error: "اسم المستخدم موجود بالفعل" } };
     const passwordHash = await hashPbkdf2(password), displayName = String(b.displayName || "").trim() || username;
     await env.DB.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,display_name,active,updated_at) VALUES(?,?,?,?,?,1,?)")
-      .bind(username, companyCode, passwordHash, "Owner", displayName, now()).run();
-    await log(env, null, "admin", "OwnerUser", 1, "ok", `إضافة حساب دخول الموبايل: ${username}`, companyCode);
-    return { status: 201, body: { username, role: "Owner", displayName, active: true } };
+      .bind(username, companyCode, passwordHash, storedRole, displayName, now()).run();
+    await log(env, null, "admin", "OwnerUser", 1, "ok", `إضافة حساب: ${username} (${storedRole})`, companyCode);
+    return { status: 201, body: { username, role: storedRole, displayName, active: true } };
   }
   if (path === "/api/admin/users/upsert" && m === "POST") {
     // يستدعيه برنامج سطح المكتب تلقائيًا كل ما يُحفظ مستخدم "مالك/أدمن" — لتفعيل دخوله من تطبيق الموبايل.
@@ -732,16 +755,20 @@ async function handleAdmin(req, url, env, auth) {
     const b = await req.json().catch(() => ({}));
     if (typeof b.active !== "boolean" && typeof b.displayName !== "string" && typeof b.role !== "string")
       return { status: 400, body: { error: "لا توجد تغييرات صالحة" } };
+    // FIX86: كان بيرفض أي دور غير "owner" برسالة 400 فورًا، وده بيمنع ترقية/تخفيض المستخدم
+    // لـ Manager أو Cashier، وكمان بيخلي حماية "آخر مالك نشط" تحت دي كود ميت (مستحيل الوصول له).
+    const roleMap = { owner: "Owner", admin: "Admin", manager: "Manager", cashier: "Cashier" };
     const role = typeof b.role === "string" ? b.role.trim().toLowerCase() : null;
-    if (role !== null && role !== "owner") return { status: 400, body: { error: "لا يمكن تغيير الدور إلى الأدمن" } };
-    if (String(user.role).toLowerCase() === "owner" && user.active && (b.active === false || role === "admin")) {
+    if (role !== null && !roleMap[role]) return { status: 400, body: { error: "الدور يجب أن يكون مالك/أدمن/مدير/كاشير" } };
+    const nextRole = role === null ? null : roleMap[role];
+    if (String(user.role).toLowerCase() === "owner" && user.active && (b.active === false || (nextRole && nextRole !== "Owner"))) {
       const ownerRows = await env.DB.prepare("SELECT role,active FROM owner_users WHERE company_code=?").bind(auth.companyCode).all();
       const activeOwners = (ownerRows.results || []).filter(u => String(u.role).toLowerCase() === "owner" && !!u.active).length;
       if (activeOwners <= 1) return { status: 409, body: { error: "لا يمكن تعطيل أو تخفيض صلاحية آخر مالك نشط في الشركة" } };
     }
     const displayName = typeof b.displayName === "string" ? (b.displayName.trim() || username) : null;
     await env.DB.prepare("UPDATE owner_users SET active=COALESCE(?,active),display_name=COALESCE(?,display_name),role=COALESCE(?,role),updated_at=? WHERE username=?")
-      .bind(typeof b.active === "boolean" ? (b.active ? 1 : 0) : null, displayName, role === null ? null : role === "owner" ? "Owner" : "Admin", now(), username).run();
+      .bind(typeof b.active === "boolean" ? (b.active ? 1 : 0) : null, displayName, nextRole, now(), username).run();
     await log(env, null, "admin", "OwnerUser", 1, "ok", `تعديل حساب دخول الموبايل: ${username}`, auth.companyCode);
     return { status: 200, body: { ok: true } };
   }
