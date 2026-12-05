@@ -35,8 +35,8 @@
       <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
        <Button x:Name="HeaderThemeBtn" Width="34" Height="30" Content="" Foreground="#FFD34B" Style="{StaticResource IconButtonStyle}" Click="Theme_Click" ToolTip="Switch theme" Margin="0,0,6,0"/>
        <Button x:Name="MenuButton" Width="34" Height="30" Content="{local:Ico menu}" Style="{StaticResource IconButtonStyle}" Click="Menu_Click" ToolTip="Menu" Margin="0,0,8,0"/>
-       <Button x:Name="MinimizeButton" Content="—" Width="34" Height="30" Foreground="{DynamicResource ChromeTextBrush}" Style="{StaticResource CaptionButtonStyle}" Click="Minimize_Click" ToolTip="Minimize"/>
-       <Button x:Name="MaximizeButton" Content="□" Width="34" Height="30" Foreground="{DynamicResource ChromeTextBrush}" Style="{StaticResource CaptionButtonStyle}" Click="Maximize_Click" ToolTip="Maximize"/>
+       <Button x:Name="MinimizeButton" Content="—" Width="34" Height="30" Foreground="{DynamicResource ChromeTextBrush}" FontWeight="Bold" Style="{StaticResource CaptionButtonStyle}" Click="Minimize_Click" ToolTip="Minimize"/>
+       <Button x:Name="MaximizeButton" Content="□" Width="34" Height="30" Foreground="{DynamicResource ChromeTextBrush}" FontWeight="Bold" Style="{StaticResource CaptionButtonStyle}" Click="Maximize_Click" ToolTip="Maximize"/>
        <Button x:Name="CloseButton" Content="×" Width="34" Height="30" Style="{StaticResource CaptionButtonStyle}" Click="Close_Click" ToolTip="Close" Foreground="White" Background="#D92D3F" BorderBrush="#FF66707A" BorderThickness="1" FontFamily="Segoe UI Symbol" FontWeight="Bold"/>
       </StackPanel>
      </Grid>
