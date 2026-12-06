@@ -48,7 +48,7 @@ set "SDK_DIR_FWD=%ANDROID_HOME:\=/%"
 > "android\local.properties" echo sdk.dir=%SDK_DIR_FWD%
 
 if not exist "node_modules" (
-  echo [1/3] Installing npm dependencies...
+  echo [1/4] Installing npm dependencies...
   call npm install
   if errorlevel 1 (
     echo [ERROR] npm install failed.
@@ -56,10 +56,10 @@ if not exist "node_modules" (
     exit /b 1
   )
 ) else (
-  echo [1/3] Dependencies found.
+  echo [1/4] Dependencies found.
 )
 
-echo [2/3] Building web assets and syncing Android...
+echo [2/4] Building web assets and syncing Android...
 call npm run android:sync
 if errorlevel 1 (
   echo [ERROR] android:sync failed.
@@ -67,9 +67,39 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [3/3] Building app-debug.apk (first run may take 2-4 minutes)...
+echo [3/4] Configuring persistent local APK signing key...
+set "SIGN_DIR=%USERPROFILE%\.cashiergold-signing"
+set "KEYSTORE_PATH=%SIGN_DIR%\release.keystore"
+set "SIGN_ENV=%SIGN_DIR%\signing.bat"
+if not exist "%SIGN_DIR%" mkdir "%SIGN_DIR%"
+
+if not exist "%KEYSTORE_PATH%" goto :create_keystore
+if not exist "%SIGN_ENV%" goto :create_keystore
+goto :load_keystore
+
+:create_keystore
+if exist "%KEYSTORE_PATH%" del /f /q "%KEYSTORE_PATH%"
+if exist "%SIGN_ENV%" del /f /q "%SIGN_ENV%"
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "[guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N').Substring(0,8)"`) do set "GEN_PASS=%%P"
+set "KEYTOOL_CMD=keytool"
+if defined JAVA_HOME (
+  if exist "%JAVA_HOME%\bin\keytool.exe" set "KEYTOOL_CMD=%JAVA_HOME%\bin\keytool.exe"
+)
+"%KEYTOOL_CMD%" -genkeypair -v -keystore "%KEYSTORE_PATH%" -storetype PKCS12 -alias cashiergold -keyalg RSA -keysize 2048 -validity 10000 -storepass "!GEN_PASS!" -keypass "!GEN_PASS!" -dname "CN=Cashier Gold, OU=Mobile, O=Cashier Gold, L=Cairo, S=Cairo, C=EG" >nul 2>nul
+if not errorlevel 1 (
+  > "%SIGN_ENV%" echo @echo off
+  >> "%SIGN_ENV%" echo set "CASHIERGOLD_KEYSTORE_FILE=%KEYSTORE_PATH%"
+  >> "%SIGN_ENV%" echo set "CASHIERGOLD_KEYSTORE_PASSWORD=!GEN_PASS!"
+  >> "%SIGN_ENV%" echo set "CASHIERGOLD_KEY_ALIAS=cashiergold"
+  >> "%SIGN_ENV%" echo set "CASHIERGOLD_KEY_PASSWORD=!GEN_PASS!"
+)
+
+:load_keystore
+if exist "%SIGN_ENV%" call "%SIGN_ENV%"
+
+echo [4/4] Building signed Release APK (first run may take 2-4 minutes)...
 cd android
-call gradlew.bat assembleDebug --no-daemon
+call gradlew.bat assembleRelease --no-daemon
 if errorlevel 1 (
   echo [ERROR] Gradle APK build failed.
   echo Make sure Android SDK Platform 36 is installed in Android Studio SDK Manager.
@@ -78,14 +108,14 @@ if errorlevel 1 (
 )
 
 cd /d "%~dp0"
-set "RAW_APK=%~dp0android\app\build\outputs\apk\debug\app-debug.apk"
+set "RAW_APK=%~dp0android\app\build\outputs\apk\release\app-release.apk"
 set "APK_PATH=%~dp0Cashier Gold.apk"
 if exist "%RAW_APK%" (
   copy /y "%RAW_APK%" "%APK_PATH%" >nul
 )
 echo.
 echo ==========================================
-echo   SUCCESS! APK built at:
+echo   SUCCESS! Signed APK built at:
 echo   %APK_PATH%
 echo ==========================================
 if exist "%APK_PATH%" (

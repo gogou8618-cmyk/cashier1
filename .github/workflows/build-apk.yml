@@ -31,18 +31,87 @@ jobs:
         with:
           packages: platform-tools platforms;android-36 build-tools;36.0.0
 
+      - name: Restore persistent APK signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.cashiergold-signing
+          key: cashiergold-apk-signing-v1-${{ github.repository }}
+          restore-keys: |
+            cashiergold-apk-signing-v1-
+
+      - name: Configure APK signing keystore
+        env:
+          SECRET_KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          SIGN_DIR="$HOME/.cashiergold-signing"
+          mkdir -p "$SIGN_DIR"
+          chmod 700 "$SIGN_DIR"
+
+          if [ -n "$SECRET_KS_B64" ] && [ -n "$SECRET_KS_PASS" ] && [ -n "$SECRET_KS_ALIAS" ]; then
+            KS_FILE="$SIGN_DIR/secret-release.keystore"
+            printf '%s' "$SECRET_KS_B64" | base64 -d > "$KS_FILE"
+            chmod 600 "$KS_FILE"
+            KS_PASS="$SECRET_KS_PASS"
+            KS_ALIAS="$SECRET_KS_ALIAS"
+            KEY_PASS="${SECRET_KEY_PASS:-$SECRET_KS_PASS}"
+          else
+            KS_FILE="$SIGN_DIR/release.keystore"
+            ENV_FILE="$SIGN_DIR/keystore.env"
+            if [ ! -f "$KS_FILE" ] || [ ! -f "$ENV_FILE" ]; then
+              rm -f "$KS_FILE" "$ENV_FILE"
+              GEN_PASS="$(openssl rand -hex 24)"
+              echo "::add-mask::$GEN_PASS"
+              KS_ALIAS="cashiergold"
+              keytool -genkeypair -v \
+                -keystore "$KS_FILE" \
+                -storetype PKCS12 \
+                -alias "$KS_ALIAS" \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -storepass "$GEN_PASS" \
+                -keypass "$GEN_PASS" \
+                -dname "CN=Cashier Gold, OU=Mobile, O=Cashier Gold, L=Cairo, S=Cairo, C=EG"
+              chmod 600 "$KS_FILE"
+              {
+                echo "KS_PASS=$GEN_PASS"
+                echo "KS_ALIAS=$KS_ALIAS"
+                echo "KEY_PASS=$GEN_PASS"
+              } > "$ENV_FILE"
+              chmod 600 "$ENV_FILE"
+            fi
+            # shellcheck disable=SC1090
+            source "$ENV_FILE"
+          fi
+
+          echo "::add-mask::$KS_PASS"
+          echo "::add-mask::$KEY_PASS"
+          {
+            echo "CASHIERGOLD_KEYSTORE_FILE=$KS_FILE"
+            echo "CASHIERGOLD_KEYSTORE_PASSWORD=$KS_PASS"
+            echo "CASHIERGOLD_KEY_ALIAS=$KS_ALIAS"
+            echo "CASHIERGOLD_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+
       - name: Install dependencies and sync Capacitor
         run: |
           npm install
           npm run android:sync
 
-      - name: Build Debug APK
+      - name: Build and verify signed Release APK
         run: |
           cd android
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk "../Cashier Gold.apk"
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          APK_OUT="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK_OUT"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK_OUT"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK_OUT" | head -n 5
+          cp "$APK_OUT" "../Cashier Gold.apk"
 
       - name: Upload Cashier Gold APK
         uses: actions/upload-artifact@v4

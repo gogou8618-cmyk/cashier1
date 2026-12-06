@@ -7,8 +7,8 @@ android {
         applicationId "com.cashiergold.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 10301
+        versionName "1.3.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +16,25 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    def ksPath = System.getenv("CASHIERGOLD_KEYSTORE_FILE") ?: project.findProperty("CASHIERGOLD_KEYSTORE_FILE")
+    def ksPass = System.getenv("CASHIERGOLD_KEYSTORE_PASSWORD") ?: project.findProperty("CASHIERGOLD_KEYSTORE_PASSWORD")
+    def ksAlias = System.getenv("CASHIERGOLD_KEY_ALIAS") ?: project.findProperty("CASHIERGOLD_KEY_ALIAS")
+    def ksKeyPass = System.getenv("CASHIERGOLD_KEY_PASSWORD") ?: project.findProperty("CASHIERGOLD_KEY_PASSWORD")
+    def hasReleaseKeystore = ksPath && file(ksPath.toString()).exists() && ksPass && ksAlias && ksKeyPass
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile file(ksPath.toString())
+                storePassword ksPass.toString()
+                keyAlias ksAlias.toString()
+                keyPassword ksKeyPass.toString()
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
