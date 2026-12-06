@@ -30,6 +30,58 @@ public partial class PosPage : Page
         RebuildTabs();
         LoadHistory();
         if (cart.Count > 0) RefreshCartViews();
+        Loaded += (_, _) => ApplyPosResponsiveLayout();
+    }
+
+    void PosPage_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyPosResponsiveLayout();
+
+    void ApplyPosResponsiveLayout()
+    {
+        double w = PosScroller.ActualWidth > 0 ? PosScroller.ActualWidth : ActualWidth;
+        double h = PosScroller.ActualHeight > 0 ? PosScroller.ActualHeight : ActualHeight;
+        if (w <= 0) return;
+
+        bool stacked = w < 780;
+        bool shortMode = h > 0 && h < 520;
+
+        PosSubtitle.Visibility = w < 700 || shortMode ? Visibility.Collapsed : Visibility.Visible;
+        WarehouseBox.Width = w < 960 ? 150 : 190;
+
+        if (stacked)
+        {
+            ReceiptColumn.Width = new GridLength(0);
+            StackedReceiptRow.Height = GridLength.Auto;
+            Grid.SetRow(ItemsPanel, 2);
+            Grid.SetColumn(ItemsPanel, 0);
+            Grid.SetColumnSpan(ItemsPanel, 2);
+            ItemsPanel.Margin = new Thickness(0, 0, 0, 8);
+            ItemsPanel.Height = 250;
+
+            Grid.SetRow(ReceiptPanel, 3);
+            Grid.SetColumn(ReceiptPanel, 0);
+            Grid.SetColumnSpan(ReceiptPanel, 2);
+            ReceiptPanel.Height = 320;
+            PosRootGrid.Height = double.NaN;
+        }
+        else
+        {
+            double receiptW = Math.Clamp(w * 0.37, 305, 430);
+            ReceiptColumn.Width = new GridLength(receiptW);
+            StackedReceiptRow.Height = new GridLength(0);
+
+            Grid.SetRow(ItemsPanel, 2);
+            Grid.SetColumn(ItemsPanel, 0);
+            Grid.SetColumnSpan(ItemsPanel, 1);
+            ItemsPanel.Margin = new Thickness(0, 0, 8, 0);
+            ItemsPanel.Height = double.NaN;
+
+            Grid.SetRow(ReceiptPanel, 2);
+            Grid.SetColumn(ReceiptPanel, 1);
+            Grid.SetColumnSpan(ReceiptPanel, 1);
+            ReceiptPanel.Height = double.NaN;
+
+            PosRootGrid.Height = shortMode ? double.NaN : (PosScroller.ViewportHeight > 0 ? PosScroller.ViewportHeight : double.NaN);
+        }
     }
 
     public static string ViewText => LanguageManager.IsArabic ? "عرض" : "View";

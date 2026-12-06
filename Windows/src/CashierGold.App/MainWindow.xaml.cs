@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     bool ownerUsersPushedThisSession = false; // FIX84: دفعة واحدة فقط لكل تشغيل للبرنامج، توفيرًا للطلبات
     Button? activeButton;
     bool isManualMaximized;
+    bool? userSidebarPreference;
     Rect restoreBounds;
 
     public MainWindow()
@@ -61,25 +62,36 @@ public partial class MainWindow : Window
         try
         {
             var work = SystemParameters.WorkArea;
-            if (work.Width <= 0 || work.Height <= 0) return; // no usable screen info — keep XAML defaults
+            if (work.Width <= 0 || work.Height <= 0) return;
 
-            double w = Math.Min(Width, work.Width);
-            double h = Math.Min(Height, work.Height);
+            MinWidth = Math.Min(640, Math.Max(420, work.Width - 16));
+            MinHeight = Math.Min(480, Math.Max(360, work.Height - 16));
+            MaxWidth = work.Width;
+            MaxHeight = work.Height;
 
-            // Never request a size smaller than what the UI needs (MinWidth/MinHeight), unless the
-            // screen itself is smaller than that — then just use the whole usable screen area.
-            w = Math.Max(w, Math.Min(MinWidth, work.Width));
-            h = Math.Max(h, Math.Min(MinHeight, work.Height));
-
-            Width = w;
-            Height = h;
-            // WindowStartupLocation="CenterScreen" (set in XAML) centers using these Width/Height
-            // values once the window is shown, so no manual Left/Top math is needed here.
+            if (work.Width <= 1366 || work.Height <= 780)
+            {
+                double rW = Math.Max(MinWidth, Math.Min(1180, work.Width - 48));
+                double rH = Math.Max(MinHeight, Math.Min(720, work.Height - 48));
+                restoreBounds = new Rect(work.Left + (work.Width - rW) / 2, work.Top + (work.Height - rH) / 2, rW, rH);
+                Left = work.Left;
+                Top = work.Top;
+                Width = work.Width;
+                Height = work.Height;
+                isManualMaximized = true;
+                MaximizeButton.Content = "❐";
+            }
+            else
+            {
+                double w = Math.Max(MinWidth, Math.Min(Width, work.Width));
+                double h = Math.Max(MinHeight, Math.Min(Height, work.Height));
+                Width = w;
+                Height = h;
+                restoreBounds = new Rect(work.Left + (work.Width - w) / 2, work.Top + (work.Height - h) / 2, w, h);
+            }
         }
         catch
         {
-            // If anything about screen metrics is unavailable in a given environment, fail safe
-            // and just keep the original fixed design size rather than crash on startup.
         }
     }
 
@@ -291,36 +303,60 @@ public partial class MainWindow : Window
 
     private void EnsureFooterLayout()
     {
-        // Footer is part of the root 3-row layout. Do not move it during resize/maximize.
         if (!IsLoaded) return;
+        double w = ActualWidth > 0 ? ActualWidth : Width;
+        double h = ActualHeight > 0 ? ActualHeight : Height;
+        bool shortScreen = h < 720;
+        bool narrowScreen = w < 980;
+        double footerH = shortScreen ? 40 : 50;
+
+        FooterRow.Height = new GridLength(footerH);
+        ToolbarRow.Height = new GridLength(shortScreen ? 56 : 68);
+        TopBarRow.Height = new GridLength(shortScreen ? 42 : 46);
+        MainFrame.Margin = shortScreen || narrowScreen ? new Thickness(8, 8, 8, 8) : new Thickness(14, 12, 14, 14);
+        ToolbarBorder.Padding = narrowScreen ? new Thickness(10, 0, 10, 0) : new Thickness(14, 0, 14, 0);
+        HeaderUserName.MaxWidth = w < 860 ? 120 : 220;
+        TitleBarSubtitle.Visibility = w < 780 ? Visibility.Collapsed : Visibility.Visible;
+        FooterTagline.Visibility = w < 860 ? Visibility.Collapsed : Visibility.Visible;
+        FooterAppName.Visibility = w < 720 ? Visibility.Collapsed : Visibility.Visible;
+
+        if (userSidebarPreference == null)
+        {
+            bool autoShow = w >= 920;
+            SidebarPanel.Visibility = autoShow ? Visibility.Visible : Visibility.Collapsed;
+            SidebarColumn.Width = autoShow ? new GridLength(w < 1200 ? 202 : 236) : new GridLength(0);
+        }
+        else if (SidebarPanel.Visibility == Visibility.Visible)
+        {
+            SidebarColumn.Width = new GridLength(w < 1200 ? 202 : 236);
+        }
+
         MainFooter.Visibility = Visibility.Visible;
         Grid.SetRow(MainFooter, 2);
         Grid.SetRowSpan(MainFooter, 1);
-        MainFooter.Height = 52;
-        MainFooter.MinHeight = 52;
-        MainFooter.MaxHeight = 52;
+        MainFooter.Height = footerH;
+        MainFooter.MinHeight = footerH;
+        MainFooter.MaxHeight = footerH;
         MainFooter.VerticalAlignment = VerticalAlignment.Stretch;
         MainFooter.HorizontalAlignment = HorizontalAlignment.Stretch;
-        // FIX81: always flush with the bottom edge — no reserved gap in any state/theme.
         MainFooter.Margin = new Thickness(0);
         Panel.SetZIndex(MainFooter, 1000000);
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        restoreBounds = new Rect(Left, Top, Width, Height);
+        if (!isManualMaximized)
+            restoreBounds = new Rect(Left, Top, Width, Height);
         EnsureFooterLayout();
     }
 
     private void Window_StateChanged(object? sender, EventArgs e)
     {
-        // If Windows changes the state externally, keep the footer in the root bottom row.
         EnsureFooterLayout();
     }
 
     private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        // No footer repositioning here. The root Grid owns the footer row.
         EnsureFooterLayout();
     }
 
@@ -328,8 +364,6 @@ public partial class MainWindow : Window
 
     private void Maximize_Click(object sender, RoutedEventArgs e)
     {
-        // Use the monitor work area explicitly instead of WindowState=Maximized.
-        // This avoids WPF custom-chrome clipping the last client pixels where the footer lives.
         var work = SystemParameters.WorkArea;
         if (!isManualMaximized)
         {
@@ -345,10 +379,10 @@ public partial class MainWindow : Window
         else
         {
             WindowState = WindowState.Normal;
-            Left = restoreBounds.Left;
-            Top = restoreBounds.Top;
-            Width = restoreBounds.Width;
-            Height = restoreBounds.Height;
+            Left = Math.Max(work.Left, restoreBounds.Left);
+            Top = Math.Max(work.Top, restoreBounds.Top);
+            Width = Math.Max(MinWidth, Math.Min(restoreBounds.Width, work.Width));
+            Height = Math.Max(MinHeight, Math.Min(restoreBounds.Height, work.Height));
             MainFooter.Margin = new Thickness(0);
             isManualMaximized = false;
             MaximizeButton.Content = "□";
@@ -360,11 +394,11 @@ public partial class MainWindow : Window
 
     private void Menu_Click(object sender, RoutedEventArgs e)
     {
-        // Collapse the sidebar column as well as the sidebar itself so every page
-        // automatically expands into the freed space, then restores its layout.
         bool showSidebar = SidebarPanel.Visibility != Visibility.Visible;
+        userSidebarPreference = showSidebar;
         SidebarPanel.Visibility = showSidebar ? Visibility.Visible : Visibility.Collapsed;
-        SidebarColumn.Width = showSidebar ? new GridLength(236) : new GridLength(0);
+        double w = ActualWidth > 0 ? ActualWidth : Width;
+        SidebarColumn.Width = showSidebar ? new GridLength(w < 1200 ? 202 : 236) : new GridLength(0);
     }
 
     private void Theme_Click(object sender, RoutedEventArgs e)

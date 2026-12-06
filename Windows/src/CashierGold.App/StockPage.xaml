@@ -4,8 +4,7 @@
 <!-- Cashier Gold watermark -->
 <Image Grid.RowSpan="3" Source="/CashierGold.App;component/Assets/cashier-gold-watermark.png" Width="260" Height="260" Opacity="0.07" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Panel.ZIndex="0"/>
 <StackPanel Panel.ZIndex="1"><TextBlock x:Name="StockPageTitle" Text="المخزن" FontSize="30" FontWeight="Bold"/><TextBlock x:Name="StockPageSubtitle" Text="إدارة كميات المنتجات وتعديل بيانات المنتج." Foreground="{DynamicResource MutedTextBrush}" Margin="0,5,0,16"/></StackPanel>
-<Border Grid.Row="1" Panel.ZIndex="1" Style="{StaticResource PageCardStyle}"><DockPanel>
-<StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+<Border Grid.Row="1" Panel.ZIndex="1" Style="{StaticResource PageCardStyle}"><WrapPanel VerticalAlignment="Center">
 <Button x:Name="AddProductButton" Content="إضافة منتج جديد" Click="AddProduct_Click" Style="{StaticResource GoldButtonStyle}" Margin="4"/>
 <Button x:Name="StockReportButton" Content="تقارير المخزن" Click="StockReport_Click" Style="{StaticResource ActionButtonStyle}" Margin="4"/>
 <ToggleButton x:Name="LowStockOnlyToggle" Style="{StaticResource AlertFilterToggleStyle}" Checked="LowStockOnly_Changed" Unchecked="LowStockOnly_Changed" Margin="4">
@@ -17,13 +16,13 @@
   </Border>
  </StackPanel>
 </ToggleButton>
-</StackPanel>
-<StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"><TextBox x:Name="SearchBox" Tag="بحث في المخزن" Width="260" Margin="4" TextChanged="Search_Changed" KeyDown="SearchBox_KeyDown"/><Button x:Name="SearchButton" Content="بحث / تحديث" Click="Search_Click" Style="{StaticResource ActionButtonStyle}" Margin="4"/></StackPanel>
-</DockPanel></Border>
-<Border Grid.Row="2" Panel.ZIndex="1" Style="{StaticResource PageCardStyle}" Padding="0"><DataGrid x:Name="Grid" AutoGenerateColumns="False" IsReadOnly="True"><DataGrid.Columns>
-<DataGridTextColumn Header="الباركود" Binding="{Binding Barcode}" Width="155"/>
-<DataGridTextColumn Header="SKU" Binding="{Binding Sku}" Width="110"/>
-<DataGridTextColumn Header="المنتج" Binding="{Binding Name}" Width="*"/>
+<TextBox x:Name="SearchBox" Tag="بحث في المخزن" Width="220" Margin="4" TextChanged="Search_Changed" KeyDown="SearchBox_KeyDown"/>
+<Button x:Name="SearchButton" Content="بحث / تحديث" Click="Search_Click" Style="{StaticResource ActionButtonStyle}" Margin="4"/>
+</WrapPanel></Border>
+<Border Grid.Row="2" Panel.ZIndex="1" Style="{StaticResource PageCardStyle}" Padding="0"><DataGrid x:Name="Grid" AutoGenerateColumns="False" IsReadOnly="True" ScrollViewer.HorizontalScrollBarVisibility="Auto"><DataGrid.Columns>
+<DataGridTextColumn Header="الباركود" Binding="{Binding Barcode}" Width="140"/>
+<DataGridTextColumn Header="SKU" Binding="{Binding Sku}" Width="100"/>
+<DataGridTextColumn Header="المنتج" Binding="{Binding Name}" Width="*" MinWidth="130"/>
 <DataGridTextColumn Header="المخزن" Binding="{Binding WarehouseName}" Width="165"/>
 <DataGridTemplateColumn Header="الرصيد" Width="135"><DataGridTemplateColumn.CellTemplate><DataTemplate>
  <TextBlock Text="{Binding QtyDisplayText}" Foreground="{Binding QtyBrush}" FontWeight="Bold" VerticalAlignment="Center"/>

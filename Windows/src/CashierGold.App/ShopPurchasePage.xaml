@@ -1,6 +1,8 @@
 <Page x:Class="CashierGold.App.ShopPurchasePage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" FlowDirection="RightToLeft">
-<StackPanel Margin="4"><TextBlock Text="شراء منتج للمحل" FontSize="30" FontWeight="Bold"/><TextBlock Text="مصروف دفعه الكاشير لشراء منتج أو احتياج خارجي للمحل، ويظهر عند تقفيل الشفت." Foreground="{DynamicResource MutedTextBrush}" Margin="0,5,0,20"/>
+<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+<StackPanel Margin="4"><TextBlock Text="شراء منتج للمحل" FontSize="28" FontWeight="Bold"/><TextBlock Text="مصروف دفعه الكاشير لشراء منتج أو احتياج خارجي للمحل، ويظهر عند تقفيل الشفت." Foreground="{DynamicResource MutedTextBrush}" Margin="0,5,0,16" TextWrapping="Wrap"/>
 <Border Style="{StaticResource PageCardStyle}"><StackPanel><TextBlock Text="بيانات المصروف" FontSize="18" FontWeight="Bold"/>
 <TextBox x:Name="Description" Tag="وصف الشراء" Margin="0,12,0,0"/><TextBox x:Name="Amount" Tag="المبلغ" Margin="0,8,0,0"/>
 <Button Content="حفظ عملية شراء المنتج للمحل" Click="Save_Click" Style="{StaticResource GoldButtonStyle}" Margin="0,14,0,0" HorizontalAlignment="Left"/></StackPanel></Border>
-<Border Style="{StaticResource PageCardStyle}" Padding="0" Margin="0,14,0,0"><DataGrid x:Name="Grid" AutoGenerateColumns="True" IsReadOnly="True" MinHeight="320"/></Border></StackPanel></Page>
+<Border Style="{StaticResource PageCardStyle}" Padding="0" Margin="0,14,0,0"><DataGrid x:Name="Grid" AutoGenerateColumns="True" IsReadOnly="True" MinHeight="200" MaxHeight="380" ScrollViewer.HorizontalScrollBarVisibility="Auto"/></Border></StackPanel>
+</ScrollViewer></Page>

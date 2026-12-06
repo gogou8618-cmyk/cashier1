@@ -144,7 +144,10 @@ public static class UiKit
     /// <summary>Borderless glass dialog with gold frame, icon + title bar and close button.</summary>
     public static Window Shell(string title, string icon, double width, double height, FrameworkElement body, Window? owner = null, bool resizable = false, bool darkGlass = true)
     {
-        var win = new Window { Width = width, Height = height, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = (owner ?? ActiveWindow()) is { IsVisible: true } ow ? ow : null };
+        var work = SystemParameters.WorkArea;
+        double maxW = work.Width > 0 ? Math.Max(340, work.Width - 20) : width;
+        double maxH = work.Height > 0 ? Math.Max(300, work.Height - 20) : height;
+        var win = new Window { Width = Math.Min(width, maxW), Height = Math.Min(height, maxH), MaxWidth = maxW, MaxHeight = maxH, WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = (owner ?? ActiveWindow()) is { IsVisible: true } ow ? ow : null };
         if (win.Owner == null) win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         if (resizable) win.ResizeMode = ResizeMode.CanResizeWithGrip;
         Chrome(win, title, icon, body, darkGlass);
@@ -158,6 +161,18 @@ public static class UiKit
         {
             win.Owner = ow;
             win.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        var work = SystemParameters.WorkArea;
+        if (work.Width > 0 && work.Height > 0)
+        {
+            double maxW = Math.Max(340, work.Width - 20);
+            double maxH = Math.Max(300, work.Height - 20);
+            win.MaxWidth = Math.Min(win.MaxWidth, maxW);
+            win.MaxHeight = Math.Min(win.MaxHeight, maxH);
+            if (!double.IsNaN(win.Width) && win.Width > win.MaxWidth) win.Width = win.MaxWidth;
+            if (!double.IsNaN(win.Height) && win.Height > win.MaxHeight) win.Height = win.MaxHeight;
+            if (win.MinWidth > win.MaxWidth) win.MinWidth = win.MaxWidth;
+            if (win.MinHeight > win.MaxHeight) win.MinHeight = win.MaxHeight;
         }
         win.WindowStyle = WindowStyle.None; win.AllowsTransparency = true; win.Background = Brushes.Transparent;
         win.ShowInTaskbar = false; if (win.ResizeMode == ResizeMode.CanResize) win.ResizeMode = ResizeMode.NoResize;
@@ -179,11 +194,15 @@ public static class UiKit
         var headBorder = new Border { Background = Res("GlassTitleBrush"), BorderBrush = Res("GlassEdgeBrush"), BorderThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(18, 18, 0, 0), Child = head };
         headBorder.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) { try { win.DragMove(); } catch { } } };
 
+        UIElement bodyContent = body is StackPanel
+            ? new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body }
+            : body;
+
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition());
         root.Children.Add(headBorder);
-        Grid.SetRow(body, 1); root.Children.Add(body);
+        Grid.SetRow(bodyContent, 1); root.Children.Add(bodyContent);
 
         var host = new Grid { Margin = new Thickness(14) };
         host.Children.Add(new Border

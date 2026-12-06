@@ -48,7 +48,48 @@ public partial class BranchesPage : Page
         LoadSettingsToUi();
         LoadLocalBranches();
         LoadPendingAndLog();
-        Loaded += async (_, __) => await RefreshServerAsync(true);
+        Loaded += async (_, __) => { ApplyResponsiveLayout(); await RefreshServerAsync(true); };
+    }
+
+    private void BranchesPage_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyResponsiveLayout();
+
+    private void ApplyResponsiveLayout()
+    {
+        var w = ActualWidth > 0 ? ActualWidth : SystemParameters.WorkArea.Width;
+
+        bool stackHeader = w < 620;
+        Grid.SetRow(SaveBtn, stackHeader ? 1 : 0);
+        Grid.SetColumn(SaveBtn, stackHeader ? 0 : 1);
+        SaveBtn.HorizontalAlignment = stackHeader ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+
+        bool stackTop = w < 980;
+        BranchesTopCol0.Width = new GridLength(1, GridUnitType.Star);
+        BranchesTopCol1.Width = stackTop ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        BranchesTopCol2.Width = stackTop ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        Grid.SetRow(BranchConnCard, 0); Grid.SetColumn(BranchConnCard, 0);
+        Grid.SetRow(BranchSyncCard, stackTop ? 1 : 0); Grid.SetColumn(BranchSyncCard, stackTop ? 0 : 1);
+        Grid.SetRow(BranchSharedCard, stackTop ? 2 : 0); Grid.SetColumn(BranchSharedCard, stackTop ? 0 : 2);
+        BranchSyncCard.Margin = stackTop ? new Thickness(0, 0, 0, 14) : new Thickness(8, 0, 8, 14);
+
+        bool stackSearch = w < 680;
+        Grid.SetRow(SearchBox, stackSearch ? 1 : 0);
+        Grid.SetColumn(SearchBox, stackSearch ? 0 : 1);
+        Grid.SetColumnSpan(SearchBox, stackSearch ? 3 : 1);
+        SearchBox.Margin = stackSearch ? new Thickness(0, 10, 0, 0) : new Thickness(12, 0, 12, 0);
+        Grid.SetColumn(AddBranchBtn, 2);
+
+        bool stackLogHeader = w < 640;
+        Grid.SetRow(BranchLogActions, stackLogHeader ? 1 : 0);
+        Grid.SetColumn(BranchLogActions, stackLogHeader ? 0 : 1);
+        BranchLogActions.Margin = stackLogHeader ? new Thickness(0, 8, 0, 0) : new Thickness(0);
+
+        bool stackBottom = w < 820;
+        BranchesBottomCol0.Width = new GridLength(1, GridUnitType.Star);
+        BranchesBottomCol1.Width = stackBottom ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        Grid.SetRow(BranchSvcCard, 0); Grid.SetColumn(BranchSvcCard, 0);
+        Grid.SetRow(BranchSecCard, stackBottom ? 1 : 0); Grid.SetColumn(BranchSecCard, stackBottom ? 0 : 1);
+        BranchSvcCard.Margin = stackBottom ? new Thickness(0, 0, 0, 14) : new Thickness(0, 0, 7, 14);
+        BranchSecCard.Margin = stackBottom ? new Thickness(0, 0, 0, 14) : new Thickness(7, 0, 0, 14);
     }
 
     // ───────────── الإعدادات ─────────────
@@ -229,8 +270,9 @@ public partial class BranchesPage : Page
     {
         panel = new StackPanel { Margin = new Thickness(24, 18, 24, 20), FlowDirection = LanguageManager.Direction };
         var w = UiKit.Shell(T(title), "store", width, 100, panel, Window.GetWindow(this), darkGlass: true);
+        var maxW = Math.Max(360, SystemParameters.WorkArea.Width - 28);
         w.SizeToContent = SizeToContent.Height;
-        w.MinWidth = width;
+        w.MinWidth = Math.Min(width, maxW);
         return w;
     }
     static TextBlock Lbl(string t)
@@ -290,7 +332,8 @@ public partial class BranchesPage : Page
         body.Children.Add(new TextBlock { Text = T("⚠ احفظ الكود/المفتاح ده في مكان آمن، لن يظهر مرة أخرى."), Foreground = new SolidColorBrush(Color.FromRgb(240, 180, 70)), FontSize = 12, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap });
 
         var w = UiKit.Shell(T("مفتاح الفرع ") + code, "lock", 520, 100, body);
-        w.SizeToContent = SizeToContent.Height; w.MinWidth = 520; w.MaxWidth = 560;
+        var maxKeyW = Math.Max(360, SystemParameters.WorkArea.Width - 28);
+        w.SizeToContent = SizeToContent.Height; w.MinWidth = Math.Min(520, maxKeyW); w.MaxWidth = Math.Min(560, maxKeyW);
         w.ShowDialog();
     }
 
@@ -325,7 +368,7 @@ public partial class BranchesPage : Page
         };
         cancel.Click += (_, __) => { w!.DialogResult = false; };
         w = UiKit.Shell(T("إضافة فرع جديد"), "plus", 440, 100, body);
-        w.SizeToContent = SizeToContent.Height; w.MinWidth = 440;
+        w.SizeToContent = SizeToContent.Height; w.MinWidth = Math.Min(440, Math.Max(340, SystemParameters.WorkArea.Width - 28));
         w.Loaded += (_, __) => { name.Focus(); };
         w.ShowDialog();
         if (!done) return;

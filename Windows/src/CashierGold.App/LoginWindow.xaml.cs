@@ -26,12 +26,29 @@ public partial class LoginWindow : Window
         {
             var work = SystemParameters.WorkArea;
             if (work.Width <= 0 || work.Height <= 0) return;
-            double w = Math.Min(Width, work.Width - 16);
-            double h = Math.Min(Height, work.Height - 16);
-            Width = Math.Max(w, Math.Min(MinWidth, work.Width));
-            Height = Math.Max(h, Math.Min(MinHeight, work.Height));
+            MinWidth = Math.Min(420, Math.Max(340, work.Width - 16));
+            MinHeight = Math.Min(420, Math.Max(340, work.Height - 16));
+            MaxWidth = work.Width;
+            MaxHeight = work.Height;
+            Width = Math.Max(MinWidth, Math.Min(Width, work.Width - 20));
+            Height = Math.Max(MinHeight, Math.Min(Height, work.Height - 20));
         }
         catch { }
+    }
+
+    void LoginWindow_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double w = ActualWidth > 0 ? ActualWidth : Width;
+        double h = ActualHeight > 0 ? ActualHeight : Height;
+        bool narrow = w < 760;
+        bool shortWin = h < 620;
+        BrandColumn.Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        BrandCardBorder.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        LoginFormBorder.Margin = narrow ? new Thickness(0) : new Thickness(10, 0, 0, 0);
+        LoginFormBorder.Padding = shortWin ? new Thickness(18) : new Thickness(24);
+        BrandLogoBox.Width = shortWin ? 116 : 156;
+        BrandLogoBox.Height = shortWin ? 116 : 156;
+        LoginFooterTagline.Visibility = w < 760 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     void Password_KeyDown(object s, KeyEventArgs e)

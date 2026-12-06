@@ -28,6 +28,29 @@ public partial class BackupPage : Page
         LoadBackupSettings();
         RefreshStatus();
         LoadActivity();
+        Loaded += (_, __) => ApplyResponsiveLayout();
+    }
+
+    private void BackupPage_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyResponsiveLayout();
+
+    private void ApplyResponsiveLayout()
+    {
+        var w = ActualWidth > 0 ? ActualWidth : SystemParameters.WorkArea.Width;
+        BackupStatsGrid.Columns = w < 620 ? 1 : (w < 980 ? 2 : 4);
+
+        bool stackPanels = w < 980;
+        BackupPanelsCol0.Width = stackPanels ? new GridLength(1, GridUnitType.Star) : new GridLength(1.05, GridUnitType.Star);
+        BackupPanelsCol1.Width = stackPanels ? new GridLength(0) : new GridLength(1.15, GridUnitType.Star);
+        BackupPanelsCol2.Width = stackPanels ? new GridLength(0) : new GridLength(1.2, GridUnitType.Star);
+        Grid.SetRow(BackupSettingsCard, 0); Grid.SetColumn(BackupSettingsCard, 0);
+        Grid.SetRow(BackupCloudCard, stackPanels ? 1 : 0); Grid.SetColumn(BackupCloudCard, stackPanels ? 0 : 1);
+        Grid.SetRow(BackupActionsCard, stackPanels ? 2 : 0); Grid.SetColumn(BackupActionsCard, stackPanels ? 0 : 2);
+
+        bool stackLower = w < 860;
+        BackupLowerCol0.Width = stackLower ? new GridLength(1, GridUnitType.Star) : new GridLength(1.3, GridUnitType.Star);
+        BackupLowerCol1.Width = stackLower ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        Grid.SetRow(BackupActivityCard, 0); Grid.SetColumn(BackupActivityCard, 0);
+        Grid.SetRow(BackupExtraCard, stackLower ? 1 : 0); Grid.SetColumn(BackupExtraCard, stackLower ? 0 : 1);
     }
 
     private void ApplyLanguage()

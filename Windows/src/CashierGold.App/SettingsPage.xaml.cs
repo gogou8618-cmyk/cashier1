@@ -21,7 +21,29 @@ public partial class SettingsPage:Page
   public string State { get; set; } = "";
   public string Details { get; set; } = "";
  }
- public SettingsPage(){InitializeComponent();SyncActivityGrid.ItemsSource=syncActivity;LoadSettings();LoadSyncActivity();RefreshSyncDashboard();}
+ public SettingsPage(){InitializeComponent();SyncActivityGrid.ItemsSource=syncActivity;LoadSettings();LoadSyncActivity();RefreshSyncDashboard();Loaded+=(_,__)=>ApplyResponsiveLayout();}
+ private void SettingsPage_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyResponsiveLayout();
+ private void ApplyResponsiveLayout()
+ {
+  var w = ActualWidth > 0 ? ActualWidth : SystemParameters.WorkArea.Width;
+  SyncCardsGrid.Columns = w < 620 ? 1 : (w < 980 ? 2 : 4);
+
+  bool stackSplit = w < 820;
+  ReceiptCol0.Width = new GridLength(1, GridUnitType.Star);
+  ReceiptCol1.Width = stackSplit ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+  Grid.SetRow(ReceiptStorePanel, 0); Grid.SetColumn(ReceiptStorePanel, 0);
+  Grid.SetRow(ReceiptFieldsPanel, stackSplit ? 1 : 0); Grid.SetColumn(ReceiptFieldsPanel, stackSplit ? 0 : 1);
+  ReceiptStorePanel.Margin = stackSplit ? new Thickness(0, 0, 0, 14) : new Thickness(0, 0, 8, 0);
+  ReceiptFieldsPanel.Margin = stackSplit ? new Thickness(0) : new Thickness(8, 0, 0, 0);
+
+  bool stackLabels = stackSplit ? w < 560 : w < 1080;
+  LabelsCol0.Width = new GridLength(1, GridUnitType.Star);
+  LabelsCol1.Width = stackLabels ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+  Grid.SetRow(LabelsLeftPanel, 0); Grid.SetColumn(LabelsLeftPanel, 0);
+  Grid.SetRow(LabelsRightPanel, stackLabels ? 1 : 0); Grid.SetColumn(LabelsRightPanel, stackLabels ? 0 : 1);
+  LabelsLeftPanel.Margin = stackLabels ? new Thickness(0, 0, 0, 8) : new Thickness(0, 0, 6, 0);
+  LabelsRightPanel.Margin = stackLabels ? new Thickness(0) : new Thickness(6, 0, 0, 0);
+ }
  void LoadSettings(){var s=AppSettingsStore.Load();ServerUrl.Text=s.ServerUrl;CompanyCode.Text=s.CompanyCode;SyncKey.Password=s.SyncKey;BranchCode.Text=s.BranchCode;DeviceId.Text=s.DeviceId;EnableMultiCashier.IsChecked=s.EnableMultiCashier;LogoPath.Text=s.ReceiptLogoPath;ThemeToggle.Content=ThemeManager.IsDark?(LanguageManager.IsArabic?LanguageManager.T("الوضع الفاتح"):"Light mode"):(LanguageManager.IsArabic?LanguageManager.T("الوضع الداكن"):"Dark mode");LoadReceipt(s.Receipt??new ReceiptSettings());}
  void LoadReceipt(ReceiptSettings r){
   var printers=PosHardwareService.GetInstalledPrinters();

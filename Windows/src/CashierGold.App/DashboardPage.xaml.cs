@@ -24,8 +24,49 @@ public partial class DashboardPage : Page
         InitializeComponent();
         FillMonths();
         LoadDashboard();
-        Loaded += (_, _) => BuildSalesChart();
-        SizeChanged += (_, _) => BuildSalesChart();
+        Loaded += (_, _) => { ApplyResponsiveLayout(); BuildSalesChart(); };
+    }
+
+    void DashboardPage_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        ApplyResponsiveLayout();
+        BuildSalesChart();
+    }
+
+    void ApplyResponsiveLayout()
+    {
+        double w = ActualWidth;
+        if (w <= 0) return;
+
+        KpiGrid.Columns = w < 620 ? 1 : (w < 1020 ? 2 : 4);
+        ActionsGrid.Columns = w < 620 ? 1 : (w < 960 ? 2 : 4);
+
+        bool stackStatus = w < 780;
+        StatusRightCol.Width = stackStatus ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        Grid.SetRow(ShiftStatusCard, 0); Grid.SetColumn(ShiftStatusCard, 0); Grid.SetColumnSpan(ShiftStatusCard, stackStatus ? 2 : 1);
+        ShiftStatusCard.Margin = stackStatus ? new Thickness(0, 0, 0, 8) : new Thickness(0, 0, 7, 0);
+        Grid.SetRow(BranchStatusCard, stackStatus ? 1 : 0); Grid.SetColumn(BranchStatusCard, stackStatus ? 0 : 1); Grid.SetColumnSpan(BranchStatusCard, stackStatus ? 2 : 1);
+        BranchStatusCard.Margin = stackStatus ? new Thickness(0) : new Thickness(7, 0, 0, 0);
+
+        bool stackAnalytics = w < 1060;
+        AnalyticsCol1.Width = stackAnalytics ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        AnalyticsCol2.Width = stackAnalytics ? new GridLength(0) : new GridLength(1.05, GridUnitType.Star);
+        Grid.SetRow(SalesChartCard, 0); Grid.SetColumn(SalesChartCard, 0); Grid.SetColumnSpan(SalesChartCard, stackAnalytics ? 3 : 1);
+        SalesChartCard.Margin = stackAnalytics ? new Thickness(5, 0, 5, 10) : new Thickness(5, 0, 7, 0);
+        Grid.SetRow(TopProductsCard, stackAnalytics ? 1 : 0); Grid.SetColumn(TopProductsCard, stackAnalytics ? 0 : 1); Grid.SetColumnSpan(TopProductsCard, stackAnalytics ? 3 : 1);
+        TopProductsCard.Margin = stackAnalytics ? new Thickness(5, 0, 5, 10) : new Thickness(0, 0, 7, 0);
+        Grid.SetRow(RecentSalesCard, stackAnalytics ? 2 : 0); Grid.SetColumn(RecentSalesCard, stackAnalytics ? 0 : 2); Grid.SetColumnSpan(RecentSalesCard, stackAnalytics ? 3 : 1);
+        RecentSalesCard.Margin = stackAnalytics ? new Thickness(5, 0, 5, 0) : new Thickness(0, 0, 5, 0);
+
+        bool stackLower = w < 1020;
+        LowerCol1.Width = stackLower ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        LowerCol2.Width = stackLower ? new GridLength(0) : new GridLength(1.15, GridUnitType.Star);
+        Grid.SetRow(QuickActionsCard, 0); Grid.SetColumn(QuickActionsCard, 0); Grid.SetColumnSpan(QuickActionsCard, stackLower ? 3 : 1);
+        QuickActionsCard.Margin = stackLower ? new Thickness(5, 0, 5, 10) : new Thickness(5, 0, 7, 0);
+        Grid.SetRow(ActivitiesCard, stackLower ? 1 : 0); Grid.SetColumn(ActivitiesCard, stackLower ? 0 : 1); Grid.SetColumnSpan(ActivitiesCard, stackLower ? 3 : 1);
+        ActivitiesCard.Margin = stackLower ? new Thickness(5, 0, 5, 10) : new Thickness(0, 0, 7, 0);
+        Grid.SetRow(InventoryCard, stackLower ? 2 : 0); Grid.SetColumn(InventoryCard, stackLower ? 0 : 2); Grid.SetColumnSpan(InventoryCard, stackLower ? 3 : 1);
+        InventoryCard.Margin = stackLower ? new Thickness(5, 0, 5, 0) : new Thickness(0, 0, 5, 0);
     }
 
     string T(string ar, string en) => LanguageManager.IsArabic ? ar : en;
@@ -289,24 +330,24 @@ public partial class DashboardPage : Page
 
     void BuildSalesChart()
     {
-        if (SalesChart.ActualWidth < 200) return;
+        if (SalesChart.ActualWidth < 140) return;
         var month = SelectedMonth(SalesMonthBox);
         int days = DateTime.DaysInMonth(month.Year, month.Month);
         var values = GetMonthValues(month, days);
-        var width = Math.Max(300, SalesChart.ActualWidth - 44);
+        var width = Math.Max(140, SalesChart.ActualWidth - 32);
         var max = Math.Max(1m, values.Max());
         SalesChartBars.Children.Clear();
         SalesChartLabels.Children.Clear();
         double slot = width / days;
         for (int i = 0; i < days; i++)
         {
-            var barHeight = values[i] <= 0 ? 3 : Math.Max(5, (double)(values[i] / max) * 175d);
-            var col = new Grid { Width = slot, Height = 195, VerticalAlignment = VerticalAlignment.Bottom, Background = Brushes.Transparent };
-            var bar = new Border { Height = barHeight, Width = Math.Max(4, slot - 5), CornerRadius = new CornerRadius(4, 4, 0, 0), Background = values[i] > 0 ? (Brush)FindResource("ChartBarBrush") : (Brush)FindResource("ChartGridBrush"), VerticalAlignment = VerticalAlignment.Bottom };
+            var barHeight = values[i] <= 0 ? 3 : Math.Max(5, (double)(values[i] / max) * 170d);
+            var col = new Grid { Width = slot, Height = 190, VerticalAlignment = VerticalAlignment.Bottom, Background = Brushes.Transparent };
+            var bar = new Border { Height = barHeight, Width = Math.Max(2.5, slot - 3), CornerRadius = new CornerRadius(4, 4, 0, 0), Background = values[i] > 0 ? (Brush)FindResource("ChartBarBrush") : (Brush)FindResource("ChartGridBrush"), VerticalAlignment = VerticalAlignment.Bottom };
             col.ToolTip = $"{new DateTime(month.Year, month.Month, i + 1):dd/MM/yyyy}: {values[i]:#,##0.##} {LanguageManager.Currency}";
             col.Children.Add(bar);
             SalesChartBars.Children.Add(col);
-            SalesChartLabels.Children.Add(new TextBlock { Text = (i + 1).ToString(), FontSize = 9, Foreground = (Brush)FindResource("MutedTextBrush"), Width = slot, TextAlignment = TextAlignment.Center });
+            SalesChartLabels.Children.Add(new TextBlock { Text = (i + 1).ToString(), FontSize = slot < 12 ? 7.5 : 9, Foreground = (Brush)FindResource("MutedTextBrush"), Width = slot, TextAlignment = TextAlignment.Center });
         }
     }
 

@@ -1357,7 +1357,9 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   onSwitchToMobile,
 }) => {
   const [route, setRoute] = useState<string>(() => getDefaultRoute(session?.role));
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
   const [now, setNow] = useState(() => new Date());
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [cashierFlyout, setCashierFlyout] = useState<{ open: boolean; top: number }>({ open: false, top: 112 });
@@ -1456,6 +1458,9 @@ export const WindowsPreviewShell: React.FC<Props> = ({
       }));
     }
     setRoute(nextRoute);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setSidebarOpen(false);
+    }
   };
 
   // -------------------- WINDOWS LOGIN WINDOW --------------------
@@ -1710,7 +1715,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
             title={tr(english, 'التبديل إلى معاينة الموبايل', 'Switch to Mobile Preview')}
           >
             <Smartphone className="w-3.5 h-3.5" />
-            <span>{tr(english, 'معاينة الموبايل', 'Mobile UI')}</span>
+            <span className="hidden sm:inline">{tr(english, 'معاينة الموبايل', 'Mobile UI')}</span>
           </button>
 
           <button
@@ -1977,12 +1982,20 @@ export const WindowsPreviewShell: React.FC<Props> = ({
           </main>
         </div>
 
+        {/* Mobile/Small-Screen Drawer Backdrop */}
+        {sidebarOpen && (
+          <div
+            onClick={() => setSidebarOpen(false)}
+            className="lg:hidden absolute inset-0 z-30 bg-black/45 backdrop-blur-[2px]"
+          />
+        )}
+
         {/* Fixed Right-Hand Translucent Crystal Sidebar */}
         {sidebarOpen && (
           <aside
             ref={asideRef}
             dir="rtl"
-            className="w-60 shrink-0 border-s flex flex-col p-2.5 select-none relative z-30 win-sidebar"
+            className="w-60 max-w-[82vw] shrink-0 border-s flex flex-col p-2.5 select-none absolute inset-y-0 end-0 z-40 shadow-2xl lg:static lg:z-30 lg:shadow-none win-sidebar"
             style={{
               borderColor: 'rgba(92, 225, 246, 0.40)',
               color: '#f4f7fb',
@@ -2104,16 +2117,16 @@ export const WindowsPreviewShell: React.FC<Props> = ({
       {/* 3. Fixed Bottom Signature Footer */}
       <footer
         dir="ltr"
-        className="h-12 px-5 border-t grid grid-cols-3 items-center text-[11px] shrink-0 z-20 glass-header"
+        className="h-11 sm:h-12 px-3 sm:px-5 border-t grid grid-cols-2 md:grid-cols-3 items-center text-[11px] shrink-0 z-20 glass-header"
         style={{
           borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))',
           color: 'var(--text-muted)',
         }}
       >
-        <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+        <span className="truncate hidden md:block" style={{ color: 'var(--text-primary)' }}>
           {tr(english, 'نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير', 'Integrated sales, inventory, customers & reports')}
         </span>
-        <span className="text-center font-extrabold text-sm whitespace-nowrap" style={{ color: 'var(--gold)' }}>
+        <span className="md:text-center font-extrabold text-xs sm:text-sm whitespace-nowrap" style={{ color: 'var(--gold)' }}>
           👑 Design by Abdulrahman
         </span>
         <span className="text-end font-semibold">Cashier Gold</span>
