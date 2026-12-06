@@ -4,11 +4,11 @@
 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition x:Name="StackedReceiptRow" Height="0"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 <Grid.ColumnDefinitions><ColumnDefinition x:Name="ItemsColumn" Width="*"/><ColumnDefinition x:Name="ReceiptColumn" Width="420"/></Grid.ColumnDefinitions>
 
-<Border Grid.Row="0" Grid.ColumnSpan="2" Style="{StaticResource DashboardCardStyle}" CornerRadius="16" Padding="12,8" Margin="0,0,0,6">
+<Border x:Name="PosHeaderCard" Grid.Row="0" Grid.ColumnSpan="2" Style="{StaticResource DashboardCardStyle}" CornerRadius="16" Padding="12,6" Margin="0,0,0,5">
 <Grid>
 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
 <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
-<TextBlock x:Name="PosTitle" Text="الكاشير" FontSize="20" FontWeight="Bold"/>
+<TextBlock x:Name="PosTitle" Text="الكاشير" FontSize="19" FontWeight="Bold"/>
 <TextBlock x:Name="PosSubtitle" Text="أضف الأصناف إلى الفاتورة ثم نفّذ عملية البيع من المخزون" Foreground="{DynamicResource MutedTextBrush}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
 </StackPanel>
 <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Left">
@@ -27,26 +27,26 @@
 
 
 <!-- شريط الطلبات المتعددة -->
-<Border Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,6" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource GlassEdgeSoftBrush}" BorderThickness="1" CornerRadius="14" Padding="8,5">
+<Border x:Name="OrderTabsCard" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,5" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource GlassEdgeSoftBrush}" BorderThickness="1" CornerRadius="14" Padding="6,4">
 <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"><StackPanel x:Name="OrderTabs" Orientation="Horizontal"/></ScrollViewer>
 </Border>
 
 <!-- يمين الشاشة: الأصناف التي أضافها المستخدم فقط -->
-<Border x:Name="ItemsPanel" Grid.Row="2" Grid.Column="0" Style="{StaticResource DashboardCardStyle}" Padding="14" Margin="0,0,8,0" MinHeight="210">
+<Border x:Name="ItemsPanel" Grid.Row="2" Grid.Column="0" Style="{StaticResource DashboardCardStyle}" Padding="10" Margin="0,0,8,0" MinHeight="170">
 <Grid>
 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 <Grid>
 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="92"/><ColumnDefinition Width="92"/></Grid.ColumnDefinitions>
 <Grid Grid.Column="0" Margin="0,0,4,0">
-<TextBox x:Name="Barcode" Tag="اكتب الباركود أو اسم المنتج..." Height="42" KeyDown="Barcode_KeyDown" TextChanged="Input_TextChanged" GotFocus="Input_GotFocus" LostFocus="Input_LostFocus" ToolTip="اكتب الباركود أو اسم المنتج"/>
+<TextBox x:Name="Barcode" Tag="اكتب الباركود أو اسم المنتج..." Height="38" KeyDown="Barcode_KeyDown" TextChanged="Input_TextChanged" GotFocus="Input_GotFocus" LostFocus="Input_LostFocus" ToolTip="اكتب الباركود أو اسم المنتج"/>
 
 </Grid>
 <Grid Grid.Column="1" Margin="4,0,4,0">
-<TextBox x:Name="Qty" Tag="الكمية" Height="42" TextChanged="Input_TextChanged" GotFocus="Input_GotFocus" LostFocus="Input_LostFocus" KeyDown="Qty_KeyDown"/>
+<TextBox x:Name="Qty" Tag="الكمية" Height="38" TextChanged="Input_TextChanged" GotFocus="Input_GotFocus" LostFocus="Input_LostFocus" KeyDown="Qty_KeyDown"/>
 <TextBlock x:Name="QtyUnit" Text="كجم" Visibility="Collapsed" FontWeight="SemiBold" Foreground="{DynamicResource GoldBrush}" Margin="10,0,10,0" VerticalAlignment="Center" HorizontalAlignment="Right" IsHitTestVisible="False"/>
 
 </Grid>
-<Button x:Name="AddButton" Grid.Column="2" Height="42" Content="إضافة" Click="Add_Click" Style="{StaticResource ActionButtonStyle}"/>
+<Button x:Name="AddButton" Grid.Column="2" Height="38" Content="إضافة" Click="Add_Click" Style="{StaticResource ActionButtonStyle}"/>
 </Grid>
 
 <Border Grid.Row="1" Margin="0,10,0,0" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="9">
@@ -68,15 +68,15 @@
 </Grid></Border>
 
 <!-- يسار الشاشة: الفاتورة الحالية للطباعة -->
-<Border x:Name="ReceiptPanel" Grid.Row="2" Grid.Column="1" Style="{StaticResource GoldCardStyle}" Padding="14" MinHeight="260">
+<Border x:Name="ReceiptPanel" Grid.Row="2" Grid.Column="1" Style="{StaticResource GoldCardStyle}" Padding="10" MinHeight="230">
 <Grid>
 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 <StackPanel>
-<Image x:Name="ReceiptLogo" Height="38" Width="140" Stretch="Uniform" HorizontalAlignment="Right" Visibility="Collapsed" Margin="0,0,0,4"/>
-<TextBlock x:Name="InvoiceTitle" Text="الفاتورة الحالية" FontSize="20" FontWeight="Bold"/>
-<TextBlock x:Name="WarehouseStatus" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,8" TextTrimming="CharacterEllipsis"/>
+<Image x:Name="ReceiptLogo" Height="34" Width="140" Stretch="Uniform" HorizontalAlignment="Right" Visibility="Collapsed" Margin="0,0,0,4"/>
+<TextBlock x:Name="InvoiceTitle" Text="الفاتورة الحالية" FontSize="18" FontWeight="Bold"/>
+<TextBlock x:Name="WarehouseStatus" Foreground="{DynamicResource MutedTextBrush}" Margin="0,1,0,5" TextTrimming="CharacterEllipsis"/>
 </StackPanel>
-<DataGrid Grid.Row="1" x:Name="CartGrid" MinHeight="110" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" SelectionMode="Single" SelectionUnit="FullRow" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+<DataGrid Grid.Row="1" x:Name="CartGrid" MinHeight="56" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" SelectionMode="Single" SelectionUnit="FullRow" ScrollViewer.HorizontalScrollBarVisibility="Auto">
 <DataGrid.Columns>
 <DataGridTextColumn Header="المنتج" Binding="{Binding Name}" Width="*" MinWidth="85"/>
 <DataGridTextColumn Header="الكمية" Binding="{Binding QtyText}" Width="74"/>
@@ -84,45 +84,45 @@
 <DataGridTextColumn Header="الإجمالي" Binding="{Binding LineTotal, StringFormat='#,##0.##'}" Width="76"/>
 </DataGrid.Columns>
 </DataGrid>
-<TextBlock Grid.Row="2" x:Name="StockWarning" Foreground="{DynamicResource WarningBrush}" Margin="0,6" TextWrapping="Wrap"/>
-<TextBlock Grid.Row="3" x:Name="Total" Text="الإجمالي: 0.00 ج.م" FontSize="21" FontWeight="Bold" Margin="0,4"/>
-<Border Grid.Row="4" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="8" Margin="0,4,0,8">
+<TextBlock Grid.Row="2" x:Name="StockWarning" Foreground="{DynamicResource WarningBrush}" Margin="0,4" TextWrapping="Wrap" Visibility="Collapsed"/>
+<TextBlock Grid.Row="3" x:Name="Total" Text="الإجمالي: 0.00 ج.م" FontSize="18.5" FontWeight="Bold" Margin="0,2"/>
+<Border x:Name="PaidCard" Grid.Row="4" Background="{DynamicResource InputBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="8,5" Margin="0,2,0,6">
 <Grid>
 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 <StackPanel Grid.Column="0" Margin="0,0,5,0">
-<TextBlock x:Name="PaidLabel" Text="المبلغ المدفوع (اختياري)" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" TextTrimming="CharacterEllipsis"/>
-<TextBox x:Name="PaidAmount" Height="36" TextChanged="PaidAmount_TextChanged" HorizontalContentAlignment="Right" Tag="اكتب المبلغ المدفوع..."/>
+<TextBlock x:Name="PaidLabel" Text="المبلغ المدفوع (اختياري)" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,2" TextTrimming="CharacterEllipsis"/>
+<TextBox x:Name="PaidAmount" Height="32" TextChanged="PaidAmount_TextChanged" HorizontalContentAlignment="Right" Tag="اكتب المبلغ المدفوع..."/>
 </StackPanel>
 <StackPanel Grid.Column="1" Margin="5,0,0,0">
-<TextBlock x:Name="RemainingLabel" Text="الباقي" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3"/>
-<TextBlock x:Name="RemainingAmount" Text="0.00 ج.م" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+<TextBlock x:Name="RemainingLabel" Text="الباقي" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,2"/>
+<TextBlock x:Name="RemainingAmount" Text="0.00 ج.م" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
 </StackPanel>
 </Grid>
 </Border>
 
 <!-- أزرار الدفع تتمدد تلقائيًا لتناسب أي عرض شاشة -->
-<UniformGrid Grid.Row="5" Columns="3" FlowDirection="LeftToRight" Margin="0,0,0,2">
- <Button x:Name="ClearButton" Click="Clear_Click" Style="{StaticResource ActionButtonStyle}" Height="56" MinWidth="0" Margin="0,0,4,0" Padding="4">
+<UniformGrid Grid.Row="5" Columns="3" FlowDirection="LeftToRight" Margin="0">
+ <Button x:Name="ClearButton" Click="Clear_Click" Style="{StaticResource ActionButtonStyle}" Height="46" MinWidth="0" Margin="0,0,4,0" Padding="4">
   <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" VerticalAlignment="Center">
-   <Image Source="{local:Icon refresh}" Width="22" Height="22" VerticalAlignment="Center" Margin="0,0,5,0"/>
-   <TextBlock x:Name="ClearButtonLabel" Text="تفريغ" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+   <Image Source="{local:Icon refresh}" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,5,0"/>
+   <TextBlock x:Name="ClearButtonLabel" Text="تفريغ" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontWeight="Bold" FontSize="12.5" VerticalAlignment="Center" HorizontalAlignment="Center"/>
   </StackPanel>
  </Button>
- <Button x:Name="CardButton" Click="Card_Click" Style="{StaticResource CardPaymentButtonStyle}" Height="56" MinWidth="0" Margin="2,0" Padding="4">
+ <Button x:Name="CardButton" Click="Card_Click" Style="{StaticResource CardPaymentButtonStyle}" Height="46" MinWidth="0" Margin="2,0" Padding="4">
   <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" VerticalAlignment="Center">
-   <Image Source="{local:Icon card}" Width="22" Height="22" VerticalAlignment="Center" Margin="0,0,5,0"/>
+   <Image Source="{local:Icon card}" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,5,0"/>
    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-    <TextBlock x:Name="CardButtonLabel" Text="دفع بطاقة" Foreground="White" FontWeight="Bold" FontSize="12.5" HorizontalAlignment="Center"/>
-    <TextBlock Text="F8" Foreground="White" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,1,0,0"/>
+    <TextBlock x:Name="CardButtonLabel" Text="دفع بطاقة" Foreground="White" FontWeight="Bold" FontSize="12" HorizontalAlignment="Center"/>
+    <TextBlock Text="F8" Foreground="White" FontSize="10" FontWeight="SemiBold" HorizontalAlignment="Center"/>
    </StackPanel>
   </StackPanel>
  </Button>
- <Button x:Name="CashButton" Click="Cash_Click" Style="{StaticResource GoldButtonStyle}" Height="56" MinWidth="0" Margin="4,0,0,0" Padding="4">
+ <Button x:Name="CashButton" Click="Cash_Click" Style="{StaticResource GoldButtonStyle}" Height="46" MinWidth="0" Margin="4,0,0,0" Padding="4">
   <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" VerticalAlignment="Center">
-   <Image Source="{local:Icon cash}" Width="22" Height="22" VerticalAlignment="Center" Margin="0,0,5,0"/>
+   <Image Source="{local:Icon cash}" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,5,0"/>
    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-    <TextBlock x:Name="CashButtonLabel" Text="دفع نقدي" Foreground="#08111B" FontWeight="Bold" FontSize="12.5" HorizontalAlignment="Center"/>
-    <TextBlock Text="F5" Foreground="#08111B" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,1,0,0"/>
+    <TextBlock x:Name="CashButtonLabel" Text="دفع نقدي" Foreground="#08111B" FontWeight="Bold" FontSize="12" HorizontalAlignment="Center"/>
+    <TextBlock Text="F5" Foreground="#08111B" FontSize="10" FontWeight="SemiBold" HorizontalAlignment="Center"/>
    </StackPanel>
   </StackPanel>
  </Button>
@@ -131,9 +131,9 @@
 </Grid></Border>
 
 <!-- سجل الطلبات السابقة -->
-<Border x:Name="HistoryCard" Grid.Row="4" Grid.ColumnSpan="2" Margin="0,8,0,0" Style="{StaticResource DashboardCardStyle}" CornerRadius="16" Padding="0">
+<Border x:Name="HistoryCard" Grid.Row="4" Grid.ColumnSpan="2" Margin="0,6,0,0" Style="{StaticResource DashboardCardStyle}" CornerRadius="16" Padding="0">
 <StackPanel>
-<Button x:Name="HistoryToggle" Click="HistoryToggle_Click" Style="{StaticResource IconButtonStyle}" HorizontalContentAlignment="Stretch" Height="42">
+<Button x:Name="HistoryToggle" Click="HistoryToggle_Click" Style="{StaticResource IconButtonStyle}" HorizontalContentAlignment="Stretch" Height="36">
  <Grid Margin="14,0"><StackPanel Orientation="Horizontal" HorizontalAlignment="Left"><Image Source="{local:Icon report}" Width="22" Height="22" Margin="0,0,8,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="HistoryTitle" Text="سجل الطلبات" FontSize="14.5" FontWeight="Bold" VerticalAlignment="Center"/><Path x:Name="HistoryArrow" Data="M0,6 L6,0 L12,6" Stroke="{DynamicResource GoldBrush}" StrokeThickness="2.2" Margin="12,2,0,0" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></StackPanel>
  </Grid>
 </Button>

@@ -42,10 +42,18 @@ public partial class PosPage : Page
         if (w <= 0) return;
 
         bool stacked = w < 780;
-        bool shortMode = h > 0 && h < 520;
+        bool compactH = h > 0 && h < 620;
+        bool shortMode = h > 0 && h < 445;
 
-        PosSubtitle.Visibility = w < 700 || shortMode ? Visibility.Collapsed : Visibility.Visible;
-        WarehouseBox.Width = w < 960 ? 150 : 190;
+        PosSubtitle.Visibility = w < 720 || compactH ? Visibility.Collapsed : Visibility.Visible;
+        PosHeaderCard.Padding = compactH ? new Thickness(10, 5, 10, 5) : new Thickness(12, 6, 12, 6);
+        OrderTabsCard.Padding = compactH ? new Thickness(6, 3, 6, 3) : new Thickness(6, 4, 6, 4);
+        WarehouseBox.Width = w < 960 ? 150 : 185;
+
+        double payH = compactH ? 44 : 48;
+        ClearButton.Height = payH;
+        CardButton.Height = payH;
+        CashButton.Height = payH;
 
         if (stacked)
         {
@@ -55,17 +63,17 @@ public partial class PosPage : Page
             Grid.SetColumn(ItemsPanel, 0);
             Grid.SetColumnSpan(ItemsPanel, 2);
             ItemsPanel.Margin = new Thickness(0, 0, 0, 8);
-            ItemsPanel.Height = 250;
+            ItemsPanel.Height = 230;
 
             Grid.SetRow(ReceiptPanel, 3);
             Grid.SetColumn(ReceiptPanel, 0);
             Grid.SetColumnSpan(ReceiptPanel, 2);
-            ReceiptPanel.Height = 320;
+            ReceiptPanel.Height = double.NaN;
             PosRootGrid.Height = double.NaN;
         }
         else
         {
-            double receiptW = Math.Clamp(w * 0.37, 305, 430);
+            double receiptW = Math.Clamp(w * 0.37, 305, 425);
             ReceiptColumn.Width = new GridLength(receiptW);
             StackedReceiptRow.Height = new GridLength(0);
 
@@ -80,7 +88,9 @@ public partial class PosPage : Page
             Grid.SetColumnSpan(ReceiptPanel, 1);
             ReceiptPanel.Height = double.NaN;
 
-            PosRootGrid.Height = shortMode ? double.NaN : (PosScroller.ViewportHeight > 0 ? PosScroller.ViewportHeight : double.NaN);
+            double vh = PosScroller.ViewportHeight > 0 ? PosScroller.ViewportHeight : h;
+            bool historyOpen = HistoryGrid.Visibility == Visibility.Visible;
+            PosRootGrid.Height = (!shortMode && !historyOpen && vh >= 445) ? vh : double.NaN;
         }
     }
 
@@ -95,17 +105,17 @@ public partial class PosPage : Page
         for (int i = 0; i < PosOrders.All.Count; i++)
         {
             int idx = i; var o = PosOrders.All[i]; bool sel = i == PosOrders.Index;
-            var b = new Button { Style = (Style)FindResource(sel ? "GoldButtonStyle" : "ActionButtonStyle"), Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(12, 5, 6, 5), MinHeight = 38 };
+            var b = new Button { Style = (Style)FindResource(sel ? "GoldButtonStyle" : "ActionButtonStyle"), Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(10, 3, 5, 3), MinHeight = 32 };
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
-            sp.Children.Add(Icons.Img("cart", 20, new Thickness(0, 0, 7, 0)));
+            sp.Children.Add(Icons.Img("cart", 18, new Thickness(0, 0, 6, 0)));
             var lbl = new TextBlock { Text = TT("طلب ", "Order ") + (idx + 1) + (o.Cart.Count > 0 ? $"  ({o.Cart.Count})" : ""), VerticalAlignment = VerticalAlignment.Center }; Icons.FollowButton(lbl); sp.Children.Add(lbl);
-            var x = new Button { Style = (Style)FindResource("IconButtonStyle"), Width = 24, Height = 24, Margin = new Thickness(8, 0, 0, 0), Content = Icons.Img("cross", 15), ToolTip = TT("إغلاق الطلب", "Close order") };
+            var x = new Button { Style = (Style)FindResource("IconButtonStyle"), Width = 22, Height = 22, Margin = new Thickness(6, 0, 0, 0), Content = Icons.Img("cross", 14), ToolTip = TT("إغلاق الطلب", "Close order") };
             x.Click += (_, e) => { e.Handled = true; CloseOrder(idx); };
             sp.Children.Add(x);
             b.Content = sp; b.Click += (_, _) => SwitchTo(idx);
             OrderTabs.Children.Add(b);
         }
-        var add = new Button { Style = (Style)FindResource("GoldButtonStyle"), Content = Icons.Label("plus", TT("طلب جديد", "New order"), 20), Padding = new Thickness(14, 5, 14, 5), MinHeight = 38, Margin = new Thickness(6, 0, 0, 0), ToolTip = TT("فتح طلب بيع جديد بالتوازي", "Open another sale in parallel") };
+        var add = new Button { Style = (Style)FindResource("GoldButtonStyle"), Content = Icons.Label("plus", TT("طلب جديد", "New order"), 18), Padding = new Thickness(12, 3, 12, 3), MinHeight = 32, Margin = new Thickness(6, 0, 0, 0), ToolTip = TT("فتح طلب بيع جديد بالتوازي", "Open another sale in parallel") };
         add.Click += (_, _) => { PosOrders.Current.Paid = PaidAmount.Text; PosOrders.Add(); SwitchTo(PosOrders.All.Count - 1); Barcode.Focus(); };
         OrderTabs.Children.Add(add);
     }
@@ -141,6 +151,7 @@ public partial class PosPage : Page
         HistoryArrow.RenderTransformOrigin = new Point(0.5, 0.5);
         HistoryArrow.RenderTransform = new System.Windows.Media.RotateTransform(show ? 180 : 0);
         if (show) LoadHistory();
+        ApplyPosResponsiveLayout();
     }
 
     void LoadHistory()
@@ -487,6 +498,7 @@ public partial class PosPage : Page
         Total.Text = LanguageManager.IsArabic ? $"الإجمالي: {total:#,##0.##} ج.م" : $"Total: {total:#,##0.##} EGP";
         UpdatePaymentSummary(total);
         StockWarning.Text = cart.Count == 0 ? "" : (LanguageManager.IsArabic ? "الكميات تُخصم من المخزون عند إتمام الدفع." : "Quantities are deducted from inventory when payment is completed.");
+        StockWarning.Visibility = cart.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
 

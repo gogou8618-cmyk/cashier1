@@ -306,14 +306,15 @@ public partial class MainWindow : Window
         if (!IsLoaded) return;
         double w = ActualWidth > 0 ? ActualWidth : Width;
         double h = ActualHeight > 0 ? ActualHeight : Height;
-        bool shortScreen = h < 720;
+        bool shortScreen = h <= 780;
+        bool ultraShort = h < 620;
         bool narrowScreen = w < 980;
-        double footerH = shortScreen ? 40 : 50;
+        double footerH = ultraShort ? 36 : (shortScreen ? 40 : 50);
 
         FooterRow.Height = new GridLength(footerH);
-        ToolbarRow.Height = new GridLength(shortScreen ? 56 : 68);
-        TopBarRow.Height = new GridLength(shortScreen ? 42 : 46);
-        MainFrame.Margin = shortScreen || narrowScreen ? new Thickness(8, 8, 8, 8) : new Thickness(14, 12, 14, 14);
+        ToolbarRow.Height = new GridLength(ultraShort ? 48 : (shortScreen ? 54 : 68));
+        TopBarRow.Height = new GridLength(ultraShort ? 38 : (shortScreen ? 42 : 46));
+        MainFrame.Margin = shortScreen || narrowScreen ? new Thickness(10, 8, 10, 8) : new Thickness(14, 12, 14, 14);
         ToolbarBorder.Padding = narrowScreen ? new Thickness(10, 0, 10, 0) : new Thickness(14, 0, 14, 0);
         HeaderUserName.MaxWidth = w < 860 ? 120 : 220;
         TitleBarSubtitle.Visibility = w < 780 ? Visibility.Collapsed : Visibility.Visible;
