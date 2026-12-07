@@ -104,26 +104,92 @@ public static class CentralClient
         catch (Exception ex) { return (0, "تعذّر الاتصال: " + ex.Message); }
     }
 
-    /// FIX82: يُستدعى كل ما يُحفظ مستخدم من صفحة (المستخدمون) — يرسل بياناته (بما فيها كلمة
-    /// المرور المشفّرة PBKDF2 الجاهزة أصلًا، مش نص صريح أبدًا) للسيرفر المركزي، عشان يقدر
-    /// يدخل من تطبيق الموبايل لو كانت صلاحيته "مالك". عملية غير حرجة ولا توقف الحفظ المحلي
-    /// لو فشلت (الشبكة مقطوعة مثلًا) — بتتسجل في سجل المزامنة بس وتتجاهل.
-    public static async Task PushOwnerUserAsync(string username, string passwordHash, string role, string displayName, bool active, SyncSettings? s = null)
+    public static async Task<(bool ok, string detail)> PushOwnerUserAsync(string username, string passwordHash, string role, string displayName, bool active, string? branchCode = null, SyncSettings? s = null)
     {
+        s ??= AppSettingsStore.Load();
+        if (string.IsNullOrWhiteSpace(s.ServerUrl))
+            return (false, "لم يتم إعداد رابط الخادم في الإعدادات.");
+        if (string.IsNullOrWhiteSpace(s.SyncKey))
+            return (false, "مفتاح المزامنة غير مضبوط في الإعدادات (لإضافة حسابات الموبايل والويب استخدم مفتاح صاحب الشركة المركزي).");
         try
         {
-            s ??= AppSettingsStore.Load();
-            if (string.IsNullOrWhiteSpace(s.ServerUrl) || string.IsNullOrWhiteSpace(s.SyncKey)) return; // المزامنة غير مفعّلة بعد — تجاهل بصمت
-            var r = await SendAsync(HttpMethod.Post, "/api/admin/users/upsert", new { username, passwordHash, role, displayName, active }, s);
-            SyncLog.Add(s.BranchCode, "push", "تحديث حساب دخول الموبايل", 1, r.status == 200 ? "ok" : "fail", r.status == 200 ? username : r.body);
+            var companyCode = string.IsNullOrWhiteSpace(s.CompanyCode) ? "MAIN" : s.CompanyCode.Trim().ToUpperInvariant();
+            var payload = new
+            {
+                username,
+                passwordHash,
+                role,
+                displayName,
+                active,
+                companyCode,
+                branchCode = string.IsNullOrWhiteSpace(branchCode) ? null : branchCode.Trim().ToUpperInvariant()
+            };
+            var r = await SendAsync(HttpMethod.Post, "/api/admin/users/upsert", payload, s);
+            var ok = r.status >= 200 && r.status < 300;
+            var msg = r.body;
+            if (!ok)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(r.body);
+                    if (doc.RootElement.TryGetProperty("error", out var errProp))
+                        msg = errProp.GetString() ?? msg;
+                }
+                catch { }
+                if (r.status == 403)
+                    msg = "الجهاز مربوط بمفتاح فرع وليس بمفتاح صاحب الشركة المركزي — الحساب محفوظ محليًا على الويندوز فقط ولن يظهر في الموبايل/الويب إلا عند الربط بمفتاح صاحب الشركة أو إضافته من لوحة الويب/الموبايل.";
+                else if (r.status == 0)
+                    msg = r.body;
+            }
+            SyncLog.Add(s.BranchCode, "push", "تحديث حساب دخول الموبايل", 1, ok ? "ok" : "fail", ok ? username : msg);
+            return (ok, ok ? username : msg);
         }
-        catch (Exception ex) { SyncLog.Add((s ?? AppSettingsStore.Load()).BranchCode, "push", "تحديث حساب دخول الموبايل", 1, "fail", ex.Message); }
+        catch (Exception ex)
+        {
+            SyncLog.Add(s.BranchCode, "push", "تحديث حساب دخول الموبايل", 1, "fail", ex.Message);
+            return (false, ex.Message);
+        }
     }
 
-    /// FIX84: يدفع كل حسابات (Owner/Admin) المحلية للسيرفر المركزي — بما فيها حساب "gold" (مدير النظام)
-    /// اللي صفحة (المستخدمون) ما بتعرضوش وما بتسمحش بتعديله، فمكانش بيتدفع قبل كده أبدًا، وده السبب في
-    /// إن تسجيل الدخول بيه من تطبيق الموبايل كان بيفشل دايمًا. تتنفذ مرة واحدة فقط لكل جلسة تشغيل للبرنامج
-    /// (مش كل دقيقة) عشان نقلل الطلبات الإضافية على حد Cloudflare المجاني.
+    public sealed record RemoteLoginResult(bool Ok, string? DisplayName, string? Role, string? BranchCode, string? Error);
+
+    public static async Task<RemoteLoginResult> TryRemoteLoginAsync(string username, string password, SyncSettings? s = null)
+    {
+        s ??= AppSettingsStore.Load();
+        if (string.IsNullOrWhiteSpace(s.ServerUrl))
+            return new RemoteLoginResult(false, null, null, null, null);
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Clamp(s.TimeoutSeconds, 4, 15)));
+            using var req = new HttpRequestMessage(HttpMethod.Post, s.ServerUrl.TrimEnd('/') + "/api/auth/login");
+            var companyCode = string.IsNullOrWhiteSpace(s.CompanyCode) ? "MAIN" : s.CompanyCode.Trim().ToUpperInvariant();
+            req.Content = new StringContent(JsonSerializer.Serialize(new { username, password, companyCode }), Encoding.UTF8, "application/json");
+            using var res = await Http.SendAsync(req, cts.Token);
+            var body = await res.Content.ReadAsStringAsync(cts.Token);
+            if (!res.IsSuccessStatusCode)
+            {
+                string? err = null;
+                try
+                {
+                    using var doc = JsonDocument.Parse(body);
+                    if (doc.RootElement.TryGetProperty("error", out var ep)) err = ep.GetString();
+                }
+                catch { }
+                return new RemoteLoginResult(false, null, null, null, err);
+            }
+            using var okDoc = JsonDocument.Parse(body);
+            var root = okDoc.RootElement;
+            var disp = root.TryGetProperty("displayName", out var dp) ? dp.GetString() : username;
+            var role = root.TryGetProperty("role", out var rp) ? rp.GetString() : "Owner";
+            var br = root.TryGetProperty("branchCode", out var bp) && bp.ValueKind == JsonValueKind.String ? bp.GetString() : null;
+            return new RemoteLoginResult(true, disp, role, br, null);
+        }
+        catch (Exception ex)
+        {
+            return new RemoteLoginResult(false, null, null, null, ex.Message);
+        }
+    }
+
     public static async Task PushAllOwnerUsersAsync(SyncSettings? s = null)
     {
         try
@@ -131,11 +197,15 @@ public static class CentralClient
             s ??= AppSettingsStore.Load();
             if (string.IsNullOrWhiteSpace(s.ServerUrl) || string.IsNullOrWhiteSpace(s.SyncKey)) return;
             using var db = new AppDbContext();
+            var branches = db.Branches.AsNoTracking().ToDictionary(b => b.Id, b => b.Code);
             var owners = db.Users.AsNoTracking()
                 .Where(u => u.Role == "Owner" || u.Role == "Admin")
                 .ToList();
             foreach (var u in owners)
-                await PushOwnerUserAsync(u.UserName, u.PasswordHash, u.Role, u.DisplayName, u.IsActive, s);
+            {
+                var bc = u.BranchId.HasValue && branches.TryGetValue(u.BranchId.Value, out var code) ? code : s.BranchCode;
+                await PushOwnerUserAsync(u.UserName, u.PasswordHash, u.Role, u.DisplayName, u.IsActive, bc, s);
+            }
         }
         catch (Exception ex) { SyncLog.Add((s ?? AppSettingsStore.Load()).BranchCode, "push", "تحديث كل حسابات دخول الموبايل", 0, "fail", ex.Message); }
     }

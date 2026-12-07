@@ -161,7 +161,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
             {tr(english, 'المستخدمون والصلاحيات', 'Users & Permissions')}
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'إدارة حسابات الملاك والمديرين والكاشير وتحديد الفرع التابع لكل مستخدم', 'Manage company owners, branch managers & cashiers with branch assignments')}
+            {tr(english, `إدارة حسابات الملاك والمديرين والكاشير لشركة ${session.companyCode}`, `Manage owners, managers & cashiers for company ${session.companyCode}`)}
           </p>
         </div>
 
@@ -208,6 +208,10 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
             <input
               type="text"
               required
+              dir="ltr"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder={tr(english, 'اسم المستخدم', 'Username')}
@@ -224,6 +228,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
               type="password"
               required
               minLength={8}
+              dir="ltr"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={tr(english, 'كلمة المرور (8+ أحرف)', 'Password (8+ chars)')}

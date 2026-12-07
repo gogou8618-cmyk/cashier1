@@ -115,40 +115,104 @@ public partial class LoginWindow : Window
         UpdateThemeButton();
     }
 
-    void Login()
+    bool _loggingIn;
+
+    async void Login()
     {
+        if (_loggingIn) return;
         ErrorText.Text = "";
         try
         {
-            using var db = new AppDbContext();
             var name = UserName.Text.Trim();
             var password = Password.Password;
-            var user = db.Users.FirstOrDefault(x => x.UserName == name && x.IsActive);
-
-            if (user == null)
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrEmpty(password))
             {
-                ErrorText.Text = LanguageManager.IsArabic ? "اسم المستخدم أو كلمة المرور غير صحيحة." : "Invalid username or password.";
+                ErrorText.Text = LanguageManager.IsArabic ? "اسم المستخدم وكلمة المرور مطلوبان." : "Username and password are required.";
                 return;
             }
 
-            if (!PasswordSecurity.Verify(password, user.PasswordHash))
+            _loggingIn = true;
+            LoginButton.IsEnabled = false;
+
+            using var db = new AppDbContext();
+            var localMatch = db.Users
+                .ToList()
+                .FirstOrDefault(x => string.Equals((x.UserName ?? "").Trim(), name, StringComparison.OrdinalIgnoreCase));
+
+            if (localMatch != null && localMatch.IsActive && PasswordSecurity.Verify(password, localMatch.PasswordHash))
             {
-                ErrorText.Text = LanguageManager.IsArabic ? "اسم المستخدم أو كلمة المرور غير صحيحة." : "Invalid username or password.";
+                if (!localMatch.PasswordHash.StartsWith("PBKDF2$", StringComparison.OrdinalIgnoreCase))
+                {
+                    localMatch.PasswordHash = PasswordSecurity.HashPassword(password);
+                    db.SaveChanges();
+                }
+
+                Session.CurrentUser = localMatch;
+                DialogResult = true;
                 return;
             }
 
-            if (!user.PasswordHash.StartsWith("PBKDF2$", StringComparison.OrdinalIgnoreCase))
+            var settings = AppSettingsStore.Load();
+            if (!string.IsNullOrWhiteSpace(settings.ServerUrl) && !name.Equals("gold", StringComparison.OrdinalIgnoreCase))
             {
-                user.PasswordHash = PasswordSecurity.HashPassword(password);
-                db.SaveChanges();
+                var remote = await CentralClient.TryRemoteLoginAsync(name, password, settings);
+                if (remote.Ok)
+                {
+                    var normalizedRole = (remote.Role ?? "Owner").Trim().ToLowerInvariant() switch
+                    {
+                        "owner" => "Owner",
+                        "manager" => "Manager",
+                        "cashier" => "Cashier",
+                        _ => "Owner"
+                    };
+
+                    var branches = db.Branches.ToList();
+                    var branch = (!string.IsNullOrWhiteSpace(remote.BranchCode)
+                        ? branches.FirstOrDefault(b => string.Equals(b.Code, remote.BranchCode, StringComparison.OrdinalIgnoreCase))
+                        : null)
+                        ?? branches.FirstOrDefault(b => string.Equals(b.Code, settings.BranchCode, StringComparison.OrdinalIgnoreCase))
+                        ?? branches.FirstOrDefault();
+
+                    var newHash = PasswordSecurity.HashPassword(password);
+                    if (localMatch != null)
+                    {
+                        localMatch.PasswordHash = newHash;
+                        localMatch.Role = normalizedRole;
+                        localMatch.DisplayName = string.IsNullOrWhiteSpace(remote.DisplayName) ? localMatch.UserName : remote.DisplayName!;
+                        localMatch.BranchId = branch?.Id ?? localMatch.BranchId ?? 1;
+                        localMatch.IsActive = true;
+                    }
+                    else
+                    {
+                        localMatch = new AppUser
+                        {
+                            UserName = name,
+                            PasswordHash = newHash,
+                            DisplayName = string.IsNullOrWhiteSpace(remote.DisplayName) ? name : remote.DisplayName!,
+                            Role = normalizedRole,
+                            BranchId = branch?.Id ?? 1,
+                            IsActive = true
+                        };
+                        db.Users.Add(localMatch);
+                    }
+                    db.SaveChanges();
+
+                    Session.CurrentUser = localMatch;
+                    DialogResult = true;
+                    return;
+                }
             }
 
-            Session.CurrentUser = user;
-            DialogResult = true;
+            ErrorText.Text = LanguageManager.IsArabic ? "اسم المستخدم أو كلمة المرور غير صحيحة." : "Invalid username or password.";
         }
         catch (Exception ex)
         {
             ErrorText.Text = (LanguageManager.IsArabic ? "تعذر تسجيل الدخول: " : "Unable to sign in: ") + ex.Message;
+        }
+        finally
+        {
+            _loggingIn = false;
+            LoginButton.IsEnabled = true;
         }
     }
 }

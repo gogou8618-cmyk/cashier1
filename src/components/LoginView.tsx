@@ -146,6 +146,9 @@ export const LoginView: React.FC<Props> = ({
                 value={companyCode}
                 onChange={(e) => setCompanyCode(e.target.value)}
                 dir="ltr"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 placeholder="MAIN"
                 className="w-full bg-transparent outline-none text-sm font-mono uppercase"
                 style={{ color: 'var(--text-primary)' }}
@@ -164,6 +167,9 @@ export const LoginView: React.FC<Props> = ({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 dir="ltr"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 placeholder="owner"
                 autoComplete="username"
                 className="w-full bg-transparent outline-none text-sm"

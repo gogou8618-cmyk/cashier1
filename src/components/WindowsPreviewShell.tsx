@@ -6,6 +6,8 @@ import {
   Clock,
   Database,
   Download,
+  Eye,
+  EyeOff,
   FolderOpen,
   Globe,
   HardDrive,
@@ -1399,6 +1401,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   // Login window state (when session is null)
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [companyCode, setCompanyCode] = useState('MAIN');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginErr, setLoginErr] = useState<string | null>(null);
@@ -1585,6 +1588,10 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                     <User className="w-4 h-4 absolute top-1/2 -translate-y-1/2 end-3.5" style={{ color: 'var(--cyan)' }} />
                     <input
                       type="text"
+                      dir="ltr"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder={tr(english, 'أدخل اسم المستخدم (مثال: owner)', 'Enter username (e.g. owner)')}
@@ -1596,9 +1603,18 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                 <div>
                   <label className="block text-xs font-semibold mb-1.5">{tr(english, 'كلمة المرور', 'Password')}</label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 absolute top-1/2 -translate-y-1/2 end-3.5" style={{ color: 'var(--gold)' }} />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((v) => !v)}
+                      className="absolute top-1/2 -translate-y-1/2 end-3.5 p-0.5 cursor-pointer"
+                      style={{ color: 'var(--gold)' }}
+                      aria-label={tr(english, 'إظهار/إخفاء كلمة المرور', 'Toggle password visibility')}
+                    >
+                      {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                     <input
-                      type="password"
+                      type={showLoginPassword ? 'text' : 'password'}
+                      dir="ltr"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={tr(english, 'أدخل كلمة المرور...', 'Enter password...')}
@@ -1611,9 +1627,13 @@ export const WindowsPreviewShell: React.FC<Props> = ({
                   <span style={{ color: 'var(--text-muted)' }}>{tr(english, 'كود الشركة', 'Company')}:</span>
                   <input
                     type="text"
+                    dir="ltr"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={companyCode}
                     onChange={(e) => setCompanyCode(e.target.value)}
-                    className="w-28 rounded-lg px-2.5 py-1 text-center font-mono text-xs glass-input outline-none"
+                    className="w-28 rounded-lg px-2.5 py-1 text-center font-mono text-xs uppercase glass-input outline-none"
                   />
                 </div>
 

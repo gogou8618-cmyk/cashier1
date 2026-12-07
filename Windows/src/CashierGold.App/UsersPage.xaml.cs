@@ -3,12 +3,13 @@ namespace CashierGold.App;
 public partial class UsersPage:Page
 {
  public UsersPage(){InitializeComponent();Load();}
- void Load(){if(!Session.IsOwner){Grid.ItemsSource=null;return;}using var db=new AppDbContext();Grid.ItemsSource=db.Users.Where(x=>x.UserName!="gold").OrderBy(x=>x.UserName).AsNoTracking().ToList();}
- static bool IsSystemAdmin(AppUser u)=>u.UserName.Equals("gold",StringComparison.OrdinalIgnoreCase)||u.Role.Equals("Admin",StringComparison.OrdinalIgnoreCase);
+ void Load(){if(!Session.IsOwner){Grid.ItemsSource=null;return;}using var db=new AppDbContext();Grid.ItemsSource=db.Users.AsNoTracking().ToList().Where(x=>!IsSystemAdmin(x)&&x.IsActive).OrderBy(x=>x.UserName).ToList();}
+ static bool IsSystemAdmin(AppUser u)=>u.UserName.Trim().Equals("gold",StringComparison.OrdinalIgnoreCase)||u.Role.Trim().Equals("Admin",StringComparison.OrdinalIgnoreCase);
  void Refresh_Click(object s,RoutedEventArgs e)=>Load();
- void Delete_Click(object s,RoutedEventArgs e){if(!Session.IsOwner){LanguageManager.Box(LanguageManager.T("إدارة المستخدمين لصاحب الشركة أو مدير النظام فقط."));return;}if((s as Button)?.Tag is not AppUser u)return;if(IsSystemAdmin(u)){LanguageManager.Box(LanguageManager.T("لا يمكن تعديل أو حذف مدير النظام."));return;}if(LanguageManager.Box(LanguageManager.T($"حذف المستخدم {u.UserName}؟"),"Cashier Gold",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;using var db=new AppDbContext();var x=db.Users.Find(u.Id);if(x!=null){x.IsActive=false;db.SaveChanges();_=CentralClient.PushOwnerUserAsync(x.UserName,x.PasswordHash,x.Role,x.DisplayName,false);}Load();}
- void Add_Click(object s,RoutedEventArgs e){if(!Session.IsOwner){LanguageManager.Box(LanguageManager.T("إدارة المستخدمين لصاحب الشركة أو مدير النظام فقط."));return;}var w=new UserEditor();if(w.ShowDialog()==true){try{using var db=new AppDbContext();db.Users.Add(w.User);db.SaveChanges();_=CentralClient.PushOwnerUserAsync(w.User.UserName,w.User.PasswordHash,w.User.Role,w.User.DisplayName,w.User.IsActive);Load();}catch(Exception ex){LanguageManager.Box(ex.Message);}}}
- void Edit_Click(object s,RoutedEventArgs e)
+ static string? BranchCodeOf(AppDbContext db,int? branchId)=>branchId.HasValue?db.Branches.AsNoTracking().FirstOrDefault(b=>b.Id==branchId.Value)?.Code:null;
+ async void Delete_Click(object s,RoutedEventArgs e){if(!Session.IsOwner){LanguageManager.Box(LanguageManager.T("إدارة المستخدمين لصاحب الشركة أو مدير النظام فقط."));return;}if((s as Button)?.Tag is not AppUser u)return;if(IsSystemAdmin(u)){LanguageManager.Box(LanguageManager.T("لا يمكن تعديل أو حذف مدير النظام."));return;}if(LanguageManager.Box(LanguageManager.T($"حذف المستخدم {u.UserName}؟"),"Cashier Gold",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;using var db=new AppDbContext();var x=db.Users.Find(u.Id);if(x!=null){x.IsActive=false;db.SaveChanges();var branchCode=BranchCodeOf(db,x.BranchId);Load();var cfg=AppSettingsStore.Load();if(!string.IsNullOrWhiteSpace(cfg.ServerUrl)){var push=await CentralClient.PushOwnerUserAsync(x.UserName,x.PasswordHash,x.Role,x.DisplayName,false,branchCode,cfg);if(!push.ok)LanguageManager.Box(LanguageManager.T($"تم تعطيل المستخدم محليًا، لكن لم يتم تحديث الخادم: {push.detail}"));}}else{Load();}}
+ async void Add_Click(object s,RoutedEventArgs e){if(!Session.IsOwner){LanguageManager.Box(LanguageManager.T("إدارة المستخدمين لصاحب الشركة أو مدير النظام فقط."));return;}var w=new UserEditor();if(w.ShowDialog()==true){try{if(w.User.UserName.Trim().Equals("gold",StringComparison.OrdinalIgnoreCase)){LanguageManager.Box(LanguageManager.T("اسم المستخدم gold محجوز لمدير النظام."));return;}using var db=new AppDbContext();var existing=db.Users.ToList().FirstOrDefault(x=>string.Equals(x.UserName.Trim(),w.User.UserName.Trim(),StringComparison.OrdinalIgnoreCase));AppUser saved;if(existing!=null){if(existing.IsActive){LanguageManager.Box(LanguageManager.T("اسم المستخدم موجود بالفعل."));return;}existing.UserName=w.User.UserName.Trim();existing.DisplayName=w.User.DisplayName;existing.Role=w.User.Role;existing.BranchId=w.User.BranchId;existing.PasswordHash=w.User.PasswordHash;existing.IsActive=true;saved=existing;}else{db.Users.Add(w.User);saved=w.User;}db.SaveChanges();var branchCode=BranchCodeOf(db,saved.BranchId);Load();var cfg=AppSettingsStore.Load();if(!string.IsNullOrWhiteSpace(cfg.ServerUrl)){var push=await CentralClient.PushOwnerUserAsync(saved.UserName,saved.PasswordHash,saved.Role,saved.DisplayName,saved.IsActive,branchCode,cfg);if(!push.ok)LanguageManager.Box(LanguageManager.T($"تم حفظ المستخدم محليًا على الويندوز، لكن تعذر إرساله للخادم والموبايل:\n{push.detail}"));}}catch(Exception ex){LanguageManager.Box(ex.Message);}}}
+ async void Edit_Click(object s,RoutedEventArgs e)
  {
   if(!Session.IsOwner){LanguageManager.Box(LanguageManager.T("إدارة المستخدمين لصاحب الشركة أو مدير النظام فقط."));return;}
   if((s as Button)?.Tag is not AppUser u)return;
@@ -17,7 +18,10 @@ public partial class UsersPage:Page
   if(w.ShowDialog()!=true)return;
   try
   {
+   if(w.User.UserName.Trim().Equals("gold",StringComparison.OrdinalIgnoreCase)){LanguageManager.Box(LanguageManager.T("اسم المستخدم gold محجوز لمدير النظام."));return;}
    using var db=new AppDbContext();
+   var dup=db.Users.AsNoTracking().ToList().FirstOrDefault(v=>v.Id!=u.Id&&string.Equals(v.UserName.Trim(),w.User.UserName.Trim(),StringComparison.OrdinalIgnoreCase));
+   if(dup!=null){LanguageManager.Box(LanguageManager.T("اسم المستخدم مستخدم لحساب آخر بالفعل."));return;}
    var x=db.Users.Find(u.Id);
    if(x==null)return;
    x.UserName=w.User.UserName;
@@ -27,8 +31,13 @@ public partial class UsersPage:Page
    x.IsActive=w.User.IsActive;
    if(!string.IsNullOrWhiteSpace(w.NewPassword)) x.PasswordHash=PasswordSecurity.HashPassword(w.NewPassword);
    db.SaveChanges();
-   _=CentralClient.PushOwnerUserAsync(x.UserName,x.PasswordHash,x.Role,x.DisplayName,x.IsActive);
+   var branchCode=BranchCodeOf(db,x.BranchId);
    Load();
+   var cfg=AppSettingsStore.Load();
+   if(!string.IsNullOrWhiteSpace(cfg.ServerUrl)){
+    var push=await CentralClient.PushOwnerUserAsync(x.UserName,x.PasswordHash,x.Role,x.DisplayName,x.IsActive,branchCode,cfg);
+    if(!push.ok)LanguageManager.Box(LanguageManager.T($"تم تعديل المستخدم محليًا على الويندوز، لكن تعذر تحديثه على الخادم والموبايل:\n{push.detail}"));
+   }
   }
   catch(Exception ex){LanguageManager.Box(ex.Message);}
  }

@@ -1284,7 +1284,7 @@ export const DesktopUsersPanel: React.FC<{
         <div>
           <h1 className="text-3xl font-bold">{tr(english, 'المستخدمون والصلاحيات', 'Users & Permissions')}</h1>
           <p className="text-xs mt-1" style={{ color: mutedColor }}>
-            {tr(english, 'إدارة حسابات المستخدمين والأدوار والفروع', 'Manage user accounts, roles and branches')}
+            {tr(english, `إدارة حسابات المستخدمين والأدوار والفروع لشركة ${session.companyCode}`, `Manage user accounts, roles and branches for company ${session.companyCode}`)}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1397,6 +1397,10 @@ export const DesktopUsersPanel: React.FC<{
               <label className="block text-xs font-semibold mb-1">{tr(english, 'اسم المستخدم', 'Username')}</label>
               <input
                 type="text"
+                dir="ltr"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 readOnly={editor.mode === 'edit'}
                 value={editor.username}
                 onChange={(e) => setEditor({ ...editor, username: e.target.value })}
@@ -1418,6 +1422,7 @@ export const DesktopUsersPanel: React.FC<{
               </label>
               <input
                 type="password"
+                dir="ltr"
                 value={editor.password}
                 onChange={(e) => setEditor({ ...editor, password: e.target.value })}
                 className="w-full h-10 rounded-xl px-3 text-sm outline-none glass-input"
@@ -1447,7 +1452,8 @@ export const DesktopUsersPanel: React.FC<{
               <button
                 type="button"
                 onClick={async () => {
-                  if (!editor.username.trim() || (editor.mode === 'add' && !editor.password)) {
+                  const cleanUser = editor.username.trim();
+                  if (!cleanUser || (editor.mode === 'add' && !editor.password)) {
                     setEditor({ ...editor, error: tr(english, 'اسم المستخدم وكلمة المرور مطلوبان.', 'Username and password required.') });
                     return;
                   }
@@ -1458,12 +1464,13 @@ export const DesktopUsersPanel: React.FC<{
                   try {
                     if (editor.mode === 'add') {
                       await client.createUser({
-                        username: editor.username.trim(),
+                        username: cleanUser,
                         password: editor.password,
-                        displayName: editor.displayName.trim() || editor.username.trim(),
+                        displayName: editor.displayName.trim() || cleanUser,
                         role: editor.role,
-                        branchCode: editor.branchCode,
+                        branchCode: editor.branchCode || undefined,
                       });
+                      setMsg(tr(english, `تم حفظ حساب ${cleanUser} (${editor.role}) في شركة ${session.companyCode}.`, `Saved ${cleanUser} (${editor.role}) under ${session.companyCode}.`));
                     } else {
                       await client.updateUser(editor.username, {
                         displayName: editor.displayName.trim() || editor.username,
@@ -1471,6 +1478,7 @@ export const DesktopUsersPanel: React.FC<{
                         branchCode: editor.branchCode,
                         ...(editor.password ? { password: editor.password } : {}),
                       });
+                      setMsg(tr(english, `تم تحديث حساب ${editor.username}.`, `Updated ${editor.username}.`));
                     }
                     setEditor(null);
                     await loadUsers();

@@ -30,7 +30,7 @@ async function verifyPbkdf2(password, stored) {
   return diff === 0;
 }
 async function hashPbkdf2(password) {
-  const iterations = 120000, salt = crypto.getRandomValues(new Uint8Array(16));
+  const iterations = 100000, salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
   const derived = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations, hash: "SHA-256" }, key, 256));
   const b64 = bytes => btoa(String.fromCharCode(...bytes));
@@ -84,7 +84,7 @@ function normalizeUserRole(raw) {
   return r === "employee" ? "cashier" : r;
 }
 async function lookupUserForCompany(env, username, companyCode) {
-  let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE username=? AND company_code=?").bind(username, companyCode).first();
+  let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, companyCode).first();
   if (!row && String(username || "").trim().toLowerCase() === "gold") {
     row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
   }
@@ -158,12 +158,16 @@ async function authenticate(req, env) {
       return { error: "الحساب غير نشط أو لم تعد لديه الصلاحية", status: 401 };
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { error: "الشركة غير نشطة", status: 401 };
-    return { role: "owner", userRole: role, assignedBranch: user.branch_code || null, viaUserToken: true, username: payload.sub, companyCode };
+    return { role: "owner", userRole: role, assignedBranch: user.branch_code || null, viaUserToken: true, username: user.username, companyCode };
   }
   const key = (req.headers.get("X-CashierGold-Key") || "").trim();
   if (!key) return { error: "مفتاح الاتصال مفقود", status: 401 };
   const ownerKey = (env.OWNER_KEY || "").trim();
-  if (ownerKey && safeEq(key, ownerKey)) return { role: "owner", companyCode: "MAIN", viaMasterKey: true };
+  if (ownerKey && safeEq(key, ownerKey)) {
+    const hdrCompany = (req.headers.get("X-CashierGold-Company") || "").trim().toUpperCase();
+    const companyCode = /^[A-Z0-9_-]{2,32}$/.test(hdrCompany) ? hdrCompany : "MAIN";
+    return { role: "owner", companyCode, viaMasterKey: true };
+  }
   const row = await env.DB.prepare("SELECT code,active,company_code FROM branches WHERE key_hash=?").bind(await sha256(key)).first();
   if (!row) return { error: "مفتاح غير صالح", status: 401 };
   if (!row.active) return { error: "هذا الفرع موقوف من صاحب الشركة", status: 403 };
@@ -782,7 +786,7 @@ async function handleAdmin(req, url, env, auth) {
     const b = await req.json().catch(() => ({}));
     const username = String(b.username || "").trim(), password = String(b.password || ""), roleRaw = String(b.role || "owner").trim().toLowerCase();
     const branchCode = b.branchCode ? String(b.branchCode).trim().toUpperCase() : null;
-    const companyCode = auth.viaMasterKey ? String(b.companyCode || "MAIN").trim().toUpperCase() : auth.companyCode;
+    const companyCode = auth.viaMasterKey ? String(b.companyCode || auth.companyCode || "MAIN").trim().toUpperCase() : auth.companyCode;
     const roleMap = { owner: "Owner", manager: "Manager", cashier: "Cashier" };
     const storedRole = roleMap[roleRaw];
     if (!username || username.length > 64 || password.length < 8 || !storedRole)
@@ -790,7 +794,7 @@ async function handleAdmin(req, url, env, auth) {
     if (username.toLowerCase() === "gold") return { status: 403, body: { error: "حساب مدير النظام gold محمي" } };
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { status: 404, body: { error: "الشركة غير موجودة أو موقوفة" } };
-    if (await env.DB.prepare("SELECT 1 x FROM owner_users WHERE username=?").bind(username).first()) return { status: 409, body: { error: "اسم المستخدم موجود بالفعل" } };
+    if (await env.DB.prepare("SELECT 1 x FROM owner_users WHERE lower(username)=lower(?)").bind(username).first()) return { status: 409, body: { error: "اسم المستخدم موجود بالفعل" } };
     const passwordHash = await hashPbkdf2(password), displayName = String(b.displayName || "").trim() || username;
     await env.DB.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,?,1,?)")
       .bind(username, companyCode, passwordHash, storedRole, displayName, branchCode, now()).run();
@@ -801,10 +805,13 @@ async function handleAdmin(req, url, env, auth) {
     const b = await req.json().catch(() => ({}));
     let username = String(b.username || "").trim();
     const passwordHash = String(b.passwordHash || "");
-    const role = String(b.role || "").trim().toLowerCase();
+    const roleRaw = normalizeUserRole(b.role);
+    const roleMap = { owner: "Owner", admin: "Admin", manager: "Manager", cashier: "Cashier" };
+    const storedRole = roleMap[roleRaw];
+    const branchCode = b.branchCode ? String(b.branchCode).trim().toUpperCase() : null;
     const displayName = String(b.displayName || "").trim() || username, active = (b.active === false) ? 0 : 1;
-    if (!username || username.length > 64 || !passwordHash || !["owner", "admin"].includes(role)) return { status: 400, body: { error: "بيانات المستخدم ناقصة أو الدور غير مسموح" } };
-    const companyCode = auth.viaMasterKey ? String(b.companyCode || "MAIN").trim().toUpperCase() : auth.companyCode;
+    if (!username || username.length > 64 || !passwordHash || !storedRole) return { status: 400, body: { error: "بيانات المستخدم ناقصة أو الدور غير مسموح" } };
+    const companyCode = auth.viaMasterKey ? String(b.companyCode || auth.companyCode || "MAIN").trim().toUpperCase() : auth.companyCode;
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { status: 404, body: { error: "الشركة غير موجودة أو موقوفة" } };
     const isGold = username.toLowerCase() === "gold";
@@ -816,20 +823,19 @@ async function handleAdmin(req, url, env, auth) {
         return { status: 200, body: { ok: true, protected: true } };
       }
     }
-    const otherTenantUser = await env.DB.prepare("SELECT company_code FROM owner_users WHERE username=?").bind(username).first();
-    if (otherTenantUser && otherTenantUser.company_code !== companyCode) return { status: 409, body: { error: "اسم المستخدم مستخدم في شركة أخرى؛ اختر اسمًا فريدًا" } };
-    const storedRole = role === "owner" ? "Owner" : "Admin";
-    const existingScoped = await env.DB.prepare("SELECT role,active FROM owner_users WHERE username=? AND company_code=?").bind(username, companyCode).first();
-    if (existingScoped && String(existingScoped.role).toLowerCase() === "owner" && existingScoped.active && (active === 0 || storedRole !== "Owner")) {
+    const existingAny = await env.DB.prepare("SELECT username,company_code,role,active FROM owner_users WHERE lower(username)=lower(?) LIMIT 1").bind(username).first();
+    if (existingAny && existingAny.company_code !== companyCode) return { status: 409, body: { error: "اسم المستخدم مستخدم في شركة أخرى؛ اختر اسمًا فريدًا" } };
+    const targetUsername = existingAny ? existingAny.username : username;
+    if (existingAny && String(existingAny.role).toLowerCase() === "owner" && existingAny.active && (active === 0 || storedRole !== "Owner")) {
       const ownerRows = await env.DB.prepare("SELECT role,active FROM owner_users WHERE company_code=?").bind(companyCode).all();
       const activeOwners = (ownerRows.results || []).filter(u => String(u.role).toLowerCase() === "owner" && !!u.active).length;
       if (activeOwners <= 1) return { status: 409, body: { error: "لا يمكن تعطيل أو تخفيض صلاحية آخر مالك نشط في الشركة" } };
     }
     await env.DB.prepare(
-      "INSERT INTO owner_users(username,company_code,password_hash,role,display_name,active,updated_at) VALUES(?,?,?,?,?,?,?) " +
-      "ON CONFLICT(username) DO UPDATE SET password_hash=?,role=?,display_name=?,active=?,updated_at=?"
-    ).bind(username, companyCode, passwordHash, storedRole, displayName, active, now(), passwordHash, storedRole, displayName, active, now()).run();
-    await log(env, null, "admin", "OwnerUser", 1, "ok", `تحديث حساب دخول الموبايل: ${username}`, companyCode);
+      "INSERT INTO owner_users(username,company_code,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,?,?,?) " +
+      "ON CONFLICT(username) DO UPDATE SET password_hash=?,role=?,display_name=?,branch_code=COALESCE(?,branch_code),active=?,updated_at=?"
+    ).bind(targetUsername, companyCode, passwordHash, storedRole, displayName, branchCode, active, now(), passwordHash, storedRole, displayName, branchCode, active, now()).run();
+    await log(env, branchCode, "admin", "OwnerUser", 1, "ok", `تحديث حساب دخول الموبايل: ${targetUsername}`, companyCode);
     return { status: 200, body: { ok: true } };
   }
   const um = path.match(/^\/api\/admin\/users\/([^/]+)$/);
@@ -837,7 +843,7 @@ async function handleAdmin(req, url, env, auth) {
     const username = decodeURIComponent(um[1]).trim();
     if (!username) return { status: 400, body: { error: "اسم المستخدم مطلوب" } };
     if (username.toLowerCase() === "gold") return { status: 403, body: { error: "حساب مدير النظام gold محمي ولا يمكن تعديله" } };
-    const user = await env.DB.prepare("SELECT username,role,active FROM owner_users WHERE username=? AND company_code=?").bind(username, auth.companyCode).first();
+    const user = await env.DB.prepare("SELECT username,role,active FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, auth.companyCode).first();
     if (!user) return { status: 404, body: { error: "المستخدم غير موجود" } };
     if (String(user.role).toLowerCase() === "admin") return { status: 403, body: { error: "حساب الأدمن ثابت ومحمي ولا يظهر ضمن إدارة المستخدمين" } };
     const b = await req.json().catch(() => ({}));
@@ -850,7 +856,7 @@ async function handleAdmin(req, url, env, auth) {
       const activeOwners = (ownerRows.results || []).filter(u => String(u.role).toLowerCase() === "owner" && !!u.active).length;
       if (activeOwners <= 1) return { status: 409, body: { error: "لا يمكن تعطيل أو تخفيض صلاحية آخر مالك نشط في الشركة" } };
     }
-    const displayName = typeof b.displayName === "string" ? (b.displayName.trim() || username) : null;
+    const displayName = typeof b.displayName === "string" ? (b.displayName.trim() || user.username) : null;
     const branchCode = b.branchCode === "" ? "" : (typeof b.branchCode === "string" ? b.branchCode.trim().toUpperCase() : null);
     let nextPasswordHash = null;
     if (typeof b.password === "string" && b.password.length > 0) {
@@ -858,8 +864,8 @@ async function handleAdmin(req, url, env, auth) {
       nextPasswordHash = await hashPbkdf2(b.password);
     }
     await env.DB.prepare("UPDATE owner_users SET active=COALESCE(?,active),display_name=COALESCE(?,display_name),role=COALESCE(?,role),branch_code=CASE WHEN ? IS NULL THEN branch_code WHEN ?='' THEN NULL ELSE ? END,password_hash=COALESCE(?,password_hash),updated_at=? WHERE username=? AND company_code=?")
-      .bind(typeof b.active === "boolean" ? (b.active ? 1 : 0) : null, displayName, nextRole, branchCode, branchCode, branchCode, nextPasswordHash, now(), username, auth.companyCode).run();
-    await log(env, null, "admin", "OwnerUser", 1, "ok", `تعديل حساب: ${username}`, auth.companyCode);
+      .bind(typeof b.active === "boolean" ? (b.active ? 1 : 0) : null, displayName, nextRole, branchCode, branchCode, branchCode, nextPasswordHash, now(), user.username, auth.companyCode).run();
+    await log(env, null, "admin", "OwnerUser", 1, "ok", `تعديل حساب: ${user.username}`, auth.companyCode);
     return { status: 200, body: { ok: true } };
   }
   if (um && m === "DELETE") {
@@ -867,7 +873,7 @@ async function handleAdmin(req, url, env, auth) {
     if (!username) return { status: 400, body: { error: "اسم المستخدم مطلوب" } };
     if (username.toLowerCase() === "gold") return { status: 403, body: { error: "حساب مدير النظام gold محمي ولا يمكن حذفه" } };
     if (auth.username && auth.username.toLowerCase() === username.toLowerCase()) return { status: 409, body: { error: "لا يمكن حذف الحساب المسجل دخوله حاليًا" } };
-    const user = await env.DB.prepare("SELECT username,role,active FROM owner_users WHERE username=? AND company_code=?").bind(username, auth.companyCode).first();
+    const user = await env.DB.prepare("SELECT username,role,active FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, auth.companyCode).first();
     if (!user) return { status: 404, body: { error: "المستخدم غير موجود" } };
     if (String(user.role).toLowerCase() === "admin") return { status: 403, body: { error: "حساب الأدمن محمي ولا يمكن حذفه" } };
     if (String(user.role).toLowerCase() === "owner" && user.active) {
@@ -875,9 +881,9 @@ async function handleAdmin(req, url, env, auth) {
       const activeOwners = (ownerRows.results || []).filter(u => String(u.role).toLowerCase() === "owner" && !!u.active).length;
       if (activeOwners <= 1) return { status: 409, body: { error: "لا يمكن حذف آخر مالك نشط في الشركة" } };
     }
-    await env.DB.prepare("DELETE FROM owner_users WHERE username=? AND company_code=?").bind(username, auth.companyCode).run();
-    await env.DB.prepare("UPDATE refresh_tokens SET revoked=1 WHERE username=? AND company_code=?").bind(username, auth.companyCode).run();
-    await log(env, null, "admin", "OwnerUser", 1, "ok", `حذف حساب: ${username}`, auth.companyCode);
+    await env.DB.prepare("DELETE FROM owner_users WHERE username=? AND company_code=?").bind(user.username, auth.companyCode).run();
+    await env.DB.prepare("UPDATE refresh_tokens SET revoked=1 WHERE lower(username)=lower(?) AND company_code=?").bind(user.username, auth.companyCode).run();
+    await log(env, null, "admin", "OwnerUser", 1, "ok", `حذف حساب: ${user.username}`, auth.companyCode);
     return { status: 200, body: { ok: true } };
   }
   if (path === "/api/admin/log" && m === "GET") {

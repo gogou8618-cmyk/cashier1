@@ -18,39 +18,35 @@ async function verifyPbkdf2(password, stored) {
   const parts = String(stored || "").split("$");
   if (parts.length !== 4 || parts[0] !== "PBKDF2") return false;
   const iterations = Number(parts[1]);
-  // The desktop application currently writes 120,000 iterations. Cloudflare Workers
-  // rejects WebCrypto PBKDF2 deriveBits above 100,000, so cap work to the known
-  // desktop format and perform the RFC 8018 HMAC loop directly. Never lower the
-  // stored iteration count or alter any password hash in D1.
   if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > 120000) return false;
   let salt, expected;
   try { salt = Uint8Array.from(atob(parts[2]), c => c.charCodeAt(0)); expected = Uint8Array.from(atob(parts[3]), c => c.charCodeAt(0)); } catch { return false; }
   if (!salt.length || !expected.length || expected.length > 64) return false;
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const input = new Uint8Array(salt.length + 4);
-  input.set(salt, 0);
-  input.set([0, 0, 0, 1], salt.length); // INT_32_BE(1), first PBKDF2 block
-  let u = new Uint8Array(await crypto.subtle.sign("HMAC", key, input));
-  const derived = new Uint8Array(u);
-  for (let i = 1; i < iterations; i++) {
-    u = new Uint8Array(await crypto.subtle.sign("HMAC", key, u));
-    for (let j = 0; j < derived.length; j++) derived[j] ^= u[j];
+  let derived;
+  if (iterations <= 100000) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+    derived = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations, hash: "SHA-256" }, key, expected.length * 8));
+  } else {
+    // Fallback for legacy 120,000-iteration hashes (Cloudflare WebCrypto caps deriveBits at 100,000)
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const input = new Uint8Array(salt.length + 4);
+    input.set(salt, 0);
+    input.set([0, 0, 0, 1], salt.length);
+    let u = new Uint8Array(await crypto.subtle.sign("HMAC", key, input));
+    derived = new Uint8Array(u);
+    for (let i = 1; i < iterations; i++) {
+      u = new Uint8Array(await crypto.subtle.sign("HMAC", key, u));
+      for (let j = 0; j < derived.length; j++) derived[j] ^= u[j];
+    }
   }
   let diff = derived.length ^ expected.length;
   for (let i = 0; i < Math.min(derived.length, expected.length); i++) diff |= derived[i] ^ expected[i];
   return diff === 0;
 }
 async function hashPbkdf2(password) {
-  const iterations = 120000, salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const input = new Uint8Array(salt.length + 4);
-  input.set(salt); input.set([0, 0, 0, 1], salt.length);
-  let u = new Uint8Array(await crypto.subtle.sign("HMAC", key, input));
-  const derived = new Uint8Array(u);
-  for (let i = 1; i < iterations; i++) {
-    u = new Uint8Array(await crypto.subtle.sign("HMAC", key, u));
-    for (let j = 0; j < derived.length; j++) derived[j] ^= u[j];
-  }
+  const iterations = 100000, salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const derived = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations, hash: "SHA-256" }, key, 256));
   const b64 = bytes => btoa(String.fromCharCode(...bytes));
   return `PBKDF2$${iterations}$${b64(salt)}$${b64(derived)}`;
 }
@@ -102,6 +98,14 @@ function normalizeUserRole(raw) {
   return r === "employee" ? "cashier" : r;
 }
 
+async function lookupUserForCompany(env, username, companyCode) {
+  let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,active FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, companyCode).first();
+  if (!row && String(username || "").trim().toLowerCase() === "gold") {
+    row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,active FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
+  }
+  return row;
+}
+
 async function handleAuthLogin(req, env) {
   const b = await req.json().catch(() => ({}));
   const username = String(b.username || "").trim(), password = String(b.password || ""), companyCode = String(b.companyCode || "MAIN").trim().toUpperCase();
@@ -109,13 +113,13 @@ async function handleAuthLogin(req, env) {
   if (!/^[A-Z0-9_-]{2,32}$/.test(companyCode)) return { status: 400, body: { error: "كود الشركة غير صحيح" } };
   const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
   if (!company || !company.active) return { status: 401, body: { error: "بيانات الدخول غير صحيحة" } };
-  const row = await env.DB.prepare("SELECT username,password_hash,role,display_name,active FROM owner_users WHERE username=? AND company_code=?").bind(username, companyCode).first();
+  const row = await lookupUserForCompany(env, username, companyCode);
   const role = normalizeUserRole(row?.role);
-  if (!row || !row.active || !ALLOWED_USER_ROLES.has(role)) { await log(env, null, "auth", "Login", 1, "blocked", username); return { status: 401, body: { error: "بيانات الدخول غير صحيحة" } }; }
-  if (!(await verifyPbkdf2(password, row.password_hash))) { await log(env, null, "auth", "Login", 1, "blocked", username); return { status: 401, body: { error: "بيانات الدخول غير صحيحة" } }; }
-  const session = await issueSession(env, username, companyCode);
-  await log(env, null, "auth", "Login", 1, "ok", username);
-  return { status: 200, body: { ...session, displayName: row.display_name || username, companyCode, role: row.role } };
+  if (!row || !row.active || !ALLOWED_USER_ROLES.has(role)) { await log(env, null, "auth", "Login", 1, "blocked", username, companyCode); return { status: 401, body: { error: "بيانات الدخول غير صحيحة أو الصلاحية غير مفعلة" } }; }
+  if (!(await verifyPbkdf2(password, row.password_hash))) { await log(env, null, "auth", "Login", 1, "blocked", row.username, companyCode); return { status: 401, body: { error: "بيانات الدخول غير صحيحة" } }; }
+  const session = await issueSession(env, row.username, companyCode);
+  await log(env, null, "auth", "Login", 1, "ok", row.username, companyCode);
+  return { status: 200, body: { ...session, displayName: row.display_name || row.username, companyCode, role: row.role } };
 }
 
 async function handleAuthRefresh(req, env) {
@@ -125,12 +129,13 @@ async function handleAuthRefresh(req, env) {
   const hash = await sha256(refreshToken);
   const row = await env.DB.prepare("SELECT username,company_code,expires_at,revoked FROM refresh_tokens WHERE token_hash=?").bind(hash).first();
   if (!row || row.revoked || new Date(row.expires_at).getTime() < Date.now()) return { status: 401, body: { error: "انتهت الجلسة، الرجاء تسجيل الدخول مرة أخرى" } };
-  const user = await env.DB.prepare("SELECT username,role,active,display_name FROM owner_users WHERE username=? AND company_code=?").bind(row.username, row.company_code || "MAIN").first();
+  const targetCompany = row.company_code || "MAIN";
+  const user = await lookupUserForCompany(env, row.username, targetCompany);
   const role = normalizeUserRole(user?.role);
   if (!user || !user.active || !ALLOWED_USER_ROLES.has(role)) return { status: 401, body: { error: "الحساب غير نشط" } };
   await env.DB.prepare("UPDATE refresh_tokens SET revoked=1 WHERE token_hash=?").bind(hash).run(); // دوران رمز التجديد
-  const session = await issueSession(env, user.username, row.company_code || "MAIN");
-  return { status: 200, body: { ...session, displayName: user.display_name || user.username, companyCode: row.company_code || "MAIN", role: user.role } };
+  const session = await issueSession(env, user.username, targetCompany);
+  return { status: 200, body: { ...session, displayName: user.display_name || user.username, companyCode: targetCompany, role: user.role } };
 }
 
 async function handleAuthLogout(req, env) {
@@ -160,7 +165,7 @@ async function authenticate(req, env) {
     if (!payload || !payload.sub) return { error: "جلسة الدخول غير صالحة أو منتهية", status: 401 };
     // تحقق من حالة الحساب وصلاحيته في كل طلب، حتى يُسحب الوصول فور تعطيل المالك أو تغيير دوره.
     const companyCode = String(payload.companyCode || "MAIN").toUpperCase();
-    const user = await env.DB.prepare("SELECT role,active FROM owner_users WHERE username=? AND company_code=?").bind(payload.sub, companyCode).first();
+    const user = await lookupUserForCompany(env, payload.sub, companyCode);
     const userRole = normalizeUserRole(user?.role);
     if (!user || !user.active || !ALLOWED_USER_ROLES.has(userRole))
       return { error: "الحساب غير نشط أو لم تعد لديه الصلاحية", status: 401 };
@@ -169,12 +174,16 @@ async function authenticate(req, env) {
     // "role" يبقى علامة عامة على وجود جلسة مستخدم صالحة (يُستخدم في مسارات المزامنة القديمة)،
     // والصلاحية الفعلية (owner/admin/manager/cashier) في "userRole" — كل endpoint إداري
     // لازم يتحقق من userRole صراحةً قبل تنفيذ أي عملية حساسة.
-    return { role: "owner", userRole, viaUserToken: true, username: payload.sub, companyCode };
+    return { role: "owner", userRole, viaUserToken: true, username: user.username, companyCode };
   }
   const key = (req.headers.get("X-CashierGold-Key") || "").trim();
   if (!key) return { error: "مفتاح الاتصال مفقود", status: 401 };
   const ownerKey = (env.OWNER_KEY || "").trim();
-  if (ownerKey && safeEq(key, ownerKey)) return { role: "owner", companyCode: "MAIN", viaMasterKey: true };
+  if (ownerKey && safeEq(key, ownerKey)) {
+    const hdrCompany = (req.headers.get("X-CashierGold-Company") || "").trim().toUpperCase();
+    const companyCode = /^[A-Z0-9_-]{2,32}$/.test(hdrCompany) ? hdrCompany : "MAIN";
+    return { role: "owner", companyCode, viaMasterKey: true };
+  }
   const row = await env.DB.prepare("SELECT code,active,company_code FROM branches WHERE key_hash=?").bind(await sha256(key)).first();
   if (!row) return { error: "مفتاح غير صالح", status: 401 };
   if (!row.active) return { error: "هذا الفرع موقوف من صاحب الشركة", status: 403 };
@@ -691,7 +700,7 @@ async function handleAdmin(req, url, env, auth) {
     // (نفس الصلاحيات اللي صفحة "المستخدمين" في تطبيق الموبايل بترسلها بالفعل).
     const b = await req.json().catch(() => ({}));
     const username = String(b.username || "").trim(), password = String(b.password || ""), roleRaw = String(b.role || "owner").trim().toLowerCase();
-    const companyCode = auth.viaMasterKey ? String(b.companyCode || "MAIN").trim().toUpperCase() : auth.companyCode;
+    const companyCode = auth.viaMasterKey ? String(b.companyCode || auth.companyCode || "MAIN").trim().toUpperCase() : auth.companyCode;
     const roleMap = { owner: "Owner", manager: "Manager", cashier: "Cashier" };
     const storedRole = roleMap[roleRaw];
     if (!username || username.length > 64 || password.length < 8 || !storedRole)
@@ -699,7 +708,7 @@ async function handleAdmin(req, url, env, auth) {
     if (username.toLowerCase() === "gold") return { status: 403, body: { error: "حساب مدير النظام gold محمي" } };
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { status: 404, body: { error: "الشركة غير موجودة أو موقوفة" } };
-    if (await env.DB.prepare("SELECT 1 x FROM owner_users WHERE username=?").bind(username).first()) return { status: 409, body: { error: "اسم المستخدم موجود بالفعل" } };
+    if (await env.DB.prepare("SELECT 1 x FROM owner_users WHERE lower(username)=lower(?)").bind(username).first()) return { status: 409, body: { error: "اسم المستخدم موجود بالفعل" } };
     const passwordHash = await hashPbkdf2(password), displayName = String(b.displayName || "").trim() || username;
     await env.DB.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,display_name,active,updated_at) VALUES(?,?,?,?,?,1,?)")
       .bind(username, companyCode, passwordHash, storedRole, displayName, now()).run();
@@ -707,14 +716,16 @@ async function handleAdmin(req, url, env, auth) {
     return { status: 201, body: { username, role: storedRole, displayName, active: true } };
   }
   if (path === "/api/admin/users/upsert" && m === "POST") {
-    // يستدعيه برنامج سطح المكتب تلقائيًا كل ما يُحفظ مستخدم "مالك/أدمن" — لتفعيل دخوله من تطبيق الموبايل.
+    // يستدعيه برنامج سطح المكتب تلقائيًا كل ما يُحفظ مستخدم — لتفعيل دخوله من تطبيق الموبايل.
     const b = await req.json().catch(() => ({}));
     let username = String(b.username || "").trim();
     const passwordHash = String(b.passwordHash || "");
-    const role = String(b.role || "").trim().toLowerCase();
+    const roleRaw = normalizeUserRole(b.role);
+    const roleMap = { owner: "Owner", admin: "Admin", manager: "Manager", cashier: "Cashier" };
+    const storedRole = roleMap[roleRaw];
     const displayName = String(b.displayName || "").trim() || username, active = (b.active === false) ? 0 : 1;
-    if (!username || username.length > 64 || !passwordHash || !["owner", "admin"].includes(role)) return { status: 400, body: { error: "بيانات المستخدم ناقصة أو الدور غير مسموح" } };
-    const companyCode = auth.viaMasterKey ? String(b.companyCode || "MAIN").trim().toUpperCase() : auth.companyCode;
+    if (!username || username.length > 64 || !passwordHash || !storedRole) return { status: 400, body: { error: "بيانات المستخدم ناقصة أو الدور غير مسموح" } };
+    const companyCode = auth.viaMasterKey ? String(b.companyCode || auth.companyCode || "MAIN").trim().toUpperCase() : auth.companyCode;
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { status: 404, body: { error: "الشركة غير موجودة أو موقوفة" } };
     // The system administrator is provisioned from the Windows account once. Later desktop
@@ -728,11 +739,10 @@ async function handleAdmin(req, url, env, auth) {
         return { status: 200, body: { ok: true, protected: true } };
       }
     }
-    const otherTenantUser = await env.DB.prepare("SELECT company_code FROM owner_users WHERE username=?").bind(username).first();
-    if (otherTenantUser && otherTenantUser.company_code !== companyCode) return { status: 409, body: { error: "اسم المستخدم مستخدم في شركة أخرى؛ اختر اسمًا فريدًا" } };
-    const storedRole = role === "owner" ? "Owner" : "Admin";
-    const existingScoped = await env.DB.prepare("SELECT role,active FROM owner_users WHERE username=? AND company_code=?").bind(username, companyCode).first();
-    if (existingScoped && String(existingScoped.role).toLowerCase() === "owner" && existingScoped.active && (active === 0 || storedRole !== "Owner")) {
+    const existingAny = await env.DB.prepare("SELECT username,company_code,role,active FROM owner_users WHERE lower(username)=lower(?) LIMIT 1").bind(username).first();
+    if (existingAny && existingAny.company_code !== companyCode) return { status: 409, body: { error: "اسم المستخدم مستخدم في شركة أخرى؛ اختر اسمًا فريدًا" } };
+    const targetUsername = existingAny ? existingAny.username : username;
+    if (existingAny && String(existingAny.role).toLowerCase() === "owner" && existingAny.active && (active === 0 || storedRole !== "Owner")) {
       const ownerRows = await env.DB.prepare("SELECT role,active FROM owner_users WHERE company_code=?").bind(companyCode).all();
       const activeOwners = (ownerRows.results || []).filter(u => String(u.role).toLowerCase() === "owner" && !!u.active).length;
       if (activeOwners <= 1) return { status: 409, body: { error: "لا يمكن تعطيل أو تخفيض صلاحية آخر مالك نشط في الشركة" } };
@@ -740,8 +750,8 @@ async function handleAdmin(req, url, env, auth) {
     await env.DB.prepare(
       "INSERT INTO owner_users(username,company_code,password_hash,role,display_name,active,updated_at) VALUES(?,?,?,?,?,?,?) " +
       "ON CONFLICT(username) DO UPDATE SET password_hash=?,role=?,display_name=?,active=?,updated_at=?"
-    ).bind(username, companyCode, passwordHash, storedRole, displayName, active, now(), passwordHash, storedRole, displayName, active, now()).run();
-    await log(env, null, "admin", "OwnerUser", 1, "ok", `تحديث حساب دخول الموبايل: ${username}`, companyCode);
+    ).bind(targetUsername, companyCode, passwordHash, storedRole, displayName, active, now(), passwordHash, storedRole, displayName, active, now()).run();
+    await log(env, null, "admin", "OwnerUser", 1, "ok", `تحديث حساب دخول الموبايل: ${targetUsername}`, companyCode);
     return { status: 200, body: { ok: true } };
   }
   const um = path.match(/^\/api\/admin\/users\/([^/]+)$/);
@@ -749,7 +759,7 @@ async function handleAdmin(req, url, env, auth) {
     const username = decodeURIComponent(um[1]).trim();
     if (!username) return { status: 400, body: { error: "اسم المستخدم مطلوب" } };
     if (username.toLowerCase() === "gold") return { status: 403, body: { error: "حساب مدير النظام gold محمي ولا يمكن تعديله" } };
-    const user = await env.DB.prepare("SELECT username,role,active FROM owner_users WHERE username=? AND company_code=?").bind(username, auth.companyCode).first();
+    const user = await env.DB.prepare("SELECT username,role,active FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, auth.companyCode).first();
     if (!user) return { status: 404, body: { error: "المستخدم غير موجود" } };
     if (String(user.role).toLowerCase() === "admin") return { status: 403, body: { error: "حساب الأدمن ثابت ومحمي ولا يظهر ضمن إدارة المستخدمين" } };
     const b = await req.json().catch(() => ({}));
@@ -766,17 +776,17 @@ async function handleAdmin(req, url, env, auth) {
       const activeOwners = (ownerRows.results || []).filter(u => String(u.role).toLowerCase() === "owner" && !!u.active).length;
       if (activeOwners <= 1) return { status: 409, body: { error: "لا يمكن تعطيل أو تخفيض صلاحية آخر مالك نشط في الشركة" } };
     }
-    const displayName = typeof b.displayName === "string" ? (b.displayName.trim() || username) : null;
-    await env.DB.prepare("UPDATE owner_users SET active=COALESCE(?,active),display_name=COALESCE(?,display_name),role=COALESCE(?,role),updated_at=? WHERE username=?")
-      .bind(typeof b.active === "boolean" ? (b.active ? 1 : 0) : null, displayName, nextRole, now(), username).run();
-    await log(env, null, "admin", "OwnerUser", 1, "ok", `تعديل حساب دخول الموبايل: ${username}`, auth.companyCode);
+    const displayName = typeof b.displayName === "string" ? (b.displayName.trim() || user.username) : null;
+    await env.DB.prepare("UPDATE owner_users SET active=COALESCE(?,active),display_name=COALESCE(?,display_name),role=COALESCE(?,role),updated_at=? WHERE username=? AND company_code=?")
+      .bind(typeof b.active === "boolean" ? (b.active ? 1 : 0) : null, displayName, nextRole, now(), user.username, auth.companyCode).run();
+    await log(env, null, "admin", "OwnerUser", 1, "ok", `تعديل حساب دخول الموبايل: ${user.username}`, auth.companyCode);
     return { status: 200, body: { ok: true } };
   }
   if (um && m === "DELETE") {
     const username = decodeURIComponent(um[1]).trim();
     if (!username) return { status: 400, body: { error: "اسم المستخدم مطلوب" } };
     if (username.toLowerCase() === "gold") return { status: 403, body: { error: "حساب مدير النظام gold محمي ولا يمكن حذفه" } };
-    const user = await env.DB.prepare("SELECT username,role,active FROM owner_users WHERE username=? AND company_code=?").bind(username, auth.companyCode).first();
+    const user = await env.DB.prepare("SELECT username,role,active FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, auth.companyCode).first();
     if (!user) return { status: 404, body: { error: "المستخدم غير موجود" } };
     if (String(user.role).toLowerCase() === "admin") return { status: 403, body: { error: "حساب الأدمن ثابت ومحمي ولا يظهر ضمن إدارة المستخدمين" } };
     if (String(user.role).toLowerCase() === "owner" && user.active) {
@@ -784,8 +794,8 @@ async function handleAdmin(req, url, env, auth) {
       const activeOwners = (ownerRows.results || []).filter(u => String(u.role).toLowerCase() === "owner" && !!u.active).length;
       if (activeOwners <= 1) return { status: 409, body: { error: "لا يمكن حذف آخر مالك نشط في الشركة" } };
     }
-    await env.DB.prepare("DELETE FROM owner_users WHERE username=? AND company_code=?").bind(username, auth.companyCode).run();
-    await log(env, null, "admin", "OwnerUser", 1, "ok", `حذف حساب دخول الموبايل: ${username}`, auth.companyCode);
+    await env.DB.prepare("DELETE FROM owner_users WHERE username=? AND company_code=?").bind(user.username, auth.companyCode).run();
+    await log(env, null, "admin", "OwnerUser", 1, "ok", `حذف حساب دخول الموبايل: ${user.username}`, auth.companyCode);
     return { status: 200, body: { ok: true } };
   }
   if (path === "/api/admin/log" && m === "GET") {

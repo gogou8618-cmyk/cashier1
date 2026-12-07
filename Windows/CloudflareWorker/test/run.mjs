@@ -197,4 +197,26 @@ ok(disabledAccess.status === 401, "إلغاء وصول التوكن فور تع�
 const disabledLogin = await call("POST", "/api/auth/login", "", { username: "mobile-owner", password });
 ok(disabledLogin.s === 401, "منع دخول الحساب المعطل");
 
+// Case-insensitive Owner login, 100k desktop hash, X-CashierGold-Company header, and staff upsert
+const derived100k = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, material, 256));
+const hash100k = `PBKDF2$100000$${b64(salt)}$${b64(derived100k)}`;
+const caseCreate = await call("POST", "/api/admin/users", "owner-secret", { username: "OwnerMixed", password: "Strong-Owner-Pass-99", role: "Owner", displayName: "Mixed Case Owner" });
+ok(caseCreate.s === 201, "إنشاء حساب مالك بحروف مختلطة");
+const caseLogin = await call("POST", "/api/auth/login", "", { username: "ownermixed", password: "Strong-Owner-Pass-99" });
+ok(caseLogin.s === 200 && !!caseLogin.j.accessToken && caseLogin.j.role === "Owner", "دخول المالك بدون حساسية لحالة الأحرف");
+const caseDuplicate = await call("POST", "/api/admin/users", "owner-secret", { username: "OWNERMIXED", password: "Strong-Owner-Pass-99", role: "Owner" });
+ok(caseDuplicate.s === 409, "منع تكرار اسم المستخدم باختلاف حالة الأحرف");
+const hdrUpsert = await (await worker.fetch(new Request("https://x/api/admin/users/upsert", {
+  method: "POST",
+  headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" },
+  body: JSON.stringify({ username: "AcmeHdrOwner", passwordHash: hash100k, role: "Owner", displayName: "Header Owner", active: true })
+}), env)).json();
+ok(hdrUpsert.ok === true, "مزامنة مالك عبر ترويسة X-CashierGold-Company مع بصمة 100000");
+const hdrLogin = await call("POST", "/api/auth/login", "", { username: "acmehdrowner", password, companyCode: "ACME" });
+ok(hdrLogin.s === 200 && hdrLogin.j.companyCode === "ACME", "دخول مالك متزامن عبر ترويسة الشركة وبصمة 100000");
+const mgrUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "DesktopMgr", passwordHash: hash100k, role: "Manager", displayName: "Mgr", active: true });
+ok(mgrUpsert.s === 200, "مزامنة حساب Manager من سطح المكتب");
+const mgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
+ok(mgrLogin.s === 200 && mgrLogin.j.role === "Manager", "دخول حساب Manager المرسل من سطح المكتب");
+
 console.log(`\n${pass} checks passed`);

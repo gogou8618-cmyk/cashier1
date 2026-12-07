@@ -32,7 +32,7 @@ async function startServer() {
   app.use(['/health', '/api'], (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CashierGold-Key');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CashierGold-Key, X-CashierGold-Company, X-CashierGold-Device');
     res.setHeader('Access-Control-Max-Age', '86400');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -94,7 +94,7 @@ async function startServer() {
       if (headers && typeof headers === 'object') {
         for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
           const lower = k.toLowerCase();
-          if (['content-type', 'authorization', 'x-cashiergold-key'].includes(lower) && typeof v === 'string') {
+          if (['content-type', 'authorization', 'x-cashiergold-key', 'x-cashiergold-company', 'x-cashiergold-device'].includes(lower) && typeof v === 'string') {
             forwardHeaders.set(lower, v);
           }
         }
