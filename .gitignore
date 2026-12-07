@@ -1,7 +1,17 @@
 node_modules/
 dist/
+dev-dist/
+.data/
 package-lock.json
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
 android/local.properties
 *.jks
 *.keystore
 Cashier Gold.apk
+Cashier Gold.ipa

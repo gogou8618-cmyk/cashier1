@@ -1,6 +1,8 @@
 import express from 'express';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { createD1Database } from './server/d1.ts';
@@ -8,13 +10,144 @@ import { seedIfEmpty } from './server/seed.ts';
 // @ts-expect-error worker.mjs is plain JS adapted from CloudflareWorker/src/index.js
 import worker from './server/worker.mjs';
 
+if (process.argv.includes('--prod')) {
+  process.env.NODE_ENV = 'production';
+}
+
 const PORT = Number(process.env.PORT || 3000);
-const DB_PATH = process.env.CASHIER_GOLD_DB_PATH || '/tmp/cashier-gold-web.sqlite';
+const DEFAULT_DB_DIR = path.resolve('.data');
+const DEFAULT_DB_PATH = path.join(DEFAULT_DB_DIR, 'cashier-gold-web.sqlite');
+const LEGACY_TMP_DB_PATH = '/tmp/cashier-gold-web.sqlite';
+
+function resolveDbPath(): string {
+  if (process.env.CASHIER_GOLD_DB_PATH?.trim()) {
+    return path.resolve(process.env.CASHIER_GOLD_DB_PATH.trim());
+  }
+  if (!fs.existsSync(DEFAULT_DB_PATH) && fs.existsSync(LEGACY_TMP_DB_PATH)) {
+    fs.mkdirSync(DEFAULT_DB_DIR, { recursive: true });
+    fs.copyFileSync(LEGACY_TMP_DB_PATH, DEFAULT_DB_PATH);
+  }
+  return DEFAULT_DB_PATH;
+}
+
+const DB_PATH = resolveDbPath();
 const JWT_SECRET =
   process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 40
     ? process.env.JWT_SECRET
-    : crypto.createHash('sha256').update('cashier-gold-local-jwt-secret-key').digest('hex');
-const OWNER_KEY = process.env.OWNER_KEY || 'cashier-gold-owner-master-key';
+    : crypto.randomBytes(32).toString('hex');
+const OWNER_KEY = (process.env.OWNER_KEY || '').trim();
+
+if (process.env.NODE_ENV === 'production') {
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 40) {
+    console.warn('[Security] JWT_SECRET is unset or shorter than 40 chars; sessions will invalidate on restart.');
+  }
+  if (!OWNER_KEY) {
+    console.warn('[Security] OWNER_KEY is unset; master sync-key routes are disabled.');
+  }
+}
+
+const EXTRA_ALLOWED_ORIGINS = new Set(
+  (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+
+const ALLOWED_PROXY_HOSTS = new Set(
+  (process.env.ALLOWED_PROXY_HOSTS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+function isAllowedCorsOrigin(origin: string | undefined, hostHeader: string | undefined): boolean {
+  if (!origin) return true;
+  if (EXTRA_ALLOWED_ORIGINS.has(origin)) return true;
+  if (
+    origin === 'capacitor://localhost' ||
+    origin === 'ionic://localhost' ||
+    origin === 'http://localhost' ||
+    origin === 'https://localhost' ||
+    origin === `http://localhost:${PORT}` ||
+    origin === `http://127.0.0.1:${PORT}`
+  ) {
+    return true;
+  }
+  if (hostHeader) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.host.toLowerCase() === hostHeader.toLowerCase()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function isPrivateIpAddress(ip: string): boolean {
+  const family = net.isIP(ip);
+  if (family === 4) {
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // Multicast / reserved
+    return false;
+  }
+  if (family === 6) {
+    const norm = ip.toLowerCase().split('%')[0];
+    if (norm === '::' || norm === '::1') return true;
+    if (norm.startsWith('::ffff:')) {
+      return isPrivateIpAddress(norm.slice(7));
+    }
+    if (/^(fc|fd)[0-9a-f]{2}:/.test(norm) || /^fe[89ab][0-9a-f]:/.test(norm) || /^ff[0-9a-f]{2}:/.test(norm)) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function assertSafeRemoteUrl(target: URL): Promise<string | null> {
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+    return 'بروتوكول غير مدعوم';
+  }
+  if (target.username || target.password) {
+    return 'بيانات الاعتماد داخل الرابط غير مسموحة';
+  }
+  const host = target.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return 'العنوان غير مسموح عبر البروكسي';
+  }
+  if (ALLOWED_PROXY_HOSTS.size > 0 && !ALLOWED_PROXY_HOSTS.has(host)) {
+    return 'النطاق غير مدرج ضمن قائمة الخوادم المسموح بها';
+  }
+  if (target.pathname !== '/health' && !target.pathname.startsWith('/api/')) {
+    return 'المسار غير مسموح';
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIpAddress(host)) return 'العنوان الداخلي غير مسموح عبر البروكسي';
+    return null;
+  }
+  try {
+    const records = await dns.lookup(host, { all: true });
+    if (!records.length || records.some((r) => isPrivateIpAddress(r.address))) {
+      return 'العنوان يشير إلى شبكة داخلية غير مسموحة';
+    }
+  } catch {
+    return 'تعذّر التحقق من عنوان الخادم الخارجي';
+  }
+  return null;
+}
 
 async function startServer() {
   const db = createD1Database(path.resolve('server/schema.sql'), DB_PATH);
@@ -28,20 +161,31 @@ async function startServer() {
 
   const app = express();
 
-  // Allow Capacitor Android WebView & external origins to call /health and /api/*
+  // Strict origin handling for Web/Capacitor/Desktop callers
   app.use(['/health', '/api'], (req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const hostHeader = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+    if (origin && isAllowedCorsOrigin(origin, hostHeader)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    } else if (!origin) {
+      res.setHeader('Access-Control-Allow-Origin', 'capacitor://localhost');
+    }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CashierGold-Key, X-CashierGold-Company, X-CashierGold-Device');
     res.setHeader('Access-Control-Max-Age', '86400');
     if (req.method === 'OPTIONS') {
+      if (origin && !isAllowedCorsOrigin(origin, hostHeader)) {
+        res.status(403).end();
+        return;
+      }
       res.status(204).end();
       return;
     }
     next();
   });
 
-  // Server-side relay for external Cashier Gold servers (e.g. Cloudflare Workers without CORS headers)
+  // Hardened server-side relay for external Cashier Gold servers (SSRF + redirect protection)
   app.post('/api/remote-proxy', express.json({ limit: '5mb' }), async (req, res) => {
     try {
       const { targetUrl, method = 'GET', headers = {}, body } = req.body || {};
@@ -58,29 +202,9 @@ async function startServer() {
         return;
       }
 
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        res.status(400).json({ error: 'بروتوكول غير مدعوم' });
-        return;
-      }
-
-      const host = parsed.hostname.toLowerCase();
-      if (
-        host === 'localhost' ||
-        host === '0.0.0.0' ||
-        host === '::1' ||
-        host === '[::1]' ||
-        host.startsWith('127.') ||
-        host.startsWith('169.254.') ||
-        host.startsWith('10.') ||
-        host.startsWith('192.168.') ||
-        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-      ) {
-        res.status(403).json({ error: 'العنوان غير مسموح عبر البروكسي' });
-        return;
-      }
-
-      if (parsed.pathname !== '/health' && !parsed.pathname.startsWith('/api/')) {
-        res.status(403).json({ error: 'المسار غير مسموح' });
+      const safetyError = await assertSafeRemoteUrl(parsed);
+      if (safetyError) {
+        res.status(403).json({ error: safetyError });
         return;
       }
 
@@ -101,11 +225,25 @@ async function startServer() {
       }
 
       const hasBody = safeMethod !== 'GET' && safeMethod !== 'HEAD' && typeof body === 'string';
-      const upstream = await fetch(parsed.toString(), {
-        method: safeMethod,
-        headers: forwardHeaders,
-        body: hasBody ? body : undefined,
-      });
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
+      let upstream: globalThis.Response;
+      try {
+        upstream = await fetch(parsed.toString(), {
+          method: safeMethod,
+          headers: forwardHeaders,
+          body: hasBody ? body : undefined,
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (upstream.status >= 300 && upstream.status < 400) {
+        res.status(502).json({ error: 'التحويل التلقائي (Redirect) غير مسموح عبر البروكسي' });
+        return;
+      }
 
       res.status(upstream.status);
       const ct = upstream.headers.get('content-type');

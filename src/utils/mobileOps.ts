@@ -44,6 +44,35 @@ function dedupeAndSort(events: MobileEvent[]): MobileEvent[] {
   return [...seen.values()].sort((a, b) => (b.id || 0) - (a.id || 0));
 }
 
+async function fetchPaginatedBranchOps(
+  client: MobileClient,
+  branchCode: string,
+  type: string | undefined,
+  opts?: { fromDate?: string; toDate?: string; limit?: number }
+): Promise<MobileEventsResponse> {
+  const requestedLimit = opts?.limit ?? 300;
+  // When caller asks for 1000+ (full catalog / full inventory / full ledger), paginate cleanly via cursor
+  const targetMax = requestedLimit >= 1000 ? Math.max(requestedLimit, 10000) : requestedLimit;
+  const pageSize = Math.min(targetMax, 1000);
+  const all: MobileEvent[] = [];
+  let beforeId: number | undefined;
+
+  for (let page = 0; page < 50; page++) {
+    const res = await client.mobileOperations(branchCode, type, {
+      fromDate: opts?.fromDate,
+      toDate: opts?.toDate,
+      limit: pageSize,
+      beforeId,
+    });
+    all.push(...res.events);
+    if (!res.hasMore || !res.nextBeforeId || all.length >= targetMax || res.events.length === 0) {
+      return { branchCode: res.branchCode, events: all, hasMore: res.hasMore, nextBeforeId: res.nextBeforeId };
+    }
+    beforeId = res.nextBeforeId;
+  }
+  return { branchCode, events: all, hasMore: true, nextBeforeId: beforeId ?? null };
+}
+
 export async function fetchMobileOperationsCompat(
   client: MobileClient,
   branches: BranchStatus[],
@@ -53,7 +82,7 @@ export async function fetchMobileOperationsCompat(
 ): Promise<MobileEventsResponse> {
   const target = (branchCode || 'ALL').trim();
   try {
-    return await client.mobileOperations(target, type, opts);
+    return await fetchPaginatedBranchOps(client, target, type, opts);
   } catch (err) {
     if (!isFallbackStatus(err)) throw err;
   }
@@ -66,7 +95,7 @@ export async function fetchMobileOperationsCompat(
   if (type === 'Product') {
     for (const code of branchCodes) {
       try {
-        return await client.mobileOperations(code, 'Product', opts);
+        return await fetchPaginatedBranchOps(client, code, 'Product', opts);
       } catch (err) {
         if (!isFallbackStatus(err)) throw err;
       }
@@ -81,7 +110,7 @@ export async function fetchMobileOperationsCompat(
 
     for (const code of branchCodes) {
       try {
-        const res = await client.mobileOperations(code, type, opts);
+        const res = await fetchPaginatedBranchOps(client, code, type, opts);
         collected.push(...res.events);
         anySucceeded = true;
         continue;
@@ -91,7 +120,7 @@ export async function fetchMobileOperationsCompat(
       }
 
       try {
-        const expRes = await client.mobileOperations(code, 'Expense', opts);
+        const expRes = await fetchPaginatedBranchOps(client, code, 'Expense', opts);
         const filtered = expRes.events.filter(
           type === 'ShopPurchase' ? isShopPurchaseExpense : isTraderPaymentExpense
         );
@@ -115,7 +144,7 @@ export async function fetchMobileOperationsCompat(
 
     for (const code of branchCodes) {
       try {
-        const res = await client.mobileOperations(code, undefined, opts);
+        const res = await fetchPaginatedBranchOps(client, code, undefined, opts);
         collected.push(...res.events);
         anySucceeded = true;
         continue;
@@ -127,7 +156,7 @@ export async function fetchMobileOperationsCompat(
       const settled = await Promise.all(
         perBranchTypes.map(async (t) => {
           try {
-            const res = await client.mobileOperations(code, t, opts);
+            const res = await fetchPaginatedBranchOps(client, code, t, opts);
             anySucceeded = true;
             return res.events;
           } catch (err) {
@@ -149,7 +178,7 @@ export async function fetchMobileOperationsCompat(
   let lastErr: unknown = null;
   for (const code of branchCodes) {
     try {
-      const res = await client.mobileOperations(code, type, opts);
+      const res = await fetchPaginatedBranchOps(client, code, type, opts);
       collected.push(...res.events);
       anySucceeded = true;
     } catch (err) {

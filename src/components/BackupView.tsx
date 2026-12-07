@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -16,9 +16,8 @@ import {
 } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
-import type { SessionData } from '../types';
+import type { BackupActivityItem, BackupSnapshotPayload, CloudBackupMeta, SessionData } from '../types';
 import { formatDateTime12 } from '../utils/events';
-import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { canAccessBackup } from '../utils/permissions';
 
 interface Props {
@@ -28,6 +27,8 @@ interface Props {
 }
 
 const BACKUP_PREFS_KEY = 'cg_backup_prefs_v1';
+const LAST_AUTO_RUN_KEY = 'cg_backup_last_auto_v1';
+const LAST_LOCAL_META_KEY = 'cg_backup_last_local_v1';
 
 export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
@@ -41,42 +42,94 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     }
   }, []);
 
+  const savedLocalMeta = useMemo(() => {
+    try {
+      const raw = localStorage.getItem(LAST_LOCAL_META_KEY);
+      return raw ? (JSON.parse(raw) as { time?: string; size?: string }) : {};
+    } catch {
+      return {};
+    }
+  }, []);
+
   const [localAuto, setLocalAuto] = useState(savedPrefs.localAuto ?? true);
   const [cloudAuto, setCloudAuto] = useState(savedPrefs.cloudAuto ?? true);
   const [schedule, setSchedule] = useState(savedPrefs.schedule ?? '0');
-  const [online] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [busy, setBusy] = useState(false);
-  const [lastBackupTime, setLastBackupTime] = useState<string>(tr(english, 'لم يتم إنشاء نسخة يدوية بعد', 'No manual snapshot yet'));
-  const [lastBackupSize, setLastBackupSize] = useState<string>('—');
+  const [r2Enabled, setR2Enabled] = useState(false);
+  const [latestCloud, setLatestCloud] = useState<CloudBackupMeta | null>(null);
+  const [lastBackupTime, setLastBackupTime] = useState<string>(
+    savedLocalMeta.time || tr(english, 'لم يتم إنشاء نسخة يدوية بعد', 'No manual snapshot yet')
+  );
+  const [lastBackupSize, setLastBackupSize] = useState<string>(savedLocalMeta.size || '—');
   const [lastUploadTime, setLastUploadTime] = useState<string>(tr(english, 'لم يُسجل رفع سحابي بعد', 'No cloud upload yet'));
   const [showMegaModal, setShowMegaModal] = useState(false);
-  const [restoreConfirm, setRestoreConfirm] = useState<{ mode: 'local' | 'cloud'; fileName?: string; summaryText?: string } | null>(null);
+  const [restoreConfirm, setRestoreConfirm] = useState<{
+    mode: 'local' | 'cloud';
+    fileName?: string;
+    summaryText?: string;
+    snapshot?: BackupSnapshotPayload;
+  } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>(
     tr(
       english,
-      'النسخ الاحتياطي جاهز لتصدير بيانات الفروع والعمليات وحفظها أو التحقق من استعادتها.',
-      'Backup tools are ready to export branch & operation snapshots or validate local restore files.'
+      'النسخ الاحتياطي جاهز لتصدير بيانات الفروع والعمليات والرفع السحابي المشفر والاستعادة الفعلية.',
+      'Backup tools are ready to export full snapshots, upload encrypted cloud backups, and perform real restores.'
     )
   );
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [activities, setActivities] = useState<Array<{ time: string; op: string; status: string; user: string; details: string }>>([
-    {
-      time: formatDateTime12(new Date().toISOString(), english),
-      op: tr(english, 'فحص حالة النسخ', 'Backup status check'),
-      status: tr(english, 'نجاح', 'Success'),
-      user: session.displayName || session.username,
-      details: tr(english, 'تم التحقق من جاهزية النسخ الاحتياطي', 'Backup subsystem verified'),
-    },
-  ]);
-
+  const [activities, setActivities] = useState<BackupActivityItem[]>([]);
   const allowed = canAccessBackup(session.role);
 
-  const pushActivity = (op: string, status: string, details: string) => {
-    const stamp = formatDateTime12(new Date().toISOString(), english);
-    setActivities((prev) => [{ time: stamp, op, status, user: session.displayName || session.username, details }, ...prev].slice(0, 40));
-    return stamp;
-  };
+  useEffect(() => {
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const loadOverview = useCallback(async () => {
+    if (!allowed) return;
+    try {
+      const ov = await client.backupOverview();
+      setR2Enabled(!!ov.r2Enabled);
+      setLatestCloud(ov.latestCloud || null);
+      if (ov.latestCloud?.createdAt) {
+        setLastUploadTime(formatDateTime12(ov.latestCloud.createdAt, english));
+      }
+      if (Array.isArray(ov.activities)) {
+        setActivities(
+          ov.activities.map((a) => ({
+            ...a,
+            time: formatDateTime12(a.time, english),
+          }))
+        );
+      }
+    } catch {
+      // ignore if offline; UI retains last loaded state
+    }
+  }, [allowed, client, english]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
+
+  const pushActivity = useCallback(
+    (op: string, status: string, details: string, persist = true) => {
+      const stamp = formatDateTime12(new Date().toISOString(), english);
+      setActivities((prev) => [{ time: stamp, op, status, user: session.displayName || session.username, details }, ...prev].slice(0, 40));
+      if (persist) {
+        client.backupRecordActivity({ op, status, details }).catch(() => {});
+      }
+      return stamp;
+    },
+    [client, english, session.displayName, session.username]
+  );
 
   const handleSavePrefs = () => {
     try {
@@ -92,69 +145,153 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     setStatusMsg(tr(english, `تم حفظ إعدادات النسخ الاحتياطي (${stamp}).`, `Backup settings saved (${stamp}).`));
   };
 
-  const createSnapshotBackup = async () => {
-    setBusy(true);
-    try {
-      const st = await client.status();
-      const validBranches = filterRealBranches(st.branches);
-      const ops = await fetchMobileOperationsCompat(client, validBranches, 'ALL', undefined, { limit: 1000 });
-      const payload = {
-        app: 'Cashier Gold',
-        exportedAt: new Date().toISOString(),
-        companyCode: session.companyCode,
-        companyName: st.companyName || session.companyName,
-        branchCode: session.branchCode,
-        branches: st.branches,
-        eventsCount: ops.events.length,
-        events: ops.events,
-      };
-      const jsonStr = JSON.stringify(payload, null, 2);
-      const blob = new Blob([jsonStr], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `CashierGold_Backup_${session.companyCode}_${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+  const createSnapshotBackup = useCallback(
+    async (downloadFile = true) => {
+      setBusy(true);
+      try {
+        const snapshot = await client.backupExport();
+        const jsonStr = JSON.stringify(snapshot, null, 2);
+        const blob = new Blob([jsonStr], { type: 'application/json' });
+        if (downloadFile) {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `CashierGold_Backup_${session.companyCode}_${new Date().toISOString().slice(0, 10)}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+        }
 
-      const stamp = pushActivity(
-        tr(english, 'تصدير نسخة محلية', 'Export local snapshot'),
-        tr(english, 'نجاح', 'Success'),
-        `${st.branches.length} ${tr(english, 'فروع', 'branches')} · ${ops.events.length} ${tr(english, 'عملية', 'events')}`
-      );
-      setLastBackupTime(stamp);
-      setLastBackupSize(`${(blob.size / 1024).toFixed(1)} KB`);
-      setStatusMsg(
-        tr(
-          english,
-          `تم إنشاء وتنزيل النسخة الاحتياطية بنجاح (${ops.events.length} عملية، ${stamp}).`,
-          `Backup exported successfully (${ops.events.length} operations, ${stamp}).`
-        )
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : tr(english, 'تعذر إنشاء النسخة', 'Backup failed');
-      pushActivity(tr(english, 'تصدير نسخة محلية', 'Export local snapshot'), tr(english, 'فشل', 'Failed'), msg);
-      setStatusMsg(msg);
-    } finally {
-      setBusy(false);
-    }
-  };
+        const sizeLabel = `${(blob.size / 1024).toFixed(1)} KB`;
+        const stamp = formatDateTime12(new Date().toISOString(), english);
+        setLastBackupTime(stamp);
+        setLastBackupSize(sizeLabel);
+        try {
+          localStorage.setItem(LAST_LOCAL_META_KEY, JSON.stringify({ time: stamp, size: sizeLabel }));
+        } catch {
+          // ignore
+        }
+        await loadOverview();
+        setStatusMsg(
+          tr(
+            english,
+            `تم إنشاء وتنزيل النسخة الكاملة بنجاح (${snapshot.eventsCount} عملية، ${stamp}).`,
+            `Full snapshot exported successfully (${snapshot.eventsCount} events, ${stamp}).`
+          )
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : tr(english, 'تعذر إنشاء النسخة', 'Backup failed');
+        pushActivity(tr(english, 'تصدير نسخة محلية', 'Export local snapshot'), tr(english, 'فشل', 'Failed'), msg);
+        setStatusMsg(msg);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, english, loadOverview, pushActivity, session.companyCode]
+  );
+
+  const uploadCloudBackup = useCallback(
+    async (isScheduled = false) => {
+      setBusy(true);
+      try {
+        const res = await client.backupUploadCloud({ branchCode: 'ALL' });
+        const stamp = formatDateTime12(res.createdAt || new Date().toISOString(), english);
+        setLastUploadTime(stamp);
+        await loadOverview();
+        setStatusMsg(
+          tr(
+            english,
+            `تم رفع النسخة المشفرة (${res.eventsCount} عملية · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${res.storage === 'r2' ? 'R2' : 'D1'}).`,
+            `Encrypted cloud backup uploaded (${res.eventsCount} events · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${res.storage === 'r2' ? 'R2' : 'D1'}).`
+          )
+        );
+        if (isScheduled) {
+          try {
+            localStorage.setItem(LAST_AUTO_RUN_KEY, String(Date.now()));
+          } catch {
+            // ignore
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : tr(english, 'فشل الرفع السحابي', 'Cloud upload failed');
+        pushActivity(tr(english, 'رفع سحابي مشفر', 'Encrypted cloud upload'), tr(english, 'فشل', 'Failed'), msg);
+        setStatusMsg(msg);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, english, loadOverview, pushActivity]
+  );
+
+  // Real scheduled automatic backup runner (15 minutes / 1 hour)
+  useEffect(() => {
+    if (!allowed || (!cloudAuto && !localAuto) || schedule === '3') return;
+    const intervalMs = schedule === '2' ? 60 * 60 * 1000 : 15 * 60 * 1000;
+    const tick = () => {
+      if (!online || busy) return;
+      let lastRun = 0;
+      try {
+        lastRun = Number(localStorage.getItem(LAST_AUTO_RUN_KEY) || 0);
+      } catch {
+        lastRun = 0;
+      }
+      if (Date.now() - lastRun >= intervalMs) {
+        uploadCloudBackup(true);
+      }
+    };
+    const timer = window.setInterval(tick, 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [allowed, busy, cloudAuto, localAuto, online, schedule, uploadCloudBackup]);
 
   const handleRestoreFileSelected = async (file: File) => {
     try {
       const txt = await file.text();
-      const parsed = JSON.parse(txt) as { companyCode?: string; exportedAt?: string; events?: unknown[]; branches?: unknown[] };
-      const branchesCount = Array.isArray(parsed.branches) ? parsed.branches.length : 0;
-      const eventsCount = Array.isArray(parsed.events) ? parsed.events.length : 0;
+      const parsed = JSON.parse(txt) as BackupSnapshotPayload;
+      if (parsed.app !== 'Cashier Gold' || !Array.isArray(parsed.events) || !Array.isArray(parsed.branches)) {
+        throw new Error('Invalid snapshot structure');
+      }
+      const branchesCount = parsed.branches.length;
+      const eventsCount = parsed.events.length;
       const summaryText = tr(
         english,
         `الشركة: ${parsed.companyCode || '—'} · الفروع: ${branchesCount} · العمليات: ${eventsCount}`,
         `Company: ${parsed.companyCode || '—'} · Branches: ${branchesCount} · Events: ${eventsCount}`
       );
-      setRestoreConfirm({ mode: 'local', fileName: file.name, summaryText });
+      setRestoreConfirm({ mode: 'local', fileName: file.name, summaryText, snapshot: parsed });
     } catch {
       pushActivity(tr(english, 'فحص ملف استعادة', 'Inspect backup file'), tr(english, 'فشل', 'Failed'), tr(english, 'ملف JSON غير صالح', 'Invalid JSON file'));
-      setStatusMsg(tr(english, 'الملف المحدد غير صالح للاستعادة.', 'Selected file is not a valid backup JSON file.'));
+      setStatusMsg(tr(english, 'الملف المحدد غير صالح للاستعادة (يجب أن يكون ملف JSON مُصدّرًا من Cashier Gold).', 'Selected file is not a valid Cashier Gold JSON backup.'));
+    }
+  };
+
+  const executeConfirmRestore = async () => {
+    if (!restoreConfirm) return;
+    const current = restoreConfirm;
+    setRestoreConfirm(null);
+    setBusy(true);
+    try {
+      const res =
+        current.mode === 'local'
+          ? await client.backupRestore({ source: 'local', snapshot: current.snapshot })
+          : await client.backupRestore({ source: 'cloud', backupId: latestCloud?.id });
+
+      await loadOverview();
+      setStatusMsg(
+        tr(
+          english,
+          `تمت الاستعادة الفعلية بنجاح (نسخة الأمان: ${res.safetyBackupId} · فروع: ${res.restoredBranches} · أحداث مستعادة: ${res.restoredEvents}).`,
+          `Restore applied successfully (Safety snapshot: ${res.safetyBackupId} · Branches: ${res.restoredBranches} · Events restored: ${res.restoredEvents}).`
+        )
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : tr(english, 'فشلت عملية الاستعادة', 'Restore failed');
+      pushActivity(
+        current.mode === 'local' ? tr(english, 'استعادة محلية', 'Local restore') : tr(english, 'استعادة سحابية', 'Cloud restore'),
+        tr(english, 'فشل', 'Failed'),
+        msg
+      );
+      setStatusMsg(msg);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -187,12 +324,12 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         </div>
         <button
           type="button"
-          onClick={createSnapshotBackup}
+          onClick={() => createSnapshotBackup(true)}
           disabled={busy}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss disabled:opacity-50"
         >
           <Download className="w-4 h-4" />
-          {busy ? tr(english, 'جاري التصدير...', 'Exporting...') : tr(english, 'إنشاء نسخة الآن', 'Back up now')}
+          {busy ? tr(english, 'جاري التنفيذ...', 'Working...') : tr(english, 'إنشاء نسخة الآن', 'Back up now')}
         </button>
       </div>
 
@@ -211,10 +348,12 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         <div className="rounded-2xl p-4 border glass-card">
           <div className="flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
             <Cloud className="w-4 h-4" style={{ color: 'var(--gold)' }} />
-            <span>{tr(english, 'سحابة MEGA', 'MEGA Cloud')}</span>
+            <span>{tr(english, 'التخزين السحابي', 'Cloud Backup')}</span>
           </div>
           <div className="mt-2 text-base font-extrabold" style={{ color: 'var(--gold)' }}>
-            {tr(english, 'إعداد متاح عبر Windows', 'Windows Sync Ready')}
+            {r2Enabled
+              ? tr(english, 'Cloudflare R2 متصل', 'Cloudflare R2 Ready')
+              : tr(english, 'تخزين سحابي مشفر (D1/R2)', 'Encrypted Cloud Ready')}
           </div>
         </div>
 
@@ -261,9 +400,9 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           <label className="flex items-start gap-2.5 text-xs cursor-pointer">
             <input type="checkbox" checked={cloudAuto} onChange={(e) => setCloudAuto(e.target.checked)} className="mt-0.5 accent-amber-400" />
             <div>
-              <div className="font-bold">{tr(english, 'رفع تلقائي إلى MEGA', 'Auto upload to MEGA')}</div>
+              <div className="font-bold">{tr(english, 'رفع سحابي تلقائي مشفر', 'Auto encrypted cloud upload')}</div>
               <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {tr(english, 'مزامنة النسخة عند توفر الاتصال', 'Upload automatically when online')}
+                {tr(english, 'مزامنة النسخة تلقائيًا عند توفر الاتصال', 'Upload automatically when online')}
               </div>
             </div>
           </label>
@@ -283,15 +422,15 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           </button>
         </div>
 
-        {/* MEGA & Cloud */}
+        {/* Cloud Backup (R2 / D1 / Windows MEGA Sync) */}
         <div className="rounded-2xl p-5 border glass-card space-y-3">
           <h3 className="text-sm font-extrabold" style={{ color: 'var(--cyan)' }}>
-            {tr(english, 'النسخ السحابي المشفر (MEGA)', 'Encrypted Cloud Backup')}
+            {tr(english, 'النسخ السحابي المشفر (R2 / MEGA)', 'Encrypted Cloud Backup')}
           </h3>
           <div className="p-3.5 rounded-xl glass-inset space-y-1.5 text-xs">
-            <div>{tr(english, 'المجلد السحابي:', 'Cloud folder:')} <strong>CashierGold-Backups</strong></div>
+            <div>{tr(english, 'المسار السحابي:', 'Cloud storage:')} <strong>{r2Enabled ? 'Cloudflare R2 (CashierGold)' : 'CashierGold-Backups'}</strong></div>
             <div>{tr(english, 'الشركة:', 'Company:')} <strong className="font-mono">{session.companyCode}</strong></div>
-            <div>{tr(english, 'التشفير:', 'Encryption:')} <strong>AES-256-GCM</strong></div>
+            <div>{tr(english, 'التشفير والاحتفاظ:', 'Encryption & Retention:')} <strong>AES-256-GCM · {tr(english, 'آخر نسختين', 'Latest 2')}</strong></div>
           </div>
           <button
             type="button"
@@ -300,24 +439,17 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             style={{ color: 'var(--cyan)' }}
           >
             <Info className="w-4 h-4" />
-            <span>{tr(english, 'عرض متطلبات ربط MEGA', 'View MEGA Requirements')}</span>
+            <span>{tr(english, 'تفاصيل الربط السحابي (R2 / MEGA)', 'View Cloud Storage Setup')}</span>
           </button>
           <button
             type="button"
-            onClick={() => {
-              const stamp = pushActivity(
-                tr(english, 'رفع سحابي إلى MEGA', 'Upload to MEGA'),
-                tr(english, 'تمت الجدولة', 'Queued'),
-                tr(english, 'سيتم الرفع المشفر عبر نقطة المزامنة على الخادم', 'Queued for encrypted sync')
-              );
-              setLastUploadTime(stamp);
-              setStatusMsg(tr(english, 'تم تسجيل طلب الرفع السحابي مع تشفير AES-256-GCM.', 'Encrypted cloud backup upload queued.'));
-            }}
-            className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass"
+            disabled={busy || !online}
+            onClick={() => uploadCloudBackup(false)}
+            className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
             style={{ color: 'var(--gold)' }}
           >
             <UploadCloud className="w-4 h-4" />
-            <span>{tr(english, 'رفع نسخة إلى MEGA الآن', 'Upload to MEGA now')}</span>
+            <span>{tr(english, 'رفع نسخة سحابية مشفرة الآن', 'Upload encrypted cloud backup now')}</span>
           </button>
         </div>
 
@@ -328,7 +460,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           </h3>
           <button
             type="button"
-            onClick={createSnapshotBackup}
+            onClick={() => createSnapshotBackup(true)}
             disabled={busy}
             className="w-full py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer btn-gold-gloss disabled:opacity-50"
           >
@@ -339,7 +471,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           <input
             ref={restoreInputRef}
             type="file"
-            accept=".json,.zip"
+            accept=".json,application/json"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -349,8 +481,9 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           />
           <button
             type="button"
+            disabled={busy}
             onClick={() => restoreInputRef.current?.click()}
-            className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass"
+            className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
             style={{ color: 'var(--status-online)' }}
           >
             <RotateCcw className="w-4 h-4" />
@@ -359,8 +492,9 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
 
           <button
             type="button"
+            disabled={busy || !latestCloud}
             onClick={() => setRestoreConfirm({ mode: 'cloud' })}
-            className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass"
+            className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
           >
             <FolderOpen className="w-4 h-4" style={{ color: 'var(--gold)' }} />
             <span>{tr(english, 'استعادة أحدث نسخة سحابية', 'Restore latest cloud backup')}</span>
@@ -390,29 +524,37 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
               </tr>
             </thead>
             <tbody>
-              {activities.map((a, idx) => (
-                <tr key={idx}>
-                  <td className="py-2.5 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{a.time}</td>
-                  <td className="py-2.5 px-4 font-bold">{a.op}</td>
-                  <td className="py-2.5 px-4 font-bold" style={{ color: a.status.includes('فشل') || a.status === 'Failed' ? 'var(--status-error)' : 'var(--status-online)' }}>
-                    {a.status}
+              {activities.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-5 px-4 text-center" style={{ color: 'var(--text-muted)' }}>
+                    {tr(english, 'لا توجد عمليات مسجلة بعد', 'No backup activities recorded yet')}
                   </td>
-                  <td className="py-2.5 px-4">{a.user}</td>
-                  <td className="py-2.5 px-4" style={{ color: 'var(--text-muted)' }}>{a.details}</td>
                 </tr>
-              ))}
+              ) : (
+                activities.map((a, idx) => (
+                  <tr key={a.id ?? idx}>
+                    <td className="py-2.5 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{a.time}</td>
+                    <td className="py-2.5 px-4 font-bold">{a.op}</td>
+                    <td className="py-2.5 px-4 font-bold" style={{ color: a.status.includes('فشل') || a.status === 'Failed' ? 'var(--status-error)' : 'var(--status-online)' }}>
+                      {a.status}
+                    </td>
+                    <td className="py-2.5 px-4">{a.user}</td>
+                    <td className="py-2.5 px-4" style={{ color: 'var(--text-muted)' }}>{a.details}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Solid Android Modal: MEGA Setup */}
+      {/* Cloud Requirements Modal */}
       {showMegaModal && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowMegaModal(false)}>
           <div className="w-full max-w-md rounded-3xl p-6 border mobile-modal space-y-4" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
               <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>
-                {tr(english, 'متطلبات ربط سحابة MEGA', 'MEGA Cloud Setup Requirements')}
+                {tr(english, 'إعدادات التخزين السحابي المشفر', 'Encrypted Cloud Storage Details')}
               </h3>
               <button type="button" onClick={() => setShowMegaModal(false)} className="p-1.5 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
                 <X className="w-4 h-4" />
@@ -421,8 +563,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <div className="text-xs leading-relaxed whitespace-pre-line p-3.5 rounded-2xl glass-inset">
               {tr(
                 english,
-                'لتمكين الرفع التلقائي إلى MEGA على جهاز الكاشير الرئيسي:\n• CASHIERGOLD_MEGA_EMAIL\n• CASHIERGOLD_MEGA_PASSWORD\n• CASHIERGOLD_BACKUP_KEY (مفتاح AES-256 بصيغة Base64)\n• CASHIERGOLD_PROFILE (اختياري لعزل نسخ الفرع)',
-                'Set these Windows environment variables on the main terminal:\n• CASHIERGOLD_MEGA_EMAIL\n• CASHIERGOLD_MEGA_PASSWORD\n• CASHIERGOLD_BACKUP_KEY (Base64 32-byte AES-256 key)\n• CASHIERGOLD_PROFILE (optional branch isolation)'
+                '• يتم تشفير النسخ السحابية فعليًا بخوارزمية AES-256-GCM مع التحقق ببصمة SHA-256 والاحتفاظ بآخر نسختين تلقائيًا.\n• لربط Cloudflare R2 على الـ Worker: فعّل [[r2_buckets]] (BACKUP_BUCKET) في wrangler.toml.\n• لنسخ قاعدة SQLite من جهاز Windows إلى MEGA: اضبط المتغيرات CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
+                '• Cloud snapshots use real AES-256-GCM encryption + SHA-256 verification and retain the latest 2 snapshots automatically.\n• For Cloudflare R2 on Worker: enable [[r2_buckets]] (BACKUP_BUCKET) in wrangler.toml.\n• For Windows SQLite MEGA backups: configure CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD, and CASHIERGOLD_BACKUP_KEY.'
               )}
             </div>
             <div className="flex justify-end">
@@ -434,7 +576,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         </div>
       )}
 
-      {/* Solid Android Modal: Restore Confirmation */}
+      {/* Restore Confirmation Modal */}
       {restoreConfirm && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setRestoreConfirm(null)}>
           <div className="w-full max-w-md rounded-3xl p-6 border mobile-modal space-y-4" onClick={(e) => e.stopPropagation()}>
@@ -448,13 +590,13 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
               {restoreConfirm.mode === 'local'
                 ? tr(
                     english,
-                    `ملف النسخة: ${restoreConfirm.fileName}\n${restoreConfirm.summaryText || ''}\nهل تريد تأكيد استعادة والتحقق من هذه النسخة؟`,
-                    `File: ${restoreConfirm.fileName}\n${restoreConfirm.summaryText || ''}\nConfirm restoring & validating this backup?`
+                    `ملف النسخة: ${restoreConfirm.fileName}\n${restoreConfirm.summaryText || ''}\nسيتم حفظ نسخة أمان تلقائية ثم استعادة البيانات. هل تريد المتابعة؟`,
+                    `File: ${restoreConfirm.fileName}\n${restoreConfirm.summaryText || ''}\nA safety backup will be created automatically before restoring. Proceed?`
                   )
                 : tr(
                     english,
-                    'سيتم فحص أحدث نسخة سحابية مشفرة وتأكيد استعادتها مع حفظ نسخة أمان تلقائية.',
-                    'Will validate and restore the latest encrypted cloud snapshot after creating a safety backup.'
+                    'سيتم فك تشفير أحدث نسخة سحابية والتحقق منها وحفظ نسخة أمان تلقائية قبل تطبيق الاستعادة. هل تريد المتابعة؟',
+                    'Will decrypt & verify the latest cloud snapshot and create an automatic safety backup before restoring. Proceed?'
                   )}
             </p>
             <div className="flex justify-end gap-2">
@@ -463,21 +605,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  pushActivity(
-                    restoreConfirm.mode === 'local' ? tr(english, 'استعادة محلية', 'Local restore') : tr(english, 'استعادة سحابية', 'Cloud restore'),
-                    tr(english, 'نجاح', 'Success'),
-                    restoreConfirm.fileName || tr(english, 'تم التحقق واعتماد النسخة', 'Snapshot verified')
-                  );
-                  setStatusMsg(
-                    tr(
-                      english,
-                      'تم التحقق من سلامة النسخة واعتماد عملية الاستعادة بنجاح.',
-                      'Backup snapshot verified and restore confirmed.'
-                    )
-                  );
-                  setRestoreConfirm(null);
-                }}
+                onClick={executeConfirmRestore}
                 className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
               >
                 {tr(english, 'تأكيد الاستعادة', 'Confirm Restore')}

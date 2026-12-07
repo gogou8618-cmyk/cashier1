@@ -88,6 +88,7 @@ export interface MobileSummary {
   todayTraderPayments: number;
   shiftsStarted: number;
   latestShift: ShiftSummary | null;
+  userLatestShift?: ShiftSummary | null;
   products: number;
   sevenDays: DailySales[];
   recentSales: RecentSale[];
@@ -108,6 +109,70 @@ export interface MobileEvent {
 export interface MobileEventsResponse {
   branchCode: string;
   events: MobileEvent[];
+  hasMore?: boolean;
+  nextBeforeId?: number | null;
+}
+
+export interface CloudBackupMeta {
+  id: string;
+  companyCode: string;
+  branchCode?: string | null;
+  kind: 'cloud' | 'safety' | string;
+  label?: string | null;
+  encrypted: boolean;
+  sizeBytes: number;
+  createdBy?: string | null;
+  createdAt: string;
+}
+
+export interface BackupActivityItem {
+  id?: number;
+  time: string;
+  op: string;
+  status: string;
+  user: string;
+  details: string;
+}
+
+export interface BackupOverviewResponse {
+  companyCode: string;
+  r2Enabled: boolean;
+  cloudBackups: CloudBackupMeta[];
+  latestCloud: CloudBackupMeta | null;
+  activities: BackupActivityItem[];
+}
+
+export interface BackupSnapshotPayload {
+  app: string;
+  schemaVersion?: number;
+  exportedAt: string;
+  companyCode: string;
+  companyName?: string;
+  branches: unknown[];
+  users?: unknown[];
+  productPrices?: unknown[];
+  eventsCount: number;
+  events: unknown[];
+}
+
+export interface BackupUploadResponse {
+  ok: boolean;
+  id: string;
+  branchCode: string;
+  sizeBytes: number;
+  encrypted: boolean;
+  storage: 'r2' | 'd1' | string;
+  eventsCount: number;
+  branchesCount: number;
+  createdAt: string;
+}
+
+export interface BackupRestoreResponse {
+  ok: boolean;
+  safetyBackupId: string;
+  restoredBranches: number;
+  restoredPrices: number;
+  restoredEvents: number;
 }
 
 export interface UserSummary {

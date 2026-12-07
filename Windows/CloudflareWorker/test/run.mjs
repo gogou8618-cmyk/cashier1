@@ -92,7 +92,7 @@ r = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "G
 const goldRow = await env.DB.prepare("SELECT username,password_hash,role,display_name,active FROM owner_users WHERE username='gold'").first();
 ok(r.s === 200 && r.j.protected === true && goldRow.password_hash === "preserved-gold-password-hash" && goldRow.role === "Admin" && goldRow.active === 1, "حماية حساب gold وكلمة مروره ودوره وحالته من المزامنة");
 r = await call("GET", "/api/admin/users", "owner-secret");
-ok(r.s === 200 && r.j.users.some(u => u.username === "gold") && !Object.hasOwn(r.j.users.find(u => u.username === "gold"), "password_hash"), "قائمة المستخدمين لا تكشف بصمة كلمة المرور");
+ok(r.s === 200 && !r.j.users.some(u => u.username === "gold") && r.j.users.length > 0 && r.j.users.every(u => !Object.hasOwn(u, "password_hash")), "قائمة المستخدمين تعزل حساب gold ولا تكشف بصمة كلمة المرور");
 r = await call("PATCH", "/api/admin/users/gold", "owner-secret", { active: false });
 ok(r.s === 403 && (await env.DB.prepare("SELECT active FROM owner_users WHERE username='gold'").first()).active === 1, "رفض تعطيل حساب gold من واجهة الإدارة");
 r = await call("POST", "/api/admin/users", "owner-secret", { username: "mobile-created", password: "a-strong-test-password", role: "Owner", displayName: "Mobile Created" });
@@ -108,9 +108,11 @@ ok((await call("POST", "/api/admin/users/upsert", "owner-secret", { companyCode:
 const acmeLogin = await call("POST", "/api/auth/login", "", { username: "acme-owner", password, companyCode: "ACME" });
 ok(acmeLogin.s === 200 && acmeLogin.j.companyCode === "ACME", "تسجيل الدخول مع نطاق الشركة وإصدار توكن محدود بها");
 const acmeAccess = acmeLogin.j.accessToken;
-const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
+const ownerBranchForbidden = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
+ok(ownerBranchForbidden.status === 403, "إدارة الفروع تقتصر على مدير النظام (Admin) ولا تتاح لصاحب الشركة (Owner)");
+const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
 const acmeBranch = await acmeBranchResponse.json();
-ok(acmeBranchResponse.status === 200, "المالك ينشئ فرعًا داخل شركته فقط");
+ok(acmeBranchResponse.status === 200, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
 ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 1 && acmeStatus.branches[0].code === "AC1", "حصر لوحة إدارة الفروع في الشركة المصادق عليها");
@@ -214,9 +216,82 @@ const hdrUpsert = await (await worker.fetch(new Request("https://x/api/admin/use
 ok(hdrUpsert.ok === true, "مزامنة مالك عبر ترويسة X-CashierGold-Company مع بصمة 100000");
 const hdrLogin = await call("POST", "/api/auth/login", "", { username: "acmehdrowner", password, companyCode: "ACME" });
 ok(hdrLogin.s === 200 && hdrLogin.j.companyCode === "ACME", "دخول مالك متزامن عبر ترويسة الشركة وبصمة 100000");
-const mgrUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "DesktopMgr", passwordHash: hash100k, role: "Manager", displayName: "Mgr", active: true });
-ok(mgrUpsert.s === 200, "مزامنة حساب Manager من سطح المكتب");
+const mgrUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "DesktopMgr", passwordHash: hash100k, role: "Manager", displayName: "Mgr", branchCode: "BR1", active: true });
+ok(mgrUpsert.s === 200 && mgrUpsert.j.branchCode === "BR1", "مزامنة حساب Manager مع حفظ الفرع المعيّن له");
 const mgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
-ok(mgrLogin.s === 200 && mgrLogin.j.role === "Manager", "دخول حساب Manager المرسل من سطح المكتب");
+ok(mgrLogin.s === 200 && mgrLogin.j.role === "Manager" && mgrLogin.j.branchCode === "BR1", "دخول Manager يعيد الدور والفرع المعيّن");
+const mgrWhoami = await (await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env)).json();
+ok(mgrWhoami.role === "manager" && mgrWhoami.userRole === "manager" && mgrWhoami.branchCode === "BR1", "/api/whoami يعيد الدور الفعلي والفرع المعيّن");
+
+// Manager/Cashier cannot directly overwrite unified company price in push, and cannot access/push another branch
+const mgrPriceHack = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("MGR-HACK-1", "BR1", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 1 })])
+}), env);
+ok(mgrPriceHack.status === 200 && (await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code='MAIN' AND barcode='111'").first()).price === 50, "منع حساب Manager من تعديل السعر الموحد مباشرة");
+const mgrOtherBranchSummary = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=BR2&localDate=" + today, { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env);
+ok(mgrOtherBranchSummary.status === 403, "منع Manager المعيّن على BR1 من قراءة تقرير BR2");
+const mgrOtherBranchOps = await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=ALL", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env);
+ok(mgrOtherBranchOps.status === 403, "منع Manager المعيّن على BR1 من طلب ALL الفروع");
+const mgrOtherBranchPush = await (await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("MGR-BR2-PUSH", "BR2", "Sale", "Create", { Sale: { InvoiceNo: "X", Total: 1 } })])
+}), env)).json();
+ok(mgrOtherBranchPush.rejected.length === 1, "رفض إرسال Manager عمليات باسم فرع غير فرعه المعيّن");
+
+// ShopPurchase / TraderPayment + cursor pagination on /api/mobile/operations
+await call("POST", "/api/sync/push", "owner-secret", [
+  env2("SHOP-EV-1", "BR1", "ShopPurchase", "Create", { ProductName: "مستلزمات", Total: 45, CreatedAt: today + "T10:00:00" }),
+  env2("TRADER-EV-1", "BR1", "TraderPayment", "Create", { TraderName: "مورد", Amount: 200, CreatedAt: today + "T11:00:00" })
+]);
+const page1 = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&limit=1", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env)).json();
+ok(page1.events.length === 1 && page1.hasMore === true && !!page1.nextBeforeId, "تفعيل cursor pagination في عمليات التطبيق");
+const page2 = await (await worker.fetch(new Request(`https://x/api/mobile/operations?branchCode=BR1&limit=1&beforeId=${page1.nextBeforeId}`, { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env)).json();
+ok(page2.events.length === 1 && page2.events[0].id < page1.events[0].id, "الصفحة التالية via beforeId تعيد عناصر أقدم بدون تكرار");
+
+// Concurrent refresh token rotation race check
+const [concA, concB] = await Promise.all([
+  worker.fetch(new Request("https://x/api/auth/refresh", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: mgrLogin.j.refreshToken }) }), env),
+  worker.fetch(new Request("https://x/api/auth/refresh", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ refreshToken: mgrLogin.j.refreshToken }) }), env)
+]);
+ok((concA.status === 200 && concB.status === 401) || (concA.status === 401 && concB.status === 200), "منع تمرير refresh token مرتين في الطلبات المتزامنة");
+
+// Brute-force login rate limiting (10 failures -> 429)
+for (let i = 0; i < 10; i++) {
+  await call("POST", "/api/auth/login", "", { username: "brute-target", password: "wrong-" + i });
+}
+const bruteBlocked = await call("POST", "/api/auth/login", "", { username: "brute-target", password: "wrong-final" });
+ok(bruteBlocked.s === 429, "تطبيق حظر مؤقت (429) بعد تكرار محاولات الدخول الفاشلة");
+
+// Real encrypted cloud backup (keeps latest 2), full export, and restore with mandatory safety snapshot
+const adminLogin = await call("POST", "/api/auth/login", "", { username: "OwnerMixed", password: "Strong-Owner-Pass-99" });
+const ownerBearer = adminLogin.j.accessToken;
+for (let k = 1; k <= 3; k++) {
+  const upRes = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+    body: JSON.stringify({ label: `Snap-${k}` })
+  }), env);
+  ok(upRes.status === 201 && (await upRes.json()).encrypted === true, `إنشاء ورفع نسخة سحابية مشفرة #${k}`);
+}
+const bkOverview = await (await worker.fetch(new Request("https://x/api/admin/backup", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+const cloudCount = bkOverview.cloudBackups.filter(b => b.kind === "cloud").length;
+ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين فقط تلقائيًا");
+
+const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير قاعدة البيانات كاملة بصيغة آمنة بدون بصمات كلمات المرور");
+
+const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  body: JSON.stringify({ source: "cloud" })
+}), env);
+const restoreJson = await restoreRes.json();
+ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId, "الاستعادة الفعلية من النسخة السحابية تنشئ نسخة أمان تلقائية أولًا");
+
+// Multi-tenant same username and branch code isolation across companies
+ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");
 
 console.log(`\n${pass} checks passed`);

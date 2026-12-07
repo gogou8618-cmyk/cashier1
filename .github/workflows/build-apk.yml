@@ -96,9 +96,11 @@ jobs:
             echo "CASHIERGOLD_KEY_PASSWORD=$KEY_PASS"
           } >> "$GITHUB_ENV"
 
-      - name: Install dependencies and sync Capacitor
+      - name: Install dependencies, verify lint/tests, and sync Capacitor
         run: |
           npm install
+          npm run lint
+          npm test
           npm run android:sync
 
       - name: Build and verify signed Release APK

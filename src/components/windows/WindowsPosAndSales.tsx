@@ -22,7 +22,7 @@ import { tr } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../../utils/mobileOps';
-import { isManagerOrAbove } from '../../utils/permissions';
+import { isManagerOrAbove, isOwnerOrAdmin } from '../../utils/permissions';
 import { DesktopIcon } from '../DesktopIcon';
 import { openCashDrawerAfterSale, triggerCleanPrint } from '../../utils/posHardware';
 import { loadReceiptSettings } from './receiptConfig';
@@ -343,6 +343,20 @@ export const DesktopPosPanel: React.FC<{
                 BranchCode: branchCode,
               },
             });
+            if (isOwnerOrAdmin(session.role)) {
+              try {
+                const rawPrefs = localStorage.getItem('cg_backup_prefs_v1');
+                const prefs = rawPrefs
+                  ? (JSON.parse(rawPrefs) as { localAuto?: boolean; cloudAuto?: boolean; schedule?: string })
+                  : { cloudAuto: true, schedule: '0' };
+                const sched = prefs.schedule ?? '0';
+                if ((prefs.cloudAuto || prefs.localAuto) && (sched === '0' || sched === '3')) {
+                  client.backupUploadCloud({ branchCode, label: `ShiftClose_${branchCode}` }).catch(() => {});
+                }
+              } catch {
+                // non-blocking auto backup
+              }
+            }
             setOrders([{ id: 1, label: tr(english, 'طلب 1', 'Order 1'), cart: [], paidInput: '' }]);
             setActiveOrderId(1);
             nextOrderSeq.current = 2;
@@ -362,7 +376,7 @@ export const DesktopPosPanel: React.FC<{
         },
       });
     },
-    [branchCode, client, english, loadPosData, orders, session.displayName, session.username, shiftActive]
+    [branchCode, client, english, loadPosData, orders, session.displayName, session.role, session.username, shiftActive]
   );
 
   useEffect(() => {

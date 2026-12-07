@@ -1,5 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import type {
+  BackupOverviewResponse,
+  BackupRestoreResponse,
+  BackupSnapshotPayload,
+  BackupUploadResponse,
   CreateBranchResponse,
   MobileEventsResponse,
   MobileReturnResponse,
@@ -10,6 +14,8 @@ import type {
   SyncLogEntry,
   UsersResponse,
 } from './types';
+
+const inFlightRefreshes = new Map<string, Promise<SessionData | null>>();
 
 const STORAGE_KEY = 'cashier_gold_session_v1';
 
@@ -109,44 +115,58 @@ async function authedFetch<T>(
   const res = await transportFetch(base, path, { ...init, headers });
 
   if (res.status === 401 && retry && session.refreshToken) {
-    const refreshRes = await transportFetch(base, '/api/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        refreshToken: session.refreshToken,
-        companyCode: session.companyCode,
-      }),
-    });
-    if (refreshRes.ok) {
-      const refreshed = (await refreshRes.json()) as {
-        accessToken: string;
-        refreshToken: string;
-        expiresIn: number;
-        displayName: string;
-        companyCode: string;
-        companyName?: string;
-        role?: string;
-        branchCode?: string | null;
-      };
-      const next: SessionData = {
-        ...session,
-        accessToken: refreshed.accessToken,
-        refreshToken: refreshed.refreshToken,
-        expiresIn: refreshed.expiresIn,
-        displayName: refreshed.displayName,
-        companyCode: refreshed.companyCode,
-        companyName: refreshed.companyName || session.companyName,
-        role: refreshed.role || session.role,
-        branchCode: refreshed.branchCode !== undefined ? refreshed.branchCode : session.branchCode,
-      };
-      saveSession(next);
-      onSessionUpdate(next);
-      return authedFetch<T>(next, onSessionUpdate, path, init, false);
-    } else {
-      saveSession(null);
-      onSessionUpdate(null);
-      throw new ApiError('انتهت الجلسة، الرجاء تسجيل الدخول مرة أخرى.', 401);
+    const tokenKey = session.refreshToken;
+    let refreshPromise = inFlightRefreshes.get(tokenKey);
+    if (!refreshPromise) {
+      refreshPromise = (async () => {
+        const refreshRes = await transportFetch(base, '/api/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            refreshToken: tokenKey,
+            companyCode: session.companyCode,
+          }),
+        });
+        if (!refreshRes.ok) {
+          saveSession(null);
+          onSessionUpdate(null);
+          return null;
+        }
+        const refreshed = (await refreshRes.json()) as {
+          accessToken: string;
+          refreshToken: string;
+          expiresIn: number;
+          displayName: string;
+          companyCode: string;
+          companyName?: string;
+          role?: string;
+          branchCode?: string | null;
+        };
+        const next: SessionData = {
+          ...session,
+          accessToken: refreshed.accessToken,
+          refreshToken: refreshed.refreshToken,
+          expiresIn: refreshed.expiresIn,
+          displayName: refreshed.displayName,
+          companyCode: refreshed.companyCode,
+          companyName: refreshed.companyName || session.companyName,
+          role: refreshed.role || session.role,
+          branchCode: refreshed.branchCode !== undefined ? refreshed.branchCode : session.branchCode,
+        };
+        saveSession(next);
+        onSessionUpdate(next);
+        return next;
+      })().finally(() => {
+        inFlightRefreshes.delete(tokenKey);
+      });
+      inFlightRefreshes.set(tokenKey, refreshPromise);
     }
+
+    const next = await refreshPromise;
+    if (next) {
+      return authedFetch<T>(next, onSessionUpdate, path, init, false);
+    }
+    throw new ApiError('انتهت الجلسة، الرجاء تسجيل الدخول مرة أخرى.', 401);
   }
 
   if (!res.ok) {
@@ -243,13 +263,14 @@ export function createClient(session: SessionData, onSessionUpdate: (s: SessionD
     mobileOperations: (
       branchCode: string,
       type?: string,
-      opts?: { fromDate?: string; toDate?: string; limit?: number }
+      opts?: { fromDate?: string; toDate?: string; limit?: number; beforeId?: number }
     ) => {
       const q = new URLSearchParams({ branchCode: branchCode.trim().toUpperCase() });
       if (type) q.set('type', type);
       if (opts?.fromDate) q.set('fromDate', opts.fromDate);
       if (opts?.toDate) q.set('toDate', opts.toDate);
       if (opts?.limit) q.set('limit', String(opts.limit));
+      if (opts?.beforeId) q.set('beforeId', String(opts.beforeId));
       return authedFetch<MobileEventsResponse>(session, onSessionUpdate, `/api/mobile/operations?${q.toString()}`);
     },
     createMobileOperation: (body: {
@@ -332,5 +353,30 @@ export function createClient(session: SessionData, onSessionUpdate: (s: SessionD
       if (branch) q.set('branch', branch);
       return authedFetch<{ log: SyncLogEntry[] }>(session, onSessionUpdate, `/api/admin/log?${q.toString()}`);
     },
+    backupOverview: () =>
+      authedFetch<BackupOverviewResponse>(session, onSessionUpdate, '/api/admin/backup'),
+    backupExport: () =>
+      authedFetch<BackupSnapshotPayload>(session, onSessionUpdate, '/api/admin/backup/export'),
+    backupUploadCloud: (payload?: { branchCode?: string; label?: string }) =>
+      authedFetch<BackupUploadResponse>(session, onSessionUpdate, '/api/admin/backup/cloud', {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }),
+    backupDownloadCloud: (id: string) =>
+      authedFetch<{ id: string; snapshot: BackupSnapshotPayload }>(
+        session,
+        onSessionUpdate,
+        `/api/admin/backup/cloud/${encodeURIComponent(id)}`
+      ),
+    backupRestore: (payload: { source: 'local' | 'cloud'; backupId?: string; snapshot?: BackupSnapshotPayload }) =>
+      authedFetch<BackupRestoreResponse>(session, onSessionUpdate, '/api/admin/backup/restore', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    backupRecordActivity: (payload: { op: string; status: string; details: string }) =>
+      authedFetch<{ ok: boolean }>(session, onSessionUpdate, '/api/admin/backup/activity', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
   };
 }

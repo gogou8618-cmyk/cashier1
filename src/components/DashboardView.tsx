@@ -233,20 +233,20 @@ export const DashboardView: React.FC<Props> = ({
             </div>
             <div className="mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {english ? 'Last sync:' : 'آخر مزامنة:'}{' '}
-              {summary?.lastSync ? formatDateTime(summary.lastSync) : english ? 'Synced' : 'متزامن'}
+              {summary?.lastSync ? formatDateTime(summary.lastSync) : english ? 'Not synced yet' : 'لم يُزامن بعد'}
             </div>
           </div>
           <span
             className="text-xs font-bold whitespace-nowrap shrink-0"
-            style={{ color: 'var(--status-online)' }}
+            style={{ color: activeBranchObj?.online ? 'var(--status-online)' : 'var(--status-error)' }}
           >
             {activeBranchObj?.online
               ? english
                 ? 'Branch Online'
                 : 'الفرع متصل'
               : english
-                ? 'Synced'
-                : 'متزامن'}
+                ? 'Branch Offline'
+                : 'الفرع غير متصل'}
           </span>
         </div>
       </div>
