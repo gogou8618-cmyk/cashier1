@@ -463,7 +463,7 @@ public partial class BranchesPage : Page
     }
     async Task DecideAsync(object s, string verb)
     {
-        if (!OwnerCanManage) { LanguageManager.Box(T("اعتماد الأسعار لمدير النظام (Admin) فقط.")); return; }
+        if (!OwnerCanManage) { LanguageManager.Box(T("اعتماد الأسعار لصاحب الشركة أو مدير النظام فقط.")); return; }
         if (s is not Button b || b.Tag == null) return;
         var r = await CentralClient.SendAsync(HttpMethod.Post, $"/api/admin/prices/{b.Tag}/{verb}");
         if (r.status != 200) LanguageManager.Box(T("تعذّر تنفيذ القرار: ") + (r.status == 0 ? r.body : r.status.ToString()));

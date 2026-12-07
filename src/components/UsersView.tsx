@@ -51,12 +51,15 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
       const [uRes, stRes] = await Promise.all([client.users(), client.status()]);
       setUsers(uRes.users);
       setBranches(stRes.branches);
+      if (role !== 'Owner' && !branchCode && stRes.branches[0]?.code) {
+        setBranchCode(stRes.branches[0].code);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
     } finally {
       setLoading(false);
     }
-  }, [canManage, client, english]);
+  }, [branchCode, canManage, client, english, role]);
 
   useEffect(() => {
     load();
@@ -64,6 +67,11 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    const effectiveBranch = branchCode.trim() || (role !== 'Owner' ? branches[0]?.code || '' : '');
+    if (role !== 'Owner' && !effectiveBranch) {
+      setError(tr(english, 'يجب تحديد فرع لحساب المدير أو الكاشير.', 'Please select a branch for Manager or Cashier.'));
+      return;
+    }
     setSaving(true);
     setError(null);
     setMessage(null);
@@ -73,14 +81,14 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
         password,
         displayName: displayName.trim() || username.trim(),
         role,
-        branchCode: branchCode || undefined,
+        branchCode: effectiveBranch || undefined,
       });
       setMessage(tr(english, `تم إضافة المستخدم ${username.trim()} بصلاحية ${role}`, `User ${username.trim()} added.`));
       setUsername('');
       setDisplayName('');
       setPassword('');
       setRole('Manager');
-      setBranchCode('');
+      setBranchCode(branches[0]?.code || '');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
@@ -102,6 +110,10 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
   const handleEditSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
+    if (editRole !== 'Owner' && !editBranch.trim()) {
+      setError(tr(english, 'يجب تحديد فرع لحساب المدير أو الكاشير.', 'Manager and Cashier accounts require an assigned branch.'));
+      return;
+    }
     setError(null);
     try {
       await client.updateUser(editing.username, {
@@ -236,7 +248,13 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
             />
             <select
               value={role}
-              onChange={(e) => setRole(e.target.value as 'Owner' | 'Manager' | 'Cashier')}
+              onChange={(e) => {
+                const nextRole = e.target.value as 'Owner' | 'Manager' | 'Cashier';
+                setRole(nextRole);
+                if (nextRole !== 'Owner' && !branchCode && branches[0]?.code) {
+                  setBranchCode(branches[0].code);
+                }
+              }}
               className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input"
             >
               <option value="Owner">{tr(english, 'صاحب الشركة (Owner)', 'Owner')}</option>
@@ -244,11 +262,16 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
               <option value="Cashier">{tr(english, 'كاشير (Cashier)', 'Cashier')}</option>
             </select>
             <select
+              required={role !== 'Owner'}
               value={branchCode}
               onChange={(e) => setBranchCode(e.target.value)}
               className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input"
             >
-              <option value="">{tr(english, 'كل الفروع (للمالك)', 'All branches (Owner)')}</option>
+              {role === 'Owner' ? (
+                <option value="">{tr(english, 'كل الفروع (للمالك)', 'All branches (Owner)')}</option>
+              ) : (
+                <option value="" disabled>{tr(english, 'اختر الفرع التابع له...', 'Select assigned branch...')}</option>
+              )}
               {branches.map((b) => (
                 <option key={b.code} value={b.code}>
                   {b.name || b.code} ({b.code})
@@ -375,7 +398,17 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الدور والصلاحية', 'Role')}</label>
-                <select value={editRole} onChange={(e) => setEditRole(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold outline-none glass-input">
+                <select
+                  value={editRole}
+                  onChange={(e) => {
+                    const nextRole = e.target.value;
+                    setEditRole(nextRole);
+                    if (nextRole !== 'Owner' && !editBranch && branches[0]?.code) {
+                      setEditBranch(branches[0].code);
+                    }
+                  }}
+                  className="w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold outline-none glass-input"
+                >
                   <option value="Owner">{tr(english, 'صاحب الشركة (Owner)', 'Owner')}</option>
                   <option value="Manager">{tr(english, 'مدير فرع (Manager)', 'Manager')}</option>
                   <option value="Cashier">{tr(english, 'كاشير (Cashier)', 'Cashier')}</option>
@@ -383,8 +416,12 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع التابع له', 'Assigned Branch')}</label>
-                <select value={editBranch} onChange={(e) => setEditBranch(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold outline-none glass-input">
-                  <option value="">{tr(english, 'كل الفروع', 'All branches')}</option>
+                <select required={editRole !== 'Owner'} value={editBranch} onChange={(e) => setEditBranch(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-sm font-semibold outline-none glass-input">
+                  {editRole === 'Owner' ? (
+                    <option value="">{tr(english, 'كل الفروع', 'All branches')}</option>
+                  ) : (
+                    <option value="" disabled>{tr(english, 'اختر الفرع التابع له...', 'Select assigned branch...')}</option>
+                  )}
                   {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code} ({b.code})</option>)}
                 </select>
               </div>

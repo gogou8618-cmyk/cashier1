@@ -198,12 +198,16 @@ public static class CentralClient
             if (string.IsNullOrWhiteSpace(s.ServerUrl) || string.IsNullOrWhiteSpace(s.SyncKey)) return;
             using var db = new AppDbContext();
             var branches = db.Branches.AsNoTracking().ToDictionary(b => b.Id, b => b.Code);
-            var owners = db.Users.AsNoTracking()
-                .Where(u => u.Role == "Owner" || u.Role == "Admin")
+            var syncableUsers = db.Users.AsNoTracking()
+                .ToList()
+                .Where(u => !u.Role.Trim().Equals("Admin", StringComparison.OrdinalIgnoreCase) && !u.UserName.Trim().Equals("gold", StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            foreach (var u in owners)
+            foreach (var u in syncableUsers)
             {
-                var bc = u.BranchId.HasValue && branches.TryGetValue(u.BranchId.Value, out var code) ? code : s.BranchCode;
+                var isStaff = u.Role.Trim().Equals("Manager", StringComparison.OrdinalIgnoreCase) || u.Role.Trim().Equals("Cashier", StringComparison.OrdinalIgnoreCase);
+                var bc = u.BranchId.HasValue && branches.TryGetValue(u.BranchId.Value, out var code)
+                    ? code
+                    : (isStaff ? s.BranchCode : null);
                 await PushOwnerUserAsync(u.UserName, u.PasswordHash, u.Role, u.DisplayName, u.IsActive, bc, s);
             }
         }

@@ -265,9 +265,63 @@ for (let i = 0; i < 10; i++) {
 const bruteBlocked = await call("POST", "/api/auth/login", "", { username: "brute-target", password: "wrong-final" });
 ok(bruteBlocked.s === 429, "تطبيق حظر مؤقت (429) بعد تكرار محاولات الدخول الفاشلة");
 
-// Real encrypted cloud backup (keeps latest 2), full export, and restore with mandatory safety snapshot
+// Reject creating/upserting/clearing branchCode on Manager/Cashier & block unassigned staff tokens
+const badCashierCreate = await call("POST", "/api/admin/users", "owner-secret", { username: "no-branch-cashier", password: "Strong-Pass-123!", role: "Cashier" });
+ok(badCashierCreate.s === 400, "رفض إنشاء كاشير بدون تعيين فرع");
+const badMgrUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "no-branch-mgr", passwordHash: hash100k, role: "Manager", active: true });
+ok(badMgrUpsert.s === 400, "رفض مزامنة Manager بدون تعيين فرع");
+const clearMgrBranch = await call("PATCH", "/api/admin/users/desktopmgr", "owner-secret", { branchCode: "" });
+ok(clearMgrBranch.s === 400, "رفض إزالة الفرع المعيّن لحساب Manager");
+
+await env.DB.prepare("INSERT INTO owner_users(company_code,username,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,?,1,?)")
+  .bind("MAIN", "legacy-unassigned-cashier", hash100k, "Cashier", "Legacy Cashier", "", new Date().toISOString()).run();
+const legacyCashierLogin = await call("POST", "/api/auth/login", "", { username: "legacy-unassigned-cashier", password });
+ok(legacyCashierLogin.s === 200, "دخول حساب قديم غير معين للفرع لاختبار الحظر");
+const lcToken = legacyCashierLogin.j.accessToken;
+ok((await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=MAIN&localDate=" + today, { headers: { Authorization: `Bearer ${lcToken}` } }), env)).status === 403, "حظر الكاشير غير المعين لفرع من قراءة التقارير");
+ok((await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=ALL", { headers: { Authorization: `Bearer ${lcToken}` } }), env)).status === 403, "حظر الكاشير غير المعين لفرع من قراءة العمليات");
+ok((await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${lcToken}` } }), env)).status === 403, "حظر الكاشير غير المعين لفرع من حالة الفروع");
+ok((await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=MAIN", { headers: { Authorization: `Bearer ${lcToken}` } }), env)).status === 403, "حظر الكاشير غير المعين لفرع من السحب");
+
+// Cashier assigned to BR1 gets ONLY minimal branch directory from /api/admin/status (no sales/usage/pendingPriceApprovals)
+ok((await call("POST", "/api/admin/users", "owner-secret", { username: "cashier-br1", password: "Cashier-Pass-123!", role: "Cashier", branchCode: "BR1" })).s === 201, "إنشاء كاشير معيّن لفرع BR1");
+const br1CashierLogin = await call("POST", "/api/auth/login", "", { username: "cashier-br1", password: "Cashier-Pass-123!" });
+const br1CashierStatusRes = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}` } }), env);
+const br1CashierStatus = await br1CashierStatusRes.json();
+ok(
+  br1CashierStatusRes.status === 200 &&
+  br1CashierStatus.branches.length === 1 &&
+  br1CashierStatus.branches[0].code === "BR1" &&
+  !Object.hasOwn(br1CashierStatus.branches[0], "todaySales") &&
+  !Object.hasOwn(br1CashierStatus, "usage") &&
+  !Object.hasOwn(br1CashierStatus, "pendingPriceApprovals"),
+  "قصر /api/admin/status للكاشير على دليل فرعه فقط بدون أرقام مبيعات أو استهلاك"
+);
+
+// Owner Bearer can review & approve price changes, and CENTRAL broadcasts to all branches including MAIN
 const adminLogin = await call("POST", "/api/auth/login", "", { username: "OwnerMixed", password: "Strong-Owner-Pass-99" });
 const ownerBearer = adminLogin.j.accessToken;
+await call("POST", "/api/sync/push", nk, [env2("PRICE-REQ-BR1", "BR1", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 65 })]);
+const ownerPendRes = await worker.fetch(new Request("https://x/api/admin/prices?status=pending", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env);
+const ownerPend = await ownerPendRes.json();
+const req65 = Array.isArray(ownerPend.changes) ? ownerPend.changes.find(c => c.new_price === 65 && c.barcode === "111") : null;
+ok(ownerPendRes.status === 200 && !!req65, "صاحب الشركة (Owner) يرى طلبات اعتماد الأسعار المعلقة");
+const ownerApproveRes = await worker.fetch(new Request(`https://x/api/admin/prices/${req65.id}/approve`, { method: "POST", headers: { Authorization: `Bearer ${ownerBearer}` } }), env);
+ok(ownerApproveRes.status === 200 && (await ownerApproveRes.json()).ok === true, "صاحب الشركة يعتمد طلب السعر");
+const mainPullPrice = await (await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=MAIN", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+ok(mainPullPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).Barcode === "111" && JSON.parse(e.event.payload).SalePrice === 65), "السعر المعتمد يصل لفرع MAIN وجميع الفروع via CENTRAL");
+
+// Owner pushing Product via /api/mobile/operations broadcasts with CENTRAL
+const ownerMobProd = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "mob-owner-prod-1", branchCode: "BR1", entityType: "Product", operation: "Upsert", payload: { Barcode: "111", Name: "خاتم", SalePrice: 77 } })
+}), env);
+ok(ownerMobProd.status === 201, "صاحب الشركة يعدّل السعر الموحد من تطبيق الموبايل");
+const mainPullMobPrice = await (await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=MAIN", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+ok(mainPullMobPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 77), "تحديث سعر المالك من الموبايل يصل لكل الفروع عبر CENTRAL");
+
+// Real encrypted cloud backup (keeps latest 2), full export, and atomic point-in-time restore
 for (let k = 1; k <= 3; k++) {
   const upRes = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
     method: "POST",
@@ -280,6 +334,11 @@ const bkOverview = await (await worker.fetch(new Request("https://x/api/admin/ba
 const cloudCount = bkOverview.cloudBackups.filter(b => b.kind === "cloud").length;
 ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين فقط تلقائيًا");
 
+// Add a post-snapshot event, then restore cloud snapshot and verify post-snapshot event is rolled back cleanly
+await call("POST", "/api/sync/push", "owner-secret", [env2("POST-SNAP-EV", "MAIN", "Expense", "Create", { Expense: { Description: "مصروف بعد النسخة", Amount: 999 } })]);
+const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
+ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
+
 const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
 ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير قاعدة البيانات كاملة بصيغة آمنة بدون بصمات كلمات المرور");
 
@@ -289,7 +348,8 @@ const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/re
   body: JSON.stringify({ source: "cloud" })
 }), env);
 const restoreJson = await restoreRes.json();
-ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId, "الاستعادة الفعلية من النسخة السحابية تنشئ نسخة أمان تلقائية أولًا");
+const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
+ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة الذرية الفعلية تحذف ما بعد النسخة وتنشئ نسخة أمان تلقائية");
 
 // Multi-tenant same username and branch code isolation across companies
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");

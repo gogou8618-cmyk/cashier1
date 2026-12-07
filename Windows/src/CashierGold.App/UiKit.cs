@@ -421,7 +421,7 @@ public static class UiKit
                 }
                 doc.Blocks.Add(tt);
             }
-            doc.Blocks.Add(new Paragraph(new Run(Fmt.DateTime12(DateTime.Now) + "   •   Design by Abdulrahman")) { FontSize = 10, Foreground = Brushes.Gray, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24, 0, 0) });
+            doc.Blocks.Add(new Paragraph(new Run(Fmt.DateTime12(DateTime.Now) + "   •   Designed by Abdulrahman")) { FontSize = 10, Foreground = Brushes.Gray, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24, 0, 0) });
             dlg.PrintDocument(((IDocumentPaginatorSource)doc).DocumentPaginator, title);
         }
         catch (Exception ex) { LanguageManager.Box(ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error); }

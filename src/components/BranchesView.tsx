@@ -74,13 +74,8 @@ export const BranchesView: React.FC<Props> = ({
       setStatus(st);
       setLogs(logRes.log || []);
       try {
-        const res = await fetch(`${baseServerUrl}/api/admin/prices?status=pending`, {
-          headers: { Authorization: `Bearer ${session.accessToken}` },
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { changes?: PriceApprovalRow[] };
-          setPrices(data.changes || []);
-        }
+        const data = await client.pendingPrices('pending');
+        setPrices(data.changes || []);
       } catch {
         // ignore if unavailable
       }
@@ -89,7 +84,7 @@ export const BranchesView: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [baseServerUrl, client, english, isAdmin, session.accessToken]);
+  }, [client, english, isAdmin]);
 
   useEffect(() => {
     load();
@@ -168,11 +163,7 @@ export const BranchesView: React.FC<Props> = ({
     setError(null);
     setMessage(null);
     try {
-      const res = await fetch(`${baseServerUrl}/api/admin/prices/${id}/${verb}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${session.accessToken}` },
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await client.decidePrice(id, verb);
       setMessage(
         verb === 'approve'
           ? tr(english, 'تم اعتماد السعر وتعميمه.', 'Price approved.')

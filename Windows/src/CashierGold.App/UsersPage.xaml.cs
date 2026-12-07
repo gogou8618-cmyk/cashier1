@@ -97,7 +97,11 @@ public class UserEditor:Window
  void Save()
  {
   if(string.IsNullOrWhiteSpace(name.Text)||(!isEdit&&string.IsNullOrWhiteSpace(pass.Password))){LanguageManager.Box(LanguageManager.T("اسم المستخدم وكلمة المرور مطلوبان."));return;}
-  User.UserName=name.Text.Trim();User.DisplayName=string.IsNullOrWhiteSpace(display.Text)?name.Text.Trim():display.Text.Trim();User.Role=role.SelectedItem?.ToString()??"Cashier";User.BranchId=branch.SelectedValue is int id?id:User.BranchId??1;User.IsActive=true;
+  if((!isEdit||!string.IsNullOrEmpty(pass.Password))&&pass.Password.Length<8){LanguageManager.Box(LanguageManager.T("كلمة المرور يجب ألا تقل عن 8 أحرف."));return;}
+  var selectedRole=role.SelectedItem?.ToString()??"Cashier";
+  int? selectedBranchId=branch.SelectedValue is int id?id:null;
+  if(!selectedRole.Equals("Owner",StringComparison.OrdinalIgnoreCase)&&!selectedBranchId.HasValue){LanguageManager.Box(LanguageManager.T("يجب اختيار فرع لحساب المدير أو الكاشير."));return;}
+  User.UserName=name.Text.Trim();User.DisplayName=string.IsNullOrWhiteSpace(display.Text)?name.Text.Trim():display.Text.Trim();User.Role=selectedRole;User.BranchId=selectedBranchId;User.IsActive=true;
   if(!isEdit)User.PasswordHash=PasswordSecurity.HashPassword(pass.Password);
   DialogResult=true;Close();
  }

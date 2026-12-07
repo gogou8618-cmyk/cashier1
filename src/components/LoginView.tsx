@@ -112,7 +112,7 @@ export const LoginView: React.FC<Props> = ({
             Cashier Gold
           </h1>
           <p className="text-sm mt-1.5 font-bold tracking-wide" style={{ color: 'var(--text-muted)' }}>
-            Design by Abdulrahman
+            Designed by Abdulrahman
           </p>
         </div>
 

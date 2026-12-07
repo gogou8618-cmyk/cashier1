@@ -27,7 +27,7 @@ interface Props {
 }
 
 const BACKUP_PREFS_KEY = 'cg_backup_prefs_v1';
-const LAST_AUTO_RUN_KEY = 'cg_backup_last_auto_v1';
+const LAST_CLOUD_AUTO_RUN_KEY = 'cg_backup_last_auto_v1';
 const LAST_LOCAL_META_KEY = 'cg_backup_last_local_v1';
 
 export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate }) => {
@@ -206,7 +206,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         );
         if (isScheduled) {
           try {
-            localStorage.setItem(LAST_AUTO_RUN_KEY, String(Date.now()));
+            localStorage.setItem(LAST_CLOUD_AUTO_RUN_KEY, String(Date.now()));
           } catch {
             // ignore
           }
@@ -222,25 +222,24 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     [client, english, loadOverview, pushActivity]
   );
 
-  // Real scheduled automatic backup runner (15 minutes / 1 hour)
+  // Listen to global app-level auto-backup completion events
   useEffect(() => {
-    if (!allowed || (!cloudAuto && !localAuto) || schedule === '3') return;
-    const intervalMs = schedule === '2' ? 60 * 60 * 1000 : 15 * 60 * 1000;
-    const tick = () => {
-      if (!online || busy) return;
-      let lastRun = 0;
+    const onBackupUpdated = () => {
       try {
-        lastRun = Number(localStorage.getItem(LAST_AUTO_RUN_KEY) || 0);
+        const raw = localStorage.getItem(LAST_LOCAL_META_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { time?: string; size?: string };
+          if (parsed.time) setLastBackupTime(parsed.time);
+          if (parsed.size) setLastBackupSize(parsed.size);
+        }
       } catch {
-        lastRun = 0;
+        // ignore
       }
-      if (Date.now() - lastRun >= intervalMs) {
-        uploadCloudBackup(true);
-      }
+      loadOverview();
     };
-    const timer = window.setInterval(tick, 60 * 1000);
-    return () => window.clearInterval(timer);
-  }, [allowed, busy, cloudAuto, localAuto, online, schedule, uploadCloudBackup]);
+    window.addEventListener('cg-backup-updated', onBackupUpdated);
+    return () => window.removeEventListener('cg-backup-updated', onBackupUpdated);
+  }, [loadOverview]);
 
   const handleRestoreFileSelected = async (file: File) => {
     try {

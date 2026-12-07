@@ -17,34 +17,36 @@ function safeEq(a, b) { if (a.length !== b.length) return false; let r = 0; for 
 
 async function ensureWorkerSchema(env) {
   if (!env?.DB || initializedDbs.has(env.DB)) return;
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS mobile_return_balances (" +
+    "company_code TEXT NOT NULL, branch_code TEXT NOT NULL, invoice_no TEXT NOT NULL, barcode TEXT NOT NULL, " +
+    "sold_quantity REAL NOT NULL CHECK(sold_quantity>=0), " +
+    "returned_quantity REAL NOT NULL DEFAULT 0 CHECK(returned_quantity>=0 AND returned_quantity<=sold_quantity), " +
+    "PRIMARY KEY(company_code,branch_code,invoice_no,barcode))"
+  ).run();
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS login_attempts (" +
+    "key TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, " +
+    "first_fail_ms INTEGER NOT NULL, locked_until_ms INTEGER NOT NULL DEFAULT 0)"
+  ).run();
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS cloud_backups (" +
+    "id TEXT PRIMARY KEY, company_code TEXT NOT NULL, branch_code TEXT, " +
+    "kind TEXT NOT NULL DEFAULT 'cloud', label TEXT, encrypted INTEGER NOT NULL DEFAULT 0, " +
+    "size_bytes INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL, " +
+    "created_by TEXT, created_at TEXT NOT NULL)"
+  ).run();
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS backup_activity (" +
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, company_code TEXT NOT NULL, " +
+    "op TEXT NOT NULL, status TEXT NOT NULL, user_name TEXT, details TEXT, created_at TEXT NOT NULL)"
+  ).run();
   try {
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS mobile_return_balances (" +
-      "company_code TEXT NOT NULL, branch_code TEXT NOT NULL, invoice_no TEXT NOT NULL, barcode TEXT NOT NULL, " +
-      "sold_quantity REAL NOT NULL CHECK(sold_quantity>=0), " +
-      "returned_quantity REAL NOT NULL DEFAULT 0 CHECK(returned_quantity>=0 AND returned_quantity<=sold_quantity), " +
-      "PRIMARY KEY(company_code,branch_code,invoice_no,barcode))"
-    ).run();
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS login_attempts (" +
-      "key TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, " +
-      "first_fail_ms INTEGER NOT NULL, locked_until_ms INTEGER NOT NULL DEFAULT 0)"
-    ).run();
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS cloud_backups (" +
-      "id TEXT PRIMARY KEY, company_code TEXT NOT NULL, branch_code TEXT, " +
-      "kind TEXT NOT NULL DEFAULT 'cloud', label TEXT, encrypted INTEGER NOT NULL DEFAULT 0, " +
-      "size_bytes INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL, " +
-      "created_by TEXT, created_at TEXT NOT NULL)"
-    ).run();
-    await env.DB.prepare(
-      "CREATE TABLE IF NOT EXISTS backup_activity (" +
-      "id INTEGER PRIMARY KEY AUTOINCREMENT, company_code TEXT NOT NULL, " +
-      "op TEXT NOT NULL, status TEXT NOT NULL, user_name TEXT, details TEXT, created_at TEXT NOT NULL)"
-    ).run();
-    try { await env.DB.prepare("ALTER TABLE owner_users ADD COLUMN branch_code TEXT").run(); } catch { }
-    initializedDbs.add(env.DB);
-  } catch { }
+    await env.DB.prepare("ALTER TABLE owner_users ADD COLUMN branch_code TEXT").run();
+  } catch (err) {
+    if (!/duplicate column/i.test(String(err?.message || err))) throw err;
+  }
+  initializedDbs.add(env.DB);
 }
 
 // Verifies the exact same "PBKDF2$iterations$saltB64$hashB64" format produced by desktop & web.
@@ -346,8 +348,12 @@ function isOwnerOrAdminActor(auth) {
   return !!auth.viaMasterKey || (!!auth.viaUserToken && (auth.userRole === "owner" || auth.userRole === "admin"));
 }
 
+function isBranchBoundStaff(auth) {
+  return !!auth.viaUserToken && (auth.userRole === "manager" || auth.userRole === "cashier");
+}
+
 function isStaffRestrictedToBranch(auth) {
-  return !!auth.viaUserToken && (auth.userRole === "manager" || auth.userRole === "cashier") && !!auth.assignedBranch;
+  return isBranchBoundStaff(auth);
 }
 
 async function isCompanyBranchValid(env, auth, rawBranch) {
@@ -377,9 +383,9 @@ async function handlePush(req, env, auth) {
       await log(env, auth.code, "push", type, 1, "blocked", `محاولة إرسال بيانات باسم الفرع ${branch}`, auth.companyCode);
       continue;
     }
-    if (restrictedStaff && auth.assignedBranch !== upperBranch) {
-      rejected.push({ eventId, reason: "فرع آخر غير مصرح به لهذا الحساب" });
-      await log(env, auth.assignedBranch, "push", type, 1, "blocked", `محاولة إرسال باسم الفرع ${branch}`, auth.companyCode);
+    if (restrictedStaff && (!auth.assignedBranch || auth.assignedBranch !== upperBranch)) {
+      rejected.push({ eventId, reason: auth.assignedBranch ? "فرع آخر غير مصرح به لهذا الحساب" : "يجب تعيين فرع لحساب المدير/الكاشير" });
+      await log(env, auth.assignedBranch || upperBranch, "push", type, 1, "blocked", `محاولة إرسال باسم الفرع ${branch}`, auth.companyCode);
       continue;
     }
     if (company && String(company).trim().toUpperCase() !== auth.companyCode) {
@@ -409,7 +415,10 @@ async function handlePush(req, env, auth) {
         if (ownerOrAdmin) {
           const decidedBy = auth.username || "owner";
           await env.DB.prepare("INSERT INTO product_prices_by_company(company_code,barcode,price,updated_at,decided_by) VALUES(?,?,?,?,?) ON CONFLICT(company_code,barcode) DO UPDATE SET price=?,updated_at=?,decided_by=?").bind(auth.companyCode, barcode, newPrice, now(), decidedBy, newPrice, now(), decidedBy).run();
-          if (!cur || cur.price !== newPrice) await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?, 'approved',?,?,?)").bind(auth.companyCode, barcode, p.Name ?? p.name ?? null, cur ? cur.price : null, newPrice, upperBranch, now(), now(), decidedBy).run();
+          if (!cur || cur.price !== newPrice) {
+            await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?, 'approved',?,?,?)").bind(auth.companyCode, barcode, p.Name ?? p.name ?? null, cur ? cur.price : null, newPrice, upperBranch, now(), now(), decidedBy).run();
+            await env.DB.prepare("UPDATE price_changes SET status='approved',decided_at=?,decided_by=? WHERE company_code=? AND barcode=? AND status='pending'").bind(now(), decidedBy, auth.companyCode, barcode).run();
+          }
         } else if (!cur) {
           held = 1; note = "منتج جديد بانتظار اعتماد السعر"; priceChange = { barcode, name: p.Name ?? p.name, old: null, nu: newPrice };
         } else if (cur.price !== newPrice) {
@@ -448,12 +457,14 @@ async function handlePull(url, env, auth) {
     await log(env, auth.code, "pull", null, 0, "blocked", `طلب بيانات الفرع ${branch}`, auth.companyCode);
     return { status: 403, body: { error: "غير مسموح بقراءة بيانات فرع آخر" } };
   }
-  if (isStaffRestrictedToBranch(auth) && auth.assignedBranch !== branch.toUpperCase()) {
-    await log(env, auth.assignedBranch, "pull", null, 0, "blocked", `طلب بيانات الفرع ${branch}`, auth.companyCode);
+  if (isStaffRestrictedToBranch(auth) && (!auth.assignedBranch || auth.assignedBranch !== branch.toUpperCase())) {
+    await log(env, auth.assignedBranch || branch, "pull", null, 0, "blocked", `طلب بيانات الفرع ${branch}`, auth.companyCode);
     return { status: 403, body: { error: "غير مسموح بقراءة بيانات فرع آخر غير فرعك المعيّن" } };
   }
   const target = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(branch, auth.companyCode).first();
-  if (!target) return { status: 403, body: { error: "الفرع غير مسجل ضمن الشركة الحالية" } };
+  if (!target && !(branch.toUpperCase() === "MAIN" && auth.companyCode === "MAIN")) {
+    return { status: 403, body: { error: "الفرع غير مسجل ضمن الشركة الحالية" } };
+  }
   const rs = await env.DB.prepare(
     "SELECT id,event_id,company,branch_code,device_id,entity_type,operation,payload,created_at FROM events WHERE company=? AND id>? AND held=0 AND (" +
     "(UPPER(branch_code)<>UPPER(?) AND (entity_type IN ('Product','Branch') OR (entity_type='Transfer' AND UPPER(COALESCE(json_extract(payload,'$.ToBranchCode'),''))=UPPER(?))))" +
@@ -470,7 +481,7 @@ async function handlePull(url, env, auth) {
 async function mobileBranch(env, auth, rawCode) {
   const code = String(rawCode || "").trim().toUpperCase();
   if (!code || code.length > 32) return null;
-  if (isStaffRestrictedToBranch(auth) && auth.assignedBranch !== code) return null;
+  if (isStaffRestrictedToBranch(auth) && (!auth.assignedBranch || auth.assignedBranch !== code)) return null;
   const row = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(code, auth.companyCode).first();
   if (row) return row.code;
   return code === "MAIN" && auth.companyCode === "MAIN" ? "MAIN" : null;
@@ -483,7 +494,7 @@ async function handleMobileSummary(url, env, auth) {
   const rawBranch = String(url.searchParams.get("branchCode") || "").trim().toUpperCase();
   if (!rawBranch || rawBranch.length > 32)
     return { status: 400, body: { error: "كود الفرع مطلوب" } };
-  if (isStaffRestrictedToBranch(auth) && auth.assignedBranch !== rawBranch)
+  if (isStaffRestrictedToBranch(auth) && (!auth.assignedBranch || auth.assignedBranch !== rawBranch))
     return { status: 403, body: { error: "غير مصرح لك بعرض تقارير فرع آخر" } };
   const branch = await mobileBranch(env, auth, rawBranch);
   if (!branch)
@@ -692,8 +703,8 @@ async function handleMobileOperations(req, url, env, auth) {
   const rawBranch = req.method === "POST" ? b.branchCode : (url.searchParams.get("branchCode") || (restrictedStaff ? auth.assignedBranch : "MAIN"));
   const requestedUpper = String(rawBranch || "").trim().toUpperCase();
   const isAllBranches = req.method === "GET" && requestedUpper === "ALL";
-  if (restrictedStaff && (isAllBranches || requestedUpper !== auth.assignedBranch)) {
-    return { status: 403, body: { error: "هذا الحساب مقصور على الفرع المعيّن له فقط" } };
+  if (restrictedStaff && (!auth.assignedBranch || isAllBranches || requestedUpper !== auth.assignedBranch)) {
+    return { status: 403, body: { error: auth.assignedBranch ? "هذا الحساب مقصور على الفرع المعيّن له فقط" : "حساب المدير/الكاشير يجب أن يكون مرتبطًا بفرع محدد" } };
   }
   const branch = isAllBranches ? "ALL" : await mobileBranch(env, auth, rawBranch);
   if (!branch) return { status: 403, body: { error: "الفرع غير تابع للشركة الحالية أو موقوف" } };
@@ -820,7 +831,8 @@ async function handleMobileOperations(req, url, env, auth) {
   }
   const eventId = String(b.requestId || "").trim() || (auth.companyCode + ":MOBILE:" + crypto.randomUUID());
   if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=?").bind(eventId).first()) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
-  const envelope = { eventId, companyCode: auth.companyCode, deviceId: "android:" + auth.username, branchCode: branch, entityType: type, operation, payload: JSON.stringify(b.payload), createdAt: now() };
+  const targetPushBranch = type === "Product" && isOwnerOrAdminActor(auth) ? "CENTRAL" : branch;
+  const envelope = { eventId, companyCode: auth.companyCode, deviceId: "android:" + auth.username, branchCode: targetPushBranch, entityType: type, operation, payload: JSON.stringify(b.payload), createdAt: now() };
   const result = await handlePush(new Request("https://worker.local/api/sync/push", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([envelope]) }), env, auth);
   if (!result.body?.acceptedEventIds?.includes(eventId)) return { status: 409, body: { error: "تعذر حفظ العملية", rejected: result.body?.rejected || [] } };
   return { status: 201, body: { accepted: true, eventId, entityType: type, branchCode: branch } };
@@ -831,7 +843,7 @@ const roundReturnQty = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 
 async function handleMobileReturn(req, env, auth) {
   if (!auth.viaUserToken || !ALLOWED_USER_ROLES.has(auth.userRole)) return { status: 403, body: { error: "تنفيذ المرتجع يتطلب تسجيل دخول مستخدم" } };
   const b = await req.json().catch(() => ({}));
-  if (isStaffRestrictedToBranch(auth) && String(b.branchCode || "").trim().toUpperCase() !== auth.assignedBranch) {
+  if (isStaffRestrictedToBranch(auth) && (!auth.assignedBranch || String(b.branchCode || "").trim().toUpperCase() !== auth.assignedBranch)) {
     return { status: 403, body: { error: "غير مصرح بتسجيل مرتجع لفرع آخر غير فرعك المعيّن" } };
   }
   const branch = await mobileBranch(env, auth, b.branchCode);
@@ -1042,9 +1054,13 @@ async function handleAdmin(req, url, env, auth) {
   const path = url.pathname, m = req.method;
   const isAdminActor = auth.viaMasterKey || auth.userRole === "admin";
   const isOwnerActor = isAdminActor || auth.userRole === "owner";
-  const isBranchOrPriceAdminPath = path === "/api/admin/branches" || /^\/api\/admin\/branches\//.test(path) || path === "/api/admin/prices" || /^\/api\/admin\/prices\//.test(path);
-  if (isBranchOrPriceAdminPath && !isAdminActor) {
-    return { status: 403, body: { error: "إدارة الفروع واعتماد الأسعار متاحة لمدير النظام فقط" } };
+  const isBranchAdminPath = path === "/api/admin/branches" || /^\/api\/admin\/branches\//.test(path);
+  if (isBranchAdminPath && !isAdminActor) {
+    return { status: 403, body: { error: "إدارة الفروع متاحة لمدير النظام فقط" } };
+  }
+  const isPriceAdminPath = path === "/api/admin/prices" || /^\/api\/admin\/prices\//.test(path);
+  if (isPriceAdminPath && !isOwnerActor) {
+    return { status: 403, body: { error: "اعتماد الأسعار متاح لصاحب الشركة أو مدير النظام فقط" } };
   }
   const isStaffStatusPath = m === "GET" && path === "/api/admin/status";
   if (!isStaffStatusPath && !isOwnerActor) {
@@ -1063,11 +1079,36 @@ async function handleAdmin(req, url, env, auth) {
   }
 
   if (path === "/api/admin/status" && m === "GET") {
+    const restricted = isStaffRestrictedToBranch(auth);
+    if (restricted && !auth.assignedBranch) {
+      return { status: 403, body: { error: "حساب المدير/الكاشير يجب أن يكون مرتبطًا بفرع محدد" } };
+    }
     const comp = await env.DB.prepare("SELECT code,name FROM companies WHERE code=?").bind(auth.companyCode).first();
     const br = (await env.DB.prepare("SELECT code,name,active,created_at,last_seen,last_sync_ok,last_error FROM branches WHERE company_code=? ORDER BY code").bind(auth.companyCode).all()).results || [];
-    const restricted = isStaffRestrictedToBranch(auth);
     const visibleBranches = restricted ? br.filter(b => b.code.toUpperCase() === auth.assignedBranch) : br;
     const t = Date.now();
+    // Cashiers only receive minimal branch directory needed for POS without company/financial/usage telemetry.
+    if (auth.viaUserToken && auth.userRole === "cashier") {
+      const safeBranches = visibleBranches.map(b => ({
+        code: b.code,
+        name: b.name,
+        active: !!b.active,
+        online: !!b.active && !!b.last_seen && t - Date.parse(b.last_seen) < ONLINE_WINDOW_MS
+      }));
+      return {
+        status: 200,
+        body: {
+          service: "ok",
+          time: now(),
+          companyCode: auth.companyCode,
+          companyName: comp?.name || auth.companyCode,
+          branches: safeBranches,
+          connected: safeBranches.filter(b => b.online).length,
+          disconnected: safeBranches.filter(b => !b.online).length,
+          lastGeneralSync: null
+        }
+      };
+    }
     const today = now().slice(0, 10), month = today.slice(0, 7);
     const list = [];
     for (const b of visibleBranches) {
@@ -1096,7 +1137,7 @@ async function handleAdmin(req, url, env, auth) {
     const u = await env.DB.prepare("SELECT requests,bytes_in,bytes_out,errors FROM usage_daily_by_company WHERE company_code=? AND day=?").bind(auth.companyCode, today).first() || { requests: 0, bytes_in: 0, bytes_out: 0, errors: 0 };
     const um = await env.DB.prepare("SELECT COALESCE(SUM(requests),0) r,COALESCE(SUM(bytes_in),0) i,COALESCE(SUM(bytes_out),0) o FROM usage_daily_by_company WHERE company_code=? AND day LIKE ?").bind(auth.companyCode, month + "%").first();
     const tot = await env.DB.prepare("SELECT COUNT(*) c FROM events WHERE company=?").bind(auth.companyCode).first();
-    const pend = await env.DB.prepare("SELECT COUNT(*) c FROM price_changes WHERE company_code=? AND status='pending'").bind(auth.companyCode).first();
+    const pend = isOwnerActor ? await env.DB.prepare("SELECT COUNT(*) c FROM price_changes WHERE company_code=? AND status='pending'").bind(auth.companyCode).first() : { c: 0 };
     const lastAny = list.map(b => b.last_sync_ok).filter(Boolean).sort().pop() || null;
     return { status: 200, body: { service: "ok", time: now(), companyCode: auth.companyCode, companyName: comp?.name || auth.companyCode, branches: list, connected: list.filter(b => b.online).length, disconnected: list.filter(b => !b.online).length, lastGeneralSync: lastAny,
       usage: { today: { requests: u.requests, bytesIn: u.bytes_in, bytesOut: u.bytes_out, errors: u.errors }, month: { requests: um.r, bytesIn: um.i, bytesOut: um.o }, totalEvents: tot.c, pendingPriceApprovals: pend.c },
@@ -1148,6 +1189,8 @@ async function handleAdmin(req, url, env, auth) {
     const storedRole = roleMap[roleRaw];
     if (!username || username.length > 64 || password.length < 8 || !storedRole)
       return { status: 400, body: { error: "بيانات المستخدم غير صحيحة (كلمة المرور 8 أحرف على الأقل والدور مالك/مدير/كاشير)" } };
+    if ((roleRaw === "manager" || roleRaw === "cashier") && !rawBranch)
+      return { status: 400, body: { error: "يجب تحديد الفرع المعيّن لحساب المدير أو الكاشير" } };
     if (username.toLowerCase() === "gold") return { status: 403, body: { error: "حساب مدير النظام gold محمي" } };
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { status: 404, body: { error: "الشركة غير موجودة أو موقوفة" } };
@@ -1200,6 +1243,9 @@ async function handleAdmin(req, url, env, auth) {
       if (activeOwners <= 1) return { status: 409, body: { error: "لا يمكن تعطيل أو تخفيض صلاحية آخر مالك نشط في الشركة" } };
     }
     const nextBranch = hasBranch ? branchCode : (existingInCompany?.branch_code ?? null);
+    if ((roleRaw === "manager" || roleRaw === "cashier") && !nextBranch) {
+      return { status: 400, body: { error: "يجب تحديد الفرع المعيّن لحساب المدير أو الكاشير" } };
+    }
     if (existingInCompany) {
       await env.DB.prepare("UPDATE owner_users SET password_hash=?,role=?,display_name=?,branch_code=?,active=?,updated_at=? WHERE username=? AND company_code=?")
         .bind(passwordHash, storedRole, displayName, nextBranch, active, now(), targetUsername, companyCode).run();
@@ -1255,6 +1301,10 @@ async function handleAdmin(req, url, env, auth) {
       if (b.password.length < 8) return { status: 400, body: { error: "كلمة المرور يجب أن تكون 8 أحرف على الأقل" } };
       nextPasswordHash = await hashPbkdf2(b.password);
     }
+    const effectiveRole = (nextRole || user.role || "").toLowerCase();
+    if ((effectiveRole === "manager" || effectiveRole === "cashier") && !nextBranchCode) {
+      return { status: 400, body: { error: "لا يمكن إزالة الفرع المعيّن لحساب المدير أو الكاشير" } };
+    }
     await env.DB.prepare("UPDATE owner_users SET active=COALESCE(?,active),display_name=COALESCE(?,display_name),role=COALESCE(?,role),branch_code=?,password_hash=COALESCE(?,password_hash),updated_at=? WHERE username=? AND company_code=?")
       .bind(typeof b.active === "boolean" ? (b.active ? 1 : 0) : null, displayName, nextRole, nextBranchCode, nextPasswordHash, now(), user.username, auth.companyCode).run();
     await log(env, nextBranchCode, "admin", "OwnerUser", 1, "ok", `تعديل حساب: ${user.username}`, auth.companyCode);
@@ -1308,7 +1358,7 @@ async function handleAdmin(req, url, env, auth) {
     let p = {}; try { p = JSON.parse(ev?.payload || "{}"); } catch { }
     p.Barcode = p.Barcode ?? ch.barcode; p.Name = p.Name ?? ch.name; p.SalePrice = ch.new_price; delete p.salePrice;
     if (ev && ev.held === 1) await env.DB.prepare("UPDATE events SET held=0,payload=? WHERE id=?").bind(JSON.stringify(p), ev.id).run();
-    await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)")
+    await env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)")
       .bind(auth.companyCode + ":CENTRAL:price:" + id, auth.companyCode, "CENTRAL", "central", "Product", "Upsert", JSON.stringify(p), now(), now()).run();
     await log(env, ch.branch_code, "admin", "Price", 1, "ok", `اعتماد سعر ${ch.barcode} = ${ch.new_price}`, auth.companyCode);
     return { status: 200, body: { ok: true } };
@@ -1400,19 +1450,28 @@ async function handleAdmin(req, url, env, auth) {
     });
 
     let restoredBranches = 0, restoredPrices = 0, restoredEvents = 0;
+    const restoreStmts = [
+      env.DB.prepare("DELETE FROM price_changes WHERE company_code=?").bind(auth.companyCode),
+      env.DB.prepare("DELETE FROM mobile_return_balances WHERE company_code=?").bind(auth.companyCode),
+      env.DB.prepare("DELETE FROM product_prices_by_company WHERE company_code=?").bind(auth.companyCode),
+      env.DB.prepare("DELETE FROM events WHERE company=?").bind(auth.companyCode)
+    ];
+
     for (const br of snapshot.branches) {
       const code = String(br?.code || "").trim().toUpperCase();
       const name = String(br?.name || "").trim();
       if (!/^[A-Z0-9_-]{2,20}$/.test(code) || !name) continue;
       const existingBr = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(code, auth.companyCode).first();
       if (existingBr) {
-        await env.DB.prepare("UPDATE branches SET name=?,active=?,last_seen=COALESCE(?,last_seen),last_sync_ok=COALESCE(?,last_sync_ok) WHERE code=? AND company_code=?")
-          .bind(name, br.active === false ? 0 : 1, br.last_seen || null, br.last_sync_ok || null, existingBr.code, auth.companyCode).run();
+        restoreStmts.push(
+          env.DB.prepare("UPDATE branches SET name=?,active=?,last_seen=COALESCE(?,last_seen),last_sync_ok=COALESCE(?,last_sync_ok) WHERE code=? AND company_code=?")
+            .bind(name, br.active === false ? 0 : 1, br.last_seen || null, br.last_sync_ok || null, existingBr.code, auth.companyCode)
+        );
       } else {
-        try {
-          await env.DB.prepare("INSERT INTO branches(code,company_code,name,key_hash,active,created_at,last_seen,last_sync_ok,last_error) VALUES(?,?,?,?,?,?,?,?,?)")
-            .bind(code, auth.companyCode, name, await sha256(newKey()), br.active === false ? 0 : 1, br.created_at || now(), br.last_seen || null, br.last_sync_ok || null, br.last_error || null).run();
-        } catch { continue; }
+        restoreStmts.push(
+          env.DB.prepare("INSERT OR IGNORE INTO branches(code,company_code,name,key_hash,active,created_at,last_seen,last_sync_ok,last_error) VALUES(?,?,?,?,?,?,?,?,?)")
+            .bind(code, auth.companyCode, name, await sha256(newKey()), br.active === false ? 0 : 1, br.created_at || now(), br.last_seen || null, br.last_sync_ok || null, br.last_error || null)
+        );
       }
       restoredBranches++;
     }
@@ -1422,13 +1481,15 @@ async function handleAdmin(req, url, env, auth) {
         const bc = String(pp?.barcode || "").trim();
         const price = Number(pp?.price);
         if (!bc || !Number.isFinite(price)) continue;
-        await env.DB.prepare("INSERT INTO product_prices_by_company(company_code,barcode,price,updated_at,decided_by) VALUES(?,?,?,?,?) ON CONFLICT(company_code,barcode) DO UPDATE SET price=?,updated_at=?,decided_by=?")
-          .bind(auth.companyCode, bc, price, pp.updated_at || now(), pp.decided_by || "restore", price, pp.updated_at || now(), pp.decided_by || "restore").run();
+        restoreStmts.push(
+          env.DB.prepare("INSERT INTO product_prices_by_company(company_code,barcode,price,updated_at,decided_by) VALUES(?,?,?,?,?) ON CONFLICT(company_code,barcode) DO UPDATE SET price=?,updated_at=?,decided_by=?")
+            .bind(auth.companyCode, bc, price, pp.updated_at || now(), pp.decided_by || "restore", price, pp.updated_at || now(), pp.decided_by || "restore")
+        );
         restoredPrices++;
       }
     }
 
-    const stmts = [];
+    const eventInsertStartIdx = restoreStmts.length;
     for (const ev of snapshot.events) {
       const eid = String(ev?.event_id || ev?.eventId || "").trim();
       const bc = String(ev?.branch_code || ev?.branchCode || "MAIN").trim().toUpperCase();
@@ -1436,22 +1497,18 @@ async function handleAdmin(req, url, env, auth) {
       const op = String(ev?.operation || "").trim();
       if (!eid || !et || !op) continue;
       const payloadStr = typeof ev.payload === "string" ? ev.payload : JSON.stringify(ev.payload || {});
-      stmts.push(
+      restoreStmts.push(
         env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,?)")
           .bind(eid, auth.companyCode, bc, ev.device_id || ev.deviceId || null, et, op, payloadStr, ev.created_at || ev.createdAt || null, ev.received_at || now(), Number(ev.held || 0))
       );
-      if (stmts.length >= 100) {
-        const res = await env.DB.batch(stmts);
-        for (const r of res) restoredEvents += Number(r?.meta?.changes || 0);
-        stmts.length = 0;
-      }
-    }
-    if (stmts.length) {
-      const res = await env.DB.batch(stmts);
-      for (const r of res) restoredEvents += Number(r?.meta?.changes || 0);
     }
 
-    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · أحداث جديدة: ${restoredEvents}`;
+    const batchResults = await env.DB.batch(restoreStmts);
+    for (let i = eventInsertStartIdx; i < batchResults.length; i++) {
+      restoredEvents += Number(batchResults[i]?.meta?.changes || 0);
+    }
+
+    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · أحداث مستعادة: ${restoredEvents}`;
     await recordBackupActivity(env, auth.companyCode, b.source === "cloud" ? "استعادة سحابية" : "استعادة محلية", "نجاح", auth.username || "owner", detailMsg);
     await log(env, null, "admin", "BackupRestore", restoredEvents, "ok", detailMsg, auth.companyCode);
     return { status: 200, body: { ok: true, safetyBackupId: safetyId, restoredBranches, restoredPrices, restoredEvents } };

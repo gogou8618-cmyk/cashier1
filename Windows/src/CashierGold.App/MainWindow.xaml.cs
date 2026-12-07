@@ -463,7 +463,7 @@ public partial class MainWindow : Window
 
         BrandSubtitle.Text = ar ? "نظام إدارة المبيعات والمخازن" : "Sales & Inventory Management";
         BrandSmall.Text = "Cashier Gold";
-        BrandFooterSmall.Text = "Design by Abdulrahman";
+        BrandFooterSmall.Text = "Designed by Abdulrahman";
         TitleBarSubtitle.Text = ar ? "نظام إدارة الأعمال" : "Business Management System";
         FooterTagline.Text = ar ? "نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير" : "Integrated sales, inventory, customers & reports";
 
@@ -488,7 +488,7 @@ public partial class MainWindow : Window
         SetNavText(SettingsBtn, ar ? "الإعدادات والمزامنة" : "Settings & Sync");
         SetNavText(BackupBtn, ar ? "النسخة الاحتياطية" : "Backup & Restore");
         SetNavText(LogoutBtn, ar ? "تسجيل الخروج" : "Sign out"); FlyStartText.Text = ar ? "بدء شفت جديد" : "Start new shift"; FlyCloseText.Text = ar ? "تقفيل الشفت" : "Close shift"; PopupLogoutText.Text = ar ? "تسجيل الخروج" : "Sign out";
-        BrandFooter.Text = "Design by Abdulrahman";
+        BrandFooter.Text = "Designed by Abdulrahman";
         HeaderUserName.Text = $"{Session.CurrentUser?.DisplayName ?? (ar ? "مدير النظام" : "System Administrator")} — {RoleName(Session.CurrentUser?.Role)}";
         SectionSubtitle.Text = ar ? "إدارة أعمالك من مكان واحد" : "Manage your business from one place";
         SetSync(ar ? "متصل" : "Online", true);

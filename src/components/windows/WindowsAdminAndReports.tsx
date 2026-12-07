@@ -24,7 +24,7 @@ import { tr } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData, StatusResponse, SyncLogEntry, UserSummary } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../../utils/mobileOps';
-import { canAccessSettings, canManageBranches, canManageUsers } from '../../utils/permissions';
+import { canAccessSettings, canManageBranches, canManageUsers, isOwnerOrAdmin } from '../../utils/permissions';
 import { DesktopIcon } from '../DesktopIcon';
 import {
   connectSerialCashDrawer,
@@ -624,15 +624,10 @@ export const DesktopBranchesPanel: React.FC<{
       const stamp = formatDateTime12(new Date().toISOString(), english);
       setLastOkText(stamp);
 
-      // Load pending price changes if owner
+      // Load pending price changes if owner/admin
       try {
-        const res = await fetch(`${(serverUrl || window.location.origin).replace(/\/+$/, '')}/api/admin/prices?status=pending`, {
-          headers: { Authorization: `Bearer ${session.accessToken}` },
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { changes?: PriceApprovalRow[] };
-          setPrices(data.changes || []);
-        }
+        const data = await client.pendingPrices('pending');
+        setPrices(data.changes || []);
       } catch {
         // ignore if not exposed
       }
@@ -642,7 +637,7 @@ export const DesktopBranchesPanel: React.FC<{
     } finally {
       setBusy(false);
     }
-  }, [client, english, isAdmin, serverUrl, session.accessToken]);
+  }, [client, english, isAdmin]);
 
   useEffect(() => {
     if (isAdmin) refreshAll();
@@ -664,16 +659,12 @@ export const DesktopBranchesPanel: React.FC<{
   });
 
   const decidePrice = async (id: number, verb: 'approve' | 'reject') => {
-    if (!isAdmin) {
-      setBranchNote(tr(english, 'اعتماد الأسعار لمدير النظام فقط.', 'Price approval is restricted to System Admin.'));
+    if (!isOwnerOrAdmin(session.role)) {
+      setBranchNote(tr(english, 'اعتماد الأسعار لصاحب الشركة أو مدير النظام فقط.', 'Price approval is restricted to Owner or System Admin.'));
       return;
     }
     try {
-      const res = await fetch(`${(serverUrl || window.location.origin).replace(/\/+$/, '')}/api/admin/prices/${id}/${verb}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${session.accessToken}` },
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await client.decidePrice(id, verb);
       await refreshAll();
     } catch (err) {
       setBranchNote(err instanceof Error ? err.message : tr(english, 'تعذر تنفيذ القرار', 'Failed to decide price'));

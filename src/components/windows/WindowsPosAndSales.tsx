@@ -1505,7 +1505,7 @@ export const DesktopPosPanel: React.FC<{
                 )}
 
                 {receiptCfg.footerNote && <div className="text-center text-xs text-slate-600">{receiptCfg.footerNote}</div>}
-                <div className="text-center text-[11px] font-bold text-amber-700">Design by Abdulrahman</div>
+                <div className="text-center text-[11px] font-bold text-amber-700">Designed by Abdulrahman</div>
               </div>
             </div>
 

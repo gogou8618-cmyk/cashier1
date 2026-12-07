@@ -49,7 +49,7 @@
         <Image Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Stretch="Uniform" SnapsToDevicePixels="True" UseLayoutRounding="True" RenderOptions.BitmapScalingMode="HighQuality"/>
        </Border>
        <TextBlock Text="Cashier Gold" FontSize="28" FontWeight="ExtraBold" Foreground="{DynamicResource GoldBrightBrush}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
-       <TextBlock Text="Design by Abdulrahman" Foreground="{DynamicResource GoldBrush}" FontSize="15" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,3"/>
+       <TextBlock Text="Designed by Abdulrahman" Foreground="{DynamicResource GoldBrush}" FontSize="15" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,3"/>
        <TextBlock x:Name="WelcomeText" Text="مرحباً بك" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
        <TextBlock x:Name="LoginSubtitle" Text="نظام إدارة المبيعات والمخازن" Foreground="{DynamicResource MutedTextBrush}" FontSize="12.5" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
        <Border Margin="0,14,0,0" Padding="12,6" CornerRadius="12" Background="{DynamicResource SuccessSoftBrush}" BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="1" HorizontalAlignment="Center">
@@ -96,7 +96,7 @@
     <Grid Margin="16,0">
      <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
      <TextBlock x:Name="LoginFooterTagline" Grid.Column="0" Text="نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center"><Image Source="{local:Icon crown}" Width="20" Height="20" Margin="0,0,8,0"/><TextBlock Text="Design by Abdulrahman" Foreground="{DynamicResource GoldBrightBrush}" FontSize="15" FontWeight="ExtraBold" VerticalAlignment="Center"/></StackPanel>
+     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center"><Image Source="{local:Icon crown}" Width="20" Height="20" Margin="0,0,8,0"/><TextBlock Text="Designed by Abdulrahman" Foreground="{DynamicResource GoldBrightBrush}" FontSize="15" FontWeight="ExtraBold" VerticalAlignment="Center"/></StackPanel>
      <TextBlock x:Name="LoginFooterApp" Grid.Column="2" Text="Cashier Gold" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Right"/>
     </Grid>
    </Border>

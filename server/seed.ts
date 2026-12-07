@@ -38,6 +38,27 @@ export async function seedIfEmpty(db: D1Database): Promise<void> {
   }
 
   const now = new Date().toISOString();
+  if (process.env.NODE_ENV === 'production' && process.env.ENABLE_DEMO_SEED !== 'true') {
+    await db
+      .prepare('INSERT OR IGNORE INTO companies(code,name,active,created_at) VALUES(?,?,1,?)')
+      .bind('MAIN', 'الشركة الرئيسية', now)
+      .run();
+    await db
+      .prepare('INSERT OR IGNORE INTO companies(code,name,active,created_at) VALUES(?,?,1,?)')
+      .bind('SYSTEM', 'إدارة النظام المركزية', now)
+      .run();
+    const bootstrapPass = (process.env.ADMIN_BOOTSTRAP_PASSWORD || '').trim();
+    if (bootstrapPass.length >= 8) {
+      await db
+        .prepare(
+          'INSERT OR IGNORE INTO owner_users(username,company_code,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,?,1,?)'
+        )
+        .bind('gold', 'SYSTEM', hashPbkdf2(bootstrapPass), 'Admin', 'مدير النظام الأساسي', null, now)
+        .run();
+    }
+    return;
+  }
+
   const oneHourAgo = new Date(Date.now() - 3600000).toISOString();
   const threeHoursAgo = new Date(Date.now() - 3 * 3600000).toISOString();
 

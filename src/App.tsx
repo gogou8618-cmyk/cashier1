@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Sun, Moon, X, Monitor } from 'lucide-react';
-import { loadSession, logout, saveSession } from './api';
+import { createClient, loadSession, logout, saveSession } from './api';
 import { tr } from './i18n';
 import type { SessionData } from './types';
+import { formatDateTime12 } from './utils/events';
 import { DesktopIcon } from './components/DesktopIcon';
 import { LoginView } from './components/LoginView';
 import { WindowsPreviewShell } from './components/WindowsPreviewShell';
@@ -21,7 +22,7 @@ import { UsersView } from './components/UsersView';
 import { SettingsView } from './components/SettingsView';
 import { ExpensesView } from './components/ExpensesView';
 import { BackupView } from './components/BackupView';
-import { canAccessRoute, getDefaultRoute, isOwnerOrAdmin } from './utils/permissions';
+import { canAccessBackup, canAccessRoute, getDefaultRoute, isOwnerOrAdmin } from './utils/permissions';
 
 interface MainPage {
   route: string;
@@ -88,6 +89,8 @@ export function App() {
     document.documentElement.dir = english ? 'ltr' : 'rtl';
   }, [english]);
 
+  const autoBackupBusyRef = useRef(false);
+
   useEffect(() => {
     localStorage.setItem('cg_dark', String(darkTheme));
     document.documentElement.classList.toggle('dark', darkTheme);
@@ -98,6 +101,80 @@ export function App() {
     saveSession(next);
     setSession(next);
   };
+
+  // Global app-level scheduled auto-backup runner (works regardless of active route)
+  useEffect(() => {
+    if (!session || !canAccessBackup(session.role)) return;
+    const runScheduledTick = async () => {
+      if (autoBackupBusyRef.current) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      let prefs: { localAuto?: boolean; cloudAuto?: boolean; schedule?: string } = {};
+      try {
+        const raw = localStorage.getItem('cg_backup_prefs_v1');
+        if (raw) prefs = JSON.parse(raw) as typeof prefs;
+      } catch {
+        prefs = {};
+      }
+      const localAuto = prefs.localAuto ?? true;
+      const cloudAuto = prefs.cloudAuto ?? true;
+      const schedule = prefs.schedule ?? '0';
+      if ((!localAuto && !cloudAuto) || schedule === '3') return;
+
+      const intervalMs = schedule === '2' ? 60 * 60 * 1000 : 15 * 60 * 1000;
+      const nowMs = Date.now();
+      const lastLocalAt = Number(localStorage.getItem('cg_backup_last_local_auto_v1') || 0);
+      const lastCloudAt = Number(localStorage.getItem('cg_backup_last_auto_v1') || 0);
+      const needLocal = localAuto && nowMs - lastLocalAt >= intervalMs;
+      const needCloud = cloudAuto && nowMs - lastCloudAt >= intervalMs;
+      if (!needLocal && !needCloud) return;
+
+      autoBackupBusyRef.current = true;
+      let changed = false;
+      const client = createClient(session, (next) => {
+        saveSession(next);
+        setSession(next);
+      });
+      try {
+        if (needLocal) {
+          const snapshot = await client.backupExport();
+          const jsonStr = JSON.stringify(snapshot);
+          const sizeLabel = `${(new Blob([jsonStr]).size / 1024).toFixed(1)} KB`;
+          const stamp = formatDateTime12(new Date().toISOString(), english);
+          localStorage.setItem('cg_backup_last_local_auto_v1', String(Date.now()));
+          localStorage.setItem('cg_backup_last_local_v1', JSON.stringify({ time: stamp, size: sizeLabel }));
+          if (jsonStr.length <= 1_500_000) {
+            try {
+              localStorage.setItem('cg_backup_latest_local_snapshot_v1', jsonStr);
+            } catch {
+              // ignore storage quota
+            }
+          }
+          await client.backupRecordActivity({
+            op: english ? 'Auto local snapshot' : 'نسخ محلي تلقائي',
+            status: english ? 'Success' : 'نجاح',
+            details: english
+              ? `Auto local snapshot saved (${snapshot.eventsCount} events, ${sizeLabel})`
+              : `تم حفظ نسخة محلية تلقائية (${snapshot.eventsCount} عملية، ${sizeLabel})`,
+          }).catch(() => {});
+          changed = true;
+        }
+        if (needCloud) {
+          await client.backupUploadCloud({ branchCode: 'ALL', label: 'Auto' });
+          localStorage.setItem('cg_backup_last_auto_v1', String(Date.now()));
+          changed = true;
+        }
+        if (changed) {
+          window.dispatchEvent(new CustomEvent('cg-backup-updated'));
+        }
+      } catch {
+        // retry on next interval tick
+      } finally {
+        autoBackupBusyRef.current = false;
+      }
+    };
+    const timer = window.setInterval(runScheduledTick, 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [session, english]);
 
   const handleSelectBranch = (code: string, persist = true) => {
     setSelectedBranch(code);
@@ -207,7 +284,7 @@ export function App() {
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold truncate tracking-wide" style={{ color: 'var(--gold)' }}>
-                    Design by Abdulrahman
+                    Designed by Abdulrahman
                   </div>
                   <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
                     {session.displayName || session.username} · {session.companyCode}
@@ -278,7 +355,7 @@ export function App() {
         </div>
       )}
 
-      {/* Top Header with luminous gold hairline, logo + Design by Abdulrahman; ☰ button sits right below the gold line on start side */}
+      {/* Top Header with luminous gold hairline, logo + Designed by Abdulrahman; ☰ button sits right below the gold line on start side */}
       <header className="sticky top-0 z-30 glass-header">
         <div className="max-w-7xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 md:px-6 py-2.5">
           <div className="justify-self-start flex items-center">
@@ -293,7 +370,7 @@ export function App() {
             className="justify-self-center text-center text-sm sm:text-base font-extrabold whitespace-nowrap tracking-wide"
             style={{ color: 'var(--gold)' }}
           >
-            Design by Abdulrahman
+            Designed by Abdulrahman
           </div>
 
           <div className="justify-self-end flex items-center gap-1.5 shrink-0">

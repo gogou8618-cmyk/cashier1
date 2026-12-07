@@ -1510,7 +1510,7 @@ public static class LanguageManager
     public static string T(string text)
     {
         if (string.IsNullOrEmpty(text)) return text;
-        if (IsFixedBrand(text)) return text; // "Design by Abdulrahman" stays English in every language
+        if (IsFixedBrand(text)) return text; // "Designed by Abdulrahman" stays English in every language
         if (IsArabic)
         {
             // Allow switching back from English without losing the original Arabic text.

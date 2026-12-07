@@ -378,5 +378,25 @@ export function createClient(session: SessionData, onSessionUpdate: (s: SessionD
         method: 'POST',
         body: JSON.stringify(payload),
       }),
+    pendingPrices: (status = 'pending') =>
+      authedFetch<{
+        changes: Array<{
+          id: number;
+          barcode: string;
+          name: string;
+          old_price: number;
+          new_price: number;
+          branch_code: string;
+          status?: string;
+          created_at?: string;
+        }>;
+      }>(session, onSessionUpdate, `/api/admin/prices?status=${encodeURIComponent(status)}`),
+    decidePrice: (id: number, verb: 'approve' | 'reject') =>
+      authedFetch<{ ok: boolean; status?: string; barcode?: string; newPrice?: number }>(
+        session,
+        onSessionUpdate,
+        `/api/admin/prices/${encodeURIComponent(String(id))}/${verb}`,
+        { method: 'POST' }
+      ),
   };
 }

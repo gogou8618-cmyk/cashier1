@@ -157,6 +157,7 @@ async function startServer() {
     DB: db,
     JWT_SECRET,
     OWNER_KEY,
+    BACKUP_KEY: (process.env.BACKUP_KEY || '').trim(),
   };
 
   const app = express();
@@ -185,7 +186,7 @@ async function startServer() {
     next();
   });
 
-  // Hardened server-side relay for external Cashier Gold servers (SSRF + redirect protection)
+  // Hardened server-side relay for external Cashier Gold servers (SSRF + redirect + auth protection)
   app.post('/api/remote-proxy', express.json({ limit: '5mb' }), async (req, res) => {
     try {
       const { targetUrl, method = 'GET', headers = {}, body } = req.body || {};
@@ -222,6 +223,15 @@ async function startServer() {
             forwardHeaders.set(lower, v);
           }
         }
+      }
+
+      const publicProxyPaths = new Set(['/health', '/api/auth/login', '/api/auth/refresh', '/api/auth/logout']);
+      const hasProxyCreds =
+        (forwardHeaders.get('authorization') || '').trim().length > 7 ||
+        (forwardHeaders.get('x-cashiergold-key') || '').trim().length > 0;
+      if (!publicProxyPaths.has(parsed.pathname) && !hasProxyCreds) {
+        res.status(401).json({ error: 'المصادقة مطلوبة لاستخدام هذا المسار عبر البروكسي' });
+        return;
       }
 
       const hasBody = safeMethod !== 'GET' && safeMethod !== 'HEAD' && typeof body === 'string';
