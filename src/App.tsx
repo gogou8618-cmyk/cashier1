@@ -222,13 +222,11 @@ export function App() {
           localStorage.setItem('cg_backup_last_auto_v1', String(Date.now()));
           changed = true;
         }
-        if (changed) {
-          window.dispatchEvent(new CustomEvent('cg-backup-updated'));
-        }
       } catch {
-        // retry on next interval tick
+        // retry failed cloud work on the next interval tick; a verified local save remains valid
       } finally {
         autoBackupBusyRef.current = false;
+        if (changed) window.dispatchEvent(new CustomEvent('cg-backup-updated'));
       }
     };
     const timer = window.setInterval(runScheduledTick, 60 * 1000);
