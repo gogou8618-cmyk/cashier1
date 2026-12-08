@@ -261,7 +261,7 @@ ok(mgrUpsert.s === 200 && mgrUpsert.j.branchCode === "BR1", "مزامنة حسا
 const mgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
 ok(mgrLogin.s === 200 && mgrLogin.j.role === "Manager" && mgrLogin.j.branchCode === "BR1", "دخول Manager يعيد الدور والفرع المعيّن");
 const inactiveBranchCheck = await env.DB.prepare("UPDATE branches SET active=0 WHERE code='BR1' AND company_code='MAIN'").run();
-const inactivePull = await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=BR1", { headers: { Authorization: `Bearer ${firstAccess}` } }), env);
+const inactivePull = await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=BR1", { headers: { Authorization: `Bearer ${createdLogin.j.accessToken}` } }), env);
 ok(inactivePull.status === 403, "منع سحب البيانات من فرع موقوف حتى باستخدام جلسة Owner");
 await env.DB.prepare("UPDATE branches SET active=1 WHERE code='BR1' AND company_code='MAIN'").run();
 const mgrWhoami = await (await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env)).json();
