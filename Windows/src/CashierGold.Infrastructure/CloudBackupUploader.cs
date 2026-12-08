@@ -118,59 +118,71 @@ internal static class CloudBackupUploader
         finally { Gate.Release(); }
     }
 
-    public static async Task<string> DownloadLatestAsync(CancellationToken cancellationToken = default)
+    public static Task<string> DownloadLatestAsync(CancellationToken cancellationToken = default)
+        => DownloadByPositionAsync(0, cancellationToken);
+
+    public static Task<string> DownloadPreviousAsync(CancellationToken cancellationToken = default)
+        => DownloadByPositionAsync(1, cancellationToken);
+
+    private static async Task<string> DownloadByPositionAsync(int position, CancellationToken cancellationToken)
     {
         if (!IsConfigured) throw new InvalidOperationException("يلزم ضبط رابط Worker ومفتاح المزامنة وCASHIERGOLD_BACKUP_KEY قبل تنزيل نسخة R2.");
         await Gate.WaitAsync(cancellationToken);
         try
         {
             var settings = Settings;
-            using var latestRequest = CreateRequest(HttpMethod.Get, "/api/backup/latest", settings);
-            using var latestResponse = await Http.SendAsync(latestRequest, cancellationToken);
-            var latestBody = await latestResponse.Content.ReadAsStringAsync(cancellationToken);
-            if (!latestResponse.IsSuccessStatusCode)
-                throw new InvalidOperationException(ReadServerError(latestBody, "لا توجد نسخة R2 متاحة لهذا الفرع."));
-            using var latestDoc = JsonDocument.Parse(latestBody);
-            var id = latestDoc.RootElement.TryGetProperty("id", out var idNode) ? idNode.GetString() : null;
-            if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException("استجابة R2 لا تحتوي على معرف النسخة.");
-
-            using var downloadRequest = CreateRequest(HttpMethod.Get, "/api/backup/download/" + Uri.EscapeDataString(id), settings);
-            using var downloadResponse = await Http.SendAsync(downloadRequest, cancellationToken);
-            if (!downloadResponse.IsSuccessStatusCode)
-            {
-                var errorBody = await downloadResponse.Content.ReadAsStringAsync(cancellationToken);
-                throw new InvalidOperationException(ReadServerError(errorBody, "تعذر تنزيل النسخة من R2."));
-            }
-
-            var encrypted = await downloadResponse.Content.ReadAsByteArrayAsync(cancellationToken);
-            var key = GetKey();
-            byte[] plain;
-            try { plain = DecryptPayload(encrypted, key); }
-            finally { CryptographicOperations.ZeroMemory(key); }
-
-            var output = Path.Combine(Root, "Backups", "CashierGold_R2_Latest.zip");
-            var temp = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-            try
-            {
-                await File.WriteAllBytesAsync(temp, plain, cancellationToken);
-                using (var archive = ZipFile.OpenRead(temp))
-                    if (archive.GetEntry("cashier.db") is null)
-                        throw new InvalidDataException("الملف الذي تم فك تشفيره ليس نسخة Cashier Gold صالحة.");
-                var counts = BackupContent.CountsFromZip(temp);
-                if (!counts.HasBusinessData)
-                    throw new InvalidDataException("نسخة R2 لا تحتوي على بيانات محل فعلية؛ لم يتم اعتمادها للاستعادة.");
-                File.Move(temp, output, true);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(plain);
-                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
-            }
-            Log("تم تنزيل نسخة R2 وفك تشفيرها والتحقق من ملف SQLite");
-            return output;
+            using var listRequest = CreateRequest(HttpMethod.Get, "/api/backup/list", settings);
+            using var listResponse = await Http.SendAsync(listRequest, cancellationToken);
+            var listBody = await listResponse.Content.ReadAsStringAsync(cancellationToken);
+            if (!listResponse.IsSuccessStatusCode)
+                throw new InvalidOperationException(ReadServerError(listBody, "تعذر قراءة قائمة نسخ R2."));
+            using var listDoc = JsonDocument.Parse(listBody);
+            if (!listDoc.RootElement.TryGetProperty("backups", out var backups) || backups.ValueKind != JsonValueKind.Array || backups.GetArrayLength() <= position)
+                throw new InvalidOperationException(position == 0 ? "لا توجد نسخة R2 متاحة لهذا الفرع." : "لا توجد نسخة سابقة محفوظة لهذا الفرع.");
+            var id = backups[position].TryGetProperty("id", out var idNode) ? idNode.GetString() : null;
+            if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException("معرف نسخة R2 غير صالح.");
+            return await DownloadByIdAsync(settings, id, position == 0 ? "Latest" : "Previous", cancellationToken);
         }
         finally { Gate.Release(); }
+    }
+
+    private static async Task<string> DownloadByIdAsync(SyncSettings settings, string id, string suffix, CancellationToken cancellationToken)
+    {
+        using var downloadRequest = CreateRequest(HttpMethod.Get, "/api/backup/download/" + Uri.EscapeDataString(id), settings);
+        using var downloadResponse = await Http.SendAsync(downloadRequest, cancellationToken);
+        if (!downloadResponse.IsSuccessStatusCode)
+        {
+            var errorBody = await downloadResponse.Content.ReadAsStringAsync(cancellationToken);
+            throw new InvalidOperationException(ReadServerError(errorBody, "تعذر تنزيل النسخة من R2."));
+        }
+
+        var encrypted = await downloadResponse.Content.ReadAsByteArrayAsync(cancellationToken);
+        var key = GetKey();
+        byte[] plain;
+        try { plain = DecryptPayload(encrypted, key); }
+        finally { CryptographicOperations.ZeroMemory(key); }
+
+        var output = Path.Combine(Root, "Backups", $"CashierGold_R2_{suffix}.zip");
+        var temp = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        try
+        {
+            await File.WriteAllBytesAsync(temp, plain, cancellationToken);
+            using (var archive = ZipFile.OpenRead(temp))
+                if (archive.GetEntry("cashier.db") is null)
+                    throw new InvalidDataException("الملف الذي تم فك تشفيره ليس نسخة Cashier Gold صالحة.");
+            var counts = BackupContent.CountsFromZip(temp);
+            if (!counts.HasBusinessData)
+                throw new InvalidDataException("نسخة R2 لا تحتوي على بيانات محل فعلية؛ لم يتم اعتمادها للاستعادة.");
+            File.Move(temp, output, true);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+        }
+        Log($"تم تنزيل نسخة R2 ({suffix}) وفك تشفيرها والتحقق من ملف SQLite");
+        return output;
     }
 
     private static async Task UploadAsync(string archivePath, CancellationToken cancellationToken)

@@ -196,25 +196,38 @@ public partial class BackupPage : Page
     }
 
     private async void RestoreCloud_Click(object sender, RoutedEventArgs e)
+        => await RestoreCloudBackupAsync(previous: false);
+
+    private async void RestorePreviousCloud_Click(object sender, RoutedEventArgs e)
+        => await RestoreCloudBackupAsync(previous: true);
+
+    private async Task RestoreCloudBackupAsync(bool previous)
     {
+        var operation = previous ? "استعادة النسخة السابقة من Cloudflare R2" : "استعادة أحدث نسخة من Cloudflare R2";
         try
         {
             RequireAuthorization();
-            if (LanguageManager.Box(LanguageManager.IsArabic ? "سيتم تنزيل أحدث نسخة سحابية واستبدال البيانات الحالية. سيتم حفظ نسخة أمان أولاً. هل تريد المتابعة؟" : "The latest cloud backup will replace current data after a safety backup is created. Continue?", "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            var prompt = previous
+                ? (LanguageManager.IsArabic ? "سيتم تنزيل النسخة السحابية السابقة واستبدال البيانات الحالية. سيتم حفظ نسخة أمان أولاً. هل تريد المتابعة؟" : "The previous cloud backup will replace current data after a safety backup is created. Continue?")
+                : (LanguageManager.IsArabic ? "سيتم تنزيل أحدث نسخة سحابية واستبدال البيانات الحالية. سيتم حفظ نسخة أمان أولاً. هل تريد المتابعة؟" : "The latest cloud backup will replace current data after a safety backup is created. Continue?");
+            if (LanguageManager.Box(prompt, "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             RestoreCloudButton.IsEnabled = false;
+            RestorePreviousCloudButton.IsEnabled = false;
             CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تنزيل النسخة السحابية وفك تشفيرها..." : "Downloading and decrypting cloud backup...";
-            var file = await CloudBackupUploader.DownloadLatestAsync();
-            if (RestoreArchive(file)) LogActivity("استعادة من Cloudflare R2", "نجاح", "تم تنزيل النسخة والتحقق منها واستعادتها");
-            else LogActivity("استعادة من Cloudflare R2", "ملغاة", "لم يتم استبدال البيانات");
+            var file = previous
+                ? await CloudBackupUploader.DownloadPreviousAsync()
+                : await CloudBackupUploader.DownloadLatestAsync();
+            if (RestoreArchive(file)) LogActivity(operation, "نجاح", "تم تنزيل النسخة والتحقق منها واستعادتها");
+            else LogActivity(operation, "ملغاة", "لم يتم استبدال البيانات");
             LoadActivity();
         }
         catch (Exception ex)
         {
-            LogActivity("استعادة من Cloudflare R2", "فشل", ex.Message);
+            LogActivity(operation, "فشل", ex.Message);
             LanguageManager.Box((LanguageManager.IsArabic ? "فشلت الاستعادة السحابية: " : "Cloud restore failed: ") + ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error);
             LoadActivity();
         }
-        finally { RestoreCloudButton.IsEnabled = true; RefreshStatus(); }
+        finally { RestoreCloudButton.IsEnabled = true; RestorePreviousCloudButton.IsEnabled = true; RefreshStatus(); }
     }
 
     private bool RestoreArchive(string backupFile)
