@@ -394,7 +394,7 @@ async function handlePush(req, env, auth) {
     // so two companies cannot suppress one another by reusing a client-supplied event ID.
     const companyPrefix = auth.companyCode + ":";
     const storedEventId = rawEventId.toUpperCase().startsWith(companyPrefix.toUpperCase())
-      ? rawEventId
+      ? companyPrefix + rawEventId.slice(companyPrefix.length)
       : companyPrefix + rawEventId;
     if (auth.viaUserToken) {
       const eventType = String(type).trim();
