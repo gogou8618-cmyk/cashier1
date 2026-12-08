@@ -192,6 +192,11 @@ const MANAGER_AND_ABOVE_ROLES = new Set(["owner", "admin", "manager"]);
 const CASHIER_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
 const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
 
+function isAllowedMobileWriteOperation(type, operation) {
+  if (type === "Shift") return operation === "Start" || operation === "Close";
+  return operation === (type === "Product" ? "Upsert" : "Create");
+}
+
 function normalizeUserRole(raw) {
   const r = String(raw || "").trim().toLowerCase();
   return r === "employee" ? "cashier" : r;
@@ -399,10 +404,9 @@ async function handlePush(req, env, auth) {
     if (auth.viaUserToken) {
       const eventType = String(type).trim();
       const eventOperation = String(op).trim();
-      const allowedOperations = eventType === "Shift" ? ["Start", "Close"] : [eventType === "Product" ? "Upsert" : "Create"];
       if (!MOBILE_WRITE_TYPES.has(eventType) ||
           (auth.userRole === "cashier" && !CASHIER_WRITE_TYPES.has(eventType)) ||
-          !allowedOperations.includes(eventOperation)) {
+          !isAllowedMobileWriteOperation(eventType, eventOperation)) {
         rejected.push({ eventId, reason: "نوع العملية أو الصلاحية غير مسموح بها لهذا الحساب" });
         await log(env, auth.assignedBranch || String(branch), "push", eventType, 1, "blocked", "رفض نوع عملية غير مسموح عبر مزامنة المستخدم", auth.companyCode);
         continue;
@@ -814,7 +818,7 @@ async function handleMobileOperations(req, url, env, auth) {
   if (isCashier && !CASHIER_WRITE_TYPES.has(type)) {
     return { status: 403, body: { error: "هذه العملية غير متاحة لصلاحية الكاشير" } };
   }
-  if ((type === "Shift" && !["Start", "Close"].includes(operation)) || (type !== "Shift" && operation !== (type === "Product" ? "Upsert" : "Create")))
+  if (!isAllowedMobileWriteOperation(type, operation))
     return { status: 400, body: { error: "نوع الحدث غير صالح" } };
   if (!b.payload || typeof b.payload !== "object" || Array.isArray(b.payload)) return { status: 400, body: { error: "بيانات العملية غير صالحة" } };
   if (type === "Product") {
