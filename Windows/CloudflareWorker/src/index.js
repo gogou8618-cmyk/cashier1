@@ -1147,14 +1147,19 @@ async function handleAdmin(req, url, env, auth) {
         invoiceCount: Number(brSales?.invoiceCount || 0)
       });
     }
-    const u = await env.DB.prepare("SELECT requests,bytes_in,bytes_out,errors FROM usage_daily_by_company WHERE company_code=? AND day=?").bind(auth.companyCode, today).first() || { requests: 0, bytes_in: 0, bytes_out: 0, errors: 0 };
-    const um = await env.DB.prepare("SELECT COALESCE(SUM(requests),0) r,COALESCE(SUM(bytes_in),0) i,COALESCE(SUM(bytes_out),0) o FROM usage_daily_by_company WHERE company_code=? AND day LIKE ?").bind(auth.companyCode, month + "%").first();
-    const tot = await env.DB.prepare("SELECT COUNT(*) c FROM events WHERE company=?").bind(auth.companyCode).first();
-    const pend = isOwnerActor ? await env.DB.prepare("SELECT COUNT(*) c FROM price_changes WHERE company_code=? AND status='pending'").bind(auth.companyCode).first() : { c: 0 };
     const lastAny = list.map(b => b.last_sync_ok).filter(Boolean).sort().pop() || null;
-    return { status: 200, body: { service: "ok", time: now(), companyCode: auth.companyCode, companyName: comp?.name || auth.companyCode, branches: list, connected: list.filter(b => b.online).length, disconnected: list.filter(b => !b.online).length, lastGeneralSync: lastAny,
-      usage: { today: { requests: u.requests, bytesIn: u.bytes_in, bytesOut: u.bytes_out, errors: u.errors }, month: { requests: um.r, bytesIn: um.i, bytesOut: um.o }, totalEvents: tot.c, pendingPriceApprovals: pend.c },
-      limits: LIMITS } };
+    const body = { service: "ok", time: now(), companyCode: auth.companyCode, companyName: comp?.name || auth.companyCode, branches: list, connected: list.filter(b => b.online).length, disconnected: list.filter(b => !b.online).length, lastGeneralSync: lastAny };
+    // Manager accounts are restricted to one branch. Do not leak company-wide usage,
+    // event totals, or limits through the status endpoint.
+    if (!restricted) {
+      const u = await env.DB.prepare("SELECT requests,bytes_in,bytes_out,errors FROM usage_daily_by_company WHERE company_code=? AND day=?").bind(auth.companyCode, today).first() || { requests: 0, bytes_in: 0, bytes_out: 0, errors: 0 };
+      const um = await env.DB.prepare("SELECT COALESCE(SUM(requests),0) r,COALESCE(SUM(bytes_in),0) i,COALESCE(SUM(bytes_out),0) o FROM usage_daily_by_company WHERE company_code=? AND day LIKE ?").bind(auth.companyCode, month + "%").first();
+      const tot = await env.DB.prepare("SELECT COUNT(*) c FROM events WHERE company=?").bind(auth.companyCode).first();
+      const pend = isOwnerActor ? await env.DB.prepare("SELECT COUNT(*) c FROM price_changes WHERE company_code=? AND status='pending'").bind(auth.companyCode).first() : { c: 0 };
+      body.usage = { today: { requests: u.requests, bytesIn: u.bytes_in, bytesOut: u.bytes_out, errors: u.errors }, month: { requests: um.r, bytesIn: um.i, bytesOut: um.o }, totalEvents: tot.c, pendingPriceApprovals: pend.c };
+      body.limits = LIMITS;
+    }
+    return { status: 200, body };
   }
 
   if (path === "/api/admin/branches" && m === "POST") {
@@ -1207,9 +1212,11 @@ async function handleAdmin(req, url, env, auth) {
     if (username.toLowerCase() === "gold") return { status: 403, body: { error: "حساب مدير النظام gold محمي" } };
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { status: 404, body: { error: "الشركة غير موجودة أو موقوفة" } };
-    if (rawBranch && !(rawBranch === "MAIN" && companyCode === "MAIN")) {
-      const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(rawBranch, companyCode).first();
-      if (!br) return { status: 400, body: { error: "الفرع المحدد غير مسجل داخل الشركة" } };
+    if (rawBranch) {
+      const br = await env.DB.prepare("SELECT active FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(rawBranch, companyCode).first();
+      const implicitMain = rawBranch === "MAIN" && companyCode === "MAIN" && !br;
+      if ((!br && !implicitMain) || (br && !br.active))
+        return { status: 400, body: { error: "الفرع المحدد غير مسجل أو موقوف داخل الشركة" } };
     }
     if (await env.DB.prepare("SELECT 1 x FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, companyCode).first()) {
       return { status: 409, body: { error: "اسم المستخدم موجود بالفعل في الشركة" } };
@@ -1312,9 +1319,11 @@ async function handleAdmin(req, url, env, auth) {
         nextBranchCode = null;
       } else if (typeof b.branchCode === "string") {
         const bcUpper = b.branchCode.trim().toUpperCase();
-        if (bcUpper && !(bcUpper === "MAIN" && auth.companyCode === "MAIN")) {
-          const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(bcUpper, auth.companyCode).first();
-          if (!br) return { status: 400, body: { error: "الفرع المحدد غير مسجل داخل الشركة" } };
+        if (bcUpper) {
+          const br = await env.DB.prepare("SELECT active FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(bcUpper, auth.companyCode).first();
+          const implicitMain = bcUpper === "MAIN" && auth.companyCode === "MAIN" && !br;
+          if ((!br && !implicitMain) || (br && !br.active))
+            return { status: 400, body: { error: "الفرع المحدد غير مسجل أو موقوف داخل الشركة" } };
         }
         nextBranchCode = bcUpper || null;
       }
