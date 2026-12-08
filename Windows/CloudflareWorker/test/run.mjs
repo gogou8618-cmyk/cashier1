@@ -108,11 +108,11 @@ ok((await call("POST", "/api/admin/users/upsert", "owner-secret", { companyCode:
 const acmeLogin = await call("POST", "/api/auth/login", "", { username: "acme-owner", password, companyCode: "ACME" });
 ok(acmeLogin.s === 200 && acmeLogin.j.companyCode === "ACME", "تسجيل الدخول مع نطاق الشركة وإصدار توكن محدود بها");
 const acmeAccess = acmeLogin.j.accessToken;
-const ownerBranchForbidden = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
-ok(ownerBranchForbidden.status === 403, "إدارة الفروع تقتصر على مدير النظام (Admin) ولا تتاح لصاحب الشركة (Owner)");
-const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
+const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
 const acmeBranch = await acmeBranchResponse.json();
-ok(acmeBranchResponse.status === 200, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
+ok(acmeBranchResponse.status === 200 && !!acmeBranch.key, "صاحب الشركة ينشئ فرعًا داخل شركته فقط");
+const acmeSecondBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC2", name: "فرع مركزي" }) }), env);
+ok(acmeSecondBranchResponse.status === 200, "مفتاح الإدارة المركزي ينشئ فرعًا داخل الشركة المحددة");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
 ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 1 && acmeStatus.branches[0].code === "AC1", "حصر لوحة إدارة الفروع في الشركة المصادق عليها");
@@ -216,10 +216,18 @@ const hdrUpsert = await (await worker.fetch(new Request("https://x/api/admin/use
 ok(hdrUpsert.ok === true, "مزامنة مالك عبر ترويسة X-CashierGold-Company مع بصمة 100000");
 const hdrLogin = await call("POST", "/api/auth/login", "", { username: "acmehdrowner", password, companyCode: "ACME" });
 ok(hdrLogin.s === 200 && hdrLogin.j.companyCode === "ACME", "دخول مالك متزامن عبر ترويسة الشركة وبصمة 100000");
+const ownerAdminEscalation = await worker.fetch(new Request("https://x/api/admin/users/upsert", { method: "POST", headers: { Authorization: `Bearer ${firstAccess}`, "content-type": "application/json" }, body: JSON.stringify({ username: "forbidden-admin", passwordHash: hash100k, role: "Admin", active: true }) }), env);
+ok(ownerAdminEscalation.status === 403, "منع صاحب الشركة من إنشاء أو ترقية حساب Admin");
+const invalidBranchUser = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "invalid-branch-user", passwordHash: hash100k, role: "Manager", branchCode: "NO-SUCH-BRANCH", active: true });
+ok(invalidBranchUser.s === 400, "رفض ربط المستخدم بفرع غير موجود");
 const mgrUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "DesktopMgr", passwordHash: hash100k, role: "Manager", displayName: "Mgr", branchCode: "BR1", active: true });
 ok(mgrUpsert.s === 200 && mgrUpsert.j.branchCode === "BR1", "مزامنة حساب Manager مع حفظ الفرع المعيّن له");
 const mgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
 ok(mgrLogin.s === 200 && mgrLogin.j.role === "Manager" && mgrLogin.j.branchCode === "BR1", "دخول Manager يعيد الدور والفرع المعيّن");
+const inactiveBranchCheck = await env.DB.prepare("UPDATE branches SET active=0 WHERE code='BR1' AND company_code='MAIN'").run();
+const inactivePull = await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=BR1", { headers: { Authorization: `Bearer ${firstAccess}` } }), env);
+ok(inactivePull.status === 403, "منع سحب البيانات من فرع موقوف حتى باستخدام جلسة Owner");
+await env.DB.prepare("UPDATE branches SET active=1 WHERE code='BR1' AND company_code='MAIN'").run();
 const mgrWhoami = await (await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env)).json();
 ok(mgrWhoami.role === "manager" && mgrWhoami.userRole === "manager" && mgrWhoami.branchCode === "BR1", "/api/whoami يعيد الدور الفعلي والفرع المعيّن");
 
@@ -286,6 +294,13 @@ ok((await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode
 // Cashier assigned to BR1 gets ONLY minimal branch directory from /api/admin/status (no sales/usage/pendingPriceApprovals)
 ok((await call("POST", "/api/admin/users", "owner-secret", { username: "cashier-br1", password: "Cashier-Pass-123!", role: "Cashier", branchCode: "BR1" })).s === 201, "إنشاء كاشير معيّن لفرع BR1");
 const br1CashierLogin = await call("POST", "/api/auth/login", "", { username: "cashier-br1", password: "Cashier-Pass-123!" });
+const cashierForbiddenPush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("CASHIER-STOCK-ADJUST-1", "BR1", "StockAdjustment", "Create", { delta: 5 })])
+}), env);
+const cashierForbiddenPushJson = await cashierForbiddenPush.json();
+ok(cashierForbiddenPush.status === 200 && cashierForbiddenPushJson.rejected.length === 1, "منع الكاشير من إرسال نوع عملية خارج قائمة صلاحياته عبر sync push");
 const br1CashierStatusRes = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}` } }), env);
 const br1CashierStatus = await br1CashierStatusRes.json();
 ok(
