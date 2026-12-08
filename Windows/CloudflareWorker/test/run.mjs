@@ -216,7 +216,7 @@ const hdrUpsert = await (await worker.fetch(new Request("https://x/api/admin/use
 ok(hdrUpsert.ok === true, "مزامنة مالك عبر ترويسة X-CashierGold-Company مع بصمة 100000");
 const hdrLogin = await call("POST", "/api/auth/login", "", { username: "acmehdrowner", password, companyCode: "ACME" });
 ok(hdrLogin.s === 200 && hdrLogin.j.companyCode === "ACME", "دخول مالك متزامن عبر ترويسة الشركة وبصمة 100000");
-const ownerAdminEscalation = await worker.fetch(new Request("https://x/api/admin/users/upsert", { method: "POST", headers: { Authorization: `Bearer ${firstAccess}`, "content-type": "application/json" }, body: JSON.stringify({ username: "forbidden-admin", passwordHash: hash100k, role: "Admin", active: true }) }), env);
+const ownerAdminEscalation = await worker.fetch(new Request("https://x/api/admin/users/upsert", { method: "POST", headers: { Authorization: `Bearer ${hdrLogin.j.accessToken}`, "content-type": "application/json" }, body: JSON.stringify({ username: "forbidden-admin", passwordHash: hash100k, role: "Admin", active: true }) }), env);
 ok(ownerAdminEscalation.status === 403, "منع صاحب الشركة من إنشاء أو ترقية حساب Admin");
 const invalidBranchUser = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "invalid-branch-user", passwordHash: hash100k, role: "Manager", branchCode: "NO-SUCH-BRANCH", active: true });
 ok(invalidBranchUser.s === 400, "رفض ربط المستخدم بفرع غير موجود");
