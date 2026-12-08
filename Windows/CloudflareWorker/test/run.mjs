@@ -157,6 +157,18 @@ r = await call("PATCH", "/api/admin/users/gold", "owner-secret", { active: false
 ok(r.s === 403 && (await env.DB.prepare("SELECT active FROM owner_users WHERE username='gold'").first()).active === 1, "رفض تعطيل حساب gold من واجهة الإدارة");
 r = await call("POST", "/api/admin/users", "owner-secret", { username: "mobile-created", password: "a-strong-test-password", role: "Owner", displayName: "Mobile Created" });
 ok(r.s === 201 && r.j.username === "mobile-created" && !Object.hasOwn(r.j, "passwordHash"), "إنشاء مستخدم بكلمة مرور مشفرة على الخادم دون إرجاع الهاش");
+
+// حساب "Admin" حقيقي (أُنشئ عبر مفتاح الإدارة المركزي) لا يملك مع ذلك صلاحية إنشاء فرع جديد؛
+// إنشاء الفروع محصور بالاتصال بمفتاح الإدارة المركزي نفسه (اتصال حساب gold) فقط.
+r = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "real-admin-account", passwordHash, role: "Admin", displayName: "Real Admin", active: true });
+ok(r.s === 200, "إنشاء حساب Admin حقيقي بمفتاح الإدارة المركزي");
+const realAdminLoginRes = await call("POST", "/api/auth/login", "", { username: "real-admin-account", password });
+ok(realAdminLoginRes.s === 200 && !!realAdminLoginRes.j.accessToken, "تسجيل دخول حساب Admin الحقيقي");
+const realAdminAccess = realAdminLoginRes.j.accessToken;
+const realAdminBranchAttempt = await worker.fetch(new Request("https://x/api/admin/branches", {
+  method: "POST", headers: { Authorization: `Bearer ${realAdminAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "ADMBR", name: "فرع عبر حساب أدمن" })
+}), env);
+ok(realAdminBranchAttempt.status === 403, "منع حساب Admin الحقيقي (غير gold) من إنشاء فرع جديد؛ الإنشاء لحساب gold فقط");
 const createdLogin = await call("POST", "/api/auth/login", "", { username: "mobile-created", password: "a-strong-test-password" });
 ok(createdLogin.s === 200, "كلمة المرور المنشأة متوافقة مع تسجيل الدخول PBKDF2");
 r = await call("POST", "/api/auth/login", "", { username: "mobile-owner", password });
