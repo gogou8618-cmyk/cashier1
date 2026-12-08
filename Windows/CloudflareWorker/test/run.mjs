@@ -141,7 +141,7 @@ const r2Rows = await env.DB.prepare("SELECT id,payload FROM cloud_backups WHERE 
 ok(r2Rows.results.length === 2 && r2Objects.size >= 2, "الاحتفاظ بآخر نسختين R2 لكل فرع");
 const latestR2 = await worker.fetch(new Request("https://x/api/backup/latest", { headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" } }), env);
 const latestR2Json = await latestR2.json();
-ok(latestR2.status === 200 && latestR2Json.id === r2Rows.results[0].id, "عرض أحدث نسخة R2 للفرع نفسه");
+ok(latestR2.status === 200 && latestR2Json.id === r2Rows.results[0].id, "عرض أحدث نسخة R2 للفرع نفسه " + JSON.stringify({ status: latestR2.status, body: latestR2Json, expected: r2Rows.results[0]?.id, rows: r2Rows.results.length }));
 const r2Download = await worker.fetch(new Request("https://x/api/backup/download/" + latestR2Json.id, { headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" } }), env);
 const downloadedR2 = new Uint8Array(await r2Download.arrayBuffer());
 ok(r2Download.status === 200 && downloadedR2.length === 40 && downloadedR2[0] === 67 && downloadedR2[1] === 71, "تنزيل ملف R2 المشفر كما رُفع دون تغييره " + JSON.stringify({ status: r2Download.status, length: downloadedR2.length, first: downloadedR2[0], second: downloadedR2[1] }));
