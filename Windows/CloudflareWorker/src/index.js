@@ -1275,6 +1275,9 @@ async function handleAdmin(req, url, env, auth) {
   }
 
   if (path === "/api/admin/branches" && m === "POST") {
+    // Creating a branch is reserved for the system administrator/master key.
+    // Company Owners may view/manage their company, but cannot provision branches.
+    if (!isAdminActor) return { status: 403, body: { error: "إنشاء الفروع متاح لمدير النظام فقط" } };
     const b = await req.json().catch(() => ({})); const code = String(b.code || "").trim().toUpperCase(), name = String(b.name || "").trim();
     if (!/^[A-Z0-9_-]{2,20}$/.test(code) || !name) return { status: 400, body: { error: "كود الفرع (حروف/أرقام) واسم الفرع مطلوبان" } };
     if (await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(code, auth.companyCode).first()) {
