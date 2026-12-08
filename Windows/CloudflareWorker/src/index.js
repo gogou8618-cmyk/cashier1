@@ -1146,6 +1146,20 @@ async function handleR2BackupUpload(req, env, auth) {
   return { status: 201, body: { ok: true, id, branchCode, encrypted: true, storage: "r2", sizeBytes: bytes.byteLength, createdAt: now() } };
 }
 
+
+async function handleR2BackupList(req, env, auth) {
+  if (!env.BACKUP_BUCKET) return { status: 503, body: { error: "تخزين Cloudflare R2 غير مربوط على الخادم" } };
+  if (!r2BackupAccess(auth)) return { status: 403, body: { error: "عرض النسخ السحابية غير متاح لهذه الصلاحية" } };
+  const branchCode = await resolveR2BackupBranch(req, env, auth);
+  if (!branchCode) return { status: 403, body: { error: "الفرع المحدد غير نشط أو لا يتبع هذه الشركة" } };
+  const rs = await env.DB.prepare("SELECT id,branch_code,label,size_bytes,created_at FROM cloud_backups WHERE company_code=? AND kind='r2-archive' AND branch_code=?").bind(auth.companyCode, branchCode).all();
+  const backups = (rs.results || [])
+    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(b.id || "").localeCompare(String(a.id || "")))
+    .slice(0, 2)
+    .map(row => ({ id: row.id, branchCode: row.branch_code, label: row.label, sizeBytes: Number(row.size_bytes || 0), createdAt: row.created_at, encrypted: true }));
+  return { status: 200, body: { backups } };
+}
+
 async function handleR2BackupLatest(req, env, auth) {
   if (!env.BACKUP_BUCKET) return { status: 503, body: { error: "تخزين Cloudflare R2 غير مربوط على الخادم" } };
   if (!r2BackupAccess(auth)) return { status: 403, body: { error: "عرض النسخ السحابية غير متاح لهذه الصلاحية" } };
@@ -1794,6 +1808,9 @@ export default {
           requestCompany = auth.companyCode || "MAIN";
           if (url.pathname === "/api/backup/upload" && req.method === "POST") {
             const r = await handleR2BackupUpload(req, env, auth);
+            res = json(r.body, r.status);
+          } else if (url.pathname === "/api/backup/list" && req.method === "GET") {
+            const r = await handleR2BackupList(req, env, auth);
             res = json(r.body, r.status);
           } else if (url.pathname === "/api/backup/latest" && req.method === "GET") {
             const r = await handleR2BackupLatest(req, env, auth);
