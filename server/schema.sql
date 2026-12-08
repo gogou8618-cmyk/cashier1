@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS cloud_backups (
   size_bytes INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL,
   created_by TEXT, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_cloud_backups_company ON cloud_backups(company_code, kind, created_at);
+CREATE INDEX IF NOT EXISTS ix_cloud_backups_branch_kind_created ON cloud_backups(company_code, branch_code, kind, created_at DESC);
 CREATE TABLE IF NOT EXISTS backup_activity (
   id INTEGER PRIMARY KEY AUTOINCREMENT, company_code TEXT NOT NULL,
   op TEXT NOT NULL, status TEXT NOT NULL, user_name TEXT, details TEXT, created_at TEXT NOT NULL);

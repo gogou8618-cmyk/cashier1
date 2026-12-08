@@ -12,7 +12,8 @@ function getInitialServerUrl(): string {
   const saved = localStorage.getItem('cg_server_url');
   const isStaleAiStudio = saved ? /^https:\/\/ais-(dev|pre)-/i.test(saved) : false;
   if (Capacitor.isNativePlatform()) {
-    return saved && !isStaleAiStudio ? saved : DEFAULT_PUBLIC_SERVER;
+    const secureSavedUrl = saved?.trim().startsWith('https://') ?? false;
+    return saved && secureSavedUrl && !isStaleAiStudio ? saved : DEFAULT_PUBLIC_SERVER;
   }
   if (saved && (!isStaleAiStudio || saved === window.location.origin)) {
     return saved;

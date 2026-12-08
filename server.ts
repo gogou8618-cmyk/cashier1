@@ -113,13 +113,13 @@ function isPrivateIpAddress(ip: string): boolean {
 }
 
 async function assertSafeRemoteUrl(target: URL): Promise<string | null> {
-  if (target.protocol !== 'https:' && target.protocol !== 'http:') {
-    return 'بروتوكول غير مدعوم';
+  if (target.protocol !== 'https:') {
+    return 'يُسمح بالاتصال الآمن HTTPS فقط عبر البروكسي';
   }
   if (target.username || target.password) {
     return 'بيانات الاعتماد داخل الرابط غير مسموحة';
   }
-  const host = target.hostname.toLowerCase();
+  const host = target.hostname.toLowerCase().replace(/\.$/, '');
   if (
     host === 'localhost' ||
     host === '0.0.0.0' ||
@@ -128,15 +128,17 @@ async function assertSafeRemoteUrl(target: URL): Promise<string | null> {
   ) {
     return 'العنوان غير مسموح عبر البروكسي';
   }
-  if (ALLOWED_PROXY_HOSTS.size > 0 && !ALLOWED_PROXY_HOSTS.has(host)) {
-    return 'النطاق غير مدرج ضمن قائمة الخوادم المسموح بها';
+  if (ALLOWED_PROXY_HOSTS.size === 0 || !ALLOWED_PROXY_HOSTS.has(host)) {
+    return 'النطاق غير مدرج ضمن قائمة ALLOWED_PROXY_HOSTS المسموح بها';
+  }
+  if (net.isIP(host) || (target.port && target.port !== '443')) {
+    return 'يُسمح فقط بأسماء النطاقات على منفذ HTTPS الافتراضي';
+  }
+  if (target.hash) {
+    return 'الرابط لا يجوز أن يحتوي على fragment';
   }
   if (target.pathname !== '/health' && !target.pathname.startsWith('/api/')) {
     return 'المسار غير مسموح';
-  }
-  if (net.isIP(host)) {
-    if (isPrivateIpAddress(host)) return 'العنوان الداخلي غير مسموح عبر البروكسي';
-    return null;
   }
   try {
     const records = await dns.lookup(host, { all: true });

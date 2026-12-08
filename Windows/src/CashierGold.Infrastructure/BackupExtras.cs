@@ -64,9 +64,8 @@ public static class BackupExtras
         }
         catch
         {
-            // في حالة فشل التحليل، انسخ الملف كما هو حتى لا تفشل النسخة الاحتياطية كاملة
-            if (!archive.Entries.Any(e => e.FullName == "settings.json"))
-                archive.CreateEntryFromFile(path, "settings.json", CompressionLevel.Optimal);
+            // Never copy an unparsed settings file: it may contain the live SyncKey.
+            // Omitting this optional file is safer than leaking credentials into a plaintext backup.
         }
     }
 
