@@ -1764,14 +1764,14 @@ async function handleAdmin(req, url, env, auth) {
 
 
 async function runScheduledCloudBackups(env) {
-  await ensureWorkerSchema(env);
-  if (!env.BACKUP_BUCKET) throw new Error("BACKUP_BUCKET غير مربوط؛ تم إيقاف النسخ المجدول حتى لا تُحفظ النسخ في مخزن بديل دون علم المستخدم");
+  // Cron never applies schema migrations. Apply the reviewed D1 migrations before deployment.
   const companies = await env.DB.prepare("SELECT code FROM companies WHERE active=1 ORDER BY code").all();
   const results = [];
   for (const company of companies.results || []) {
     const companyCode = String(company.code || "").trim().toUpperCase();
     if (!companyCode) continue;
     try {
+      if (!env.BACKUP_BUCKET || !env.BACKUP_KEY) throw new Error("يلزم ربط BACKUP_BUCKET وضبط BACKUP_KEY قبل تشغيل النسخ المجدول");
       const snapshot = await buildCompanyBackupSnapshot(env, companyCode);
       const stored = await storeBackupArtifact(env, companyCode, "ALL", "Scheduled every 15 minutes", snapshot);
       await pruneOldCloudBackups(env, companyCode, "ALL", 2);
