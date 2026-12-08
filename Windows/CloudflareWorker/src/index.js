@@ -992,6 +992,7 @@ async function buildCompanyBackupSnapshot(env, companyCode) {
   const branchesRes = await env.DB.prepare("SELECT code,company_code,name,active,created_at,last_seen,last_sync_ok,last_error FROM branches WHERE company_code=? ORDER BY code").bind(companyCode).all();
   const usersRes = await env.DB.prepare("SELECT username,company_code,role,display_name,branch_code,active,updated_at FROM owner_users WHERE company_code=? ORDER BY username").bind(companyCode).all();
   const pricesRes = await env.DB.prepare("SELECT barcode,price,updated_at,decided_by FROM product_prices_by_company WHERE company_code=? ORDER BY barcode").bind(companyCode).all();
+  const priceChangesRes = await env.DB.prepare("SELECT pc.barcode,pc.name,pc.old_price,pc.new_price,pc.branch_code,pc.status,pc.created_at,pc.decided_at,pc.decided_by,e.event_id FROM price_changes pc LEFT JOIN events e ON e.id=pc.event_row WHERE pc.company_code=? ORDER BY pc.id").bind(companyCode).all();
   const events = [];
   let afterId = 0;
   while (true) {
@@ -1009,10 +1010,12 @@ async function buildCompanyBackupSnapshot(env, companyCode) {
     schemaVersion: 2,
     exportedAt: now(),
     companyCode,
+    company: company || { code: companyCode, name: companyCode, active: 1 },
     companyName: company?.name || companyCode,
     branches: (branchesRes.results || []).map(b => ({ ...b, active: !!b.active })),
     users: (usersRes.results || []).map(u => ({ ...u, active: !!u.active })),
     productPrices: pricesRes.results || [],
+    priceChanges: priceChangesRes.results || [],
     eventsCount: events.length,
     events
   };
@@ -1558,7 +1561,7 @@ async function handleAdmin(req, url, env, auth) {
       return { status: 400, body: { error: "الملف لا يحتوي على بيانات الفروع والأحداث" } };
     }
 
-    // Create mandatory safety backup before applying restore
+    // Create and verify a mandatory safety snapshot before applying any destructive restore statement.
     const preRestore = await buildCompanyBackupSnapshot(env, auth.companyCode);
     const safetyId = `safety_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     await storeBackupArtifact(env, {
@@ -1567,7 +1570,9 @@ async function handleAdmin(req, url, env, auth) {
       snapshotText: JSON.stringify(preRestore), encrypted: true, createdBy: auth.username || "owner"
     });
 
-    let restoredBranches = 0, restoredPrices = 0, restoredEvents = 0;
+    let restoredBranches = 0, restoredPrices = 0, restoredEvents = 0, restoredUsers = 0;
+    let usersNeedPasswordReset = 0, restoredPriceChanges = 0, restoredReturnBalances = 0;
+    const restoredBranchKeys = [];
     const restoreStmts = [
       env.DB.prepare("DELETE FROM price_changes WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM mobile_return_balances WHERE company_code=?").bind(auth.companyCode),
@@ -1575,23 +1580,99 @@ async function handleAdmin(req, url, env, auth) {
       env.DB.prepare("DELETE FROM events WHERE company=?").bind(auth.companyCode)
     ];
 
+    const companyName = String(snapshot.company?.name || snapshot.companyName || "").trim();
+    if (companyName) {
+      restoreStmts.push(env.DB.prepare("UPDATE companies SET name=? WHERE code=?").bind(companyName.slice(0, 120), auth.companyCode));
+    }
+
+    const snapshotBranchCodes = new Set();
     for (const br of snapshot.branches) {
       const code = String(br?.code || "").trim().toUpperCase();
       const name = String(br?.name || "").trim();
       if (!/^[A-Z0-9_-]{2,20}$/.test(code) || !name) continue;
+      snapshotBranchCodes.add(code);
       const existingBr = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(code, auth.companyCode).first();
       if (existingBr) {
+        // Keep the current key_hash: restoring business data must not silently break paired devices.
         restoreStmts.push(
-          env.DB.prepare("UPDATE branches SET name=?,active=?,last_seen=COALESCE(?,last_seen),last_sync_ok=COALESCE(?,last_sync_ok) WHERE code=? AND company_code=?")
-            .bind(name, br.active === false ? 0 : 1, br.last_seen || null, br.last_sync_ok || null, existingBr.code, auth.companyCode)
+          env.DB.prepare("UPDATE branches SET name=?,active=?,last_seen=?,last_sync_ok=?,last_error=? WHERE code=? AND company_code=?")
+            .bind(name, br.active === false ? 0 : 1, br.last_seen || null, br.last_sync_ok || null, br.last_error || null, existingBr.code, auth.companyCode)
         );
       } else {
+        const newBranchKey = newKey();
+        restoredBranchKeys.push({ code, key: newBranchKey });
         restoreStmts.push(
-          env.DB.prepare("INSERT OR IGNORE INTO branches(code,company_code,name,key_hash,active,created_at,last_seen,last_sync_ok,last_error) VALUES(?,?,?,?,?,?,?,?,?)")
-            .bind(code, auth.companyCode, name, await sha256(newKey()), br.active === false ? 0 : 1, br.created_at || now(), br.last_seen || null, br.last_sync_ok || null, br.last_error || null)
+          env.DB.prepare("INSERT INTO branches(code,company_code,name,key_hash,active,created_at,last_seen,last_sync_ok,last_error) VALUES(?,?,?,?,?,?,?,?,?)")
+            .bind(code, auth.companyCode, name, await sha256(newBranchKey), br.active === false ? 0 : 1, br.created_at || now(), br.last_seen || null, br.last_sync_ok || null, br.last_error || null)
         );
       }
       restoredBranches++;
+    }
+
+    // Branches created after the snapshot are preserved for history, but disabled so they cannot keep syncing.
+    const currentBranches = (await env.DB.prepare("SELECT code FROM branches WHERE company_code=?").bind(auth.companyCode).all()).results || [];
+    for (const current of currentBranches) {
+      if (!snapshotBranchCodes.has(String(current.code).toUpperCase())) {
+        restoreStmts.push(env.DB.prepare("UPDATE branches SET active=0 WHERE code=? AND company_code=?").bind(current.code, auth.companyCode));
+      }
+    }
+
+    // Restore user metadata only. Password hashes are intentionally not exported; missing accounts
+    // are recreated disabled and must receive a new password from the company owner.
+    if (Array.isArray(snapshot.users)) {
+      const currentUsers = (await env.DB.prepare("SELECT username,role,active FROM owner_users WHERE company_code=?").bind(auth.companyCode).all()).results || [];
+      const currentByName = new Map(currentUsers.map(u => [String(u.username).toLowerCase(), u]));
+      const snapshotNames = new Set();
+      const validUsers = [];
+      for (const u of snapshot.users) {
+        const username = String(u?.username || "").trim();
+        const role = String(u?.role || "").trim().toLowerCase();
+        if (!username || username.length > 64 || username.toLowerCase() === "gold" || role === "admin") continue;
+        if (!["owner", "manager", "cashier"].includes(role)) continue;
+        const branchCode = String(u.branch_code || u.branchCode || "").trim().toUpperCase() || null;
+        const branchIsValid = !branchCode ||
+          snapshotBranchCodes.has(branchCode) ||
+          (branchCode === "MAIN" && auth.companyCode === "MAIN" && !snapshotBranchCodes.has("MAIN"));
+        if (!branchIsValid || ((role === "manager" || role === "cashier") && !branchCode)) continue;
+        snapshotNames.add(username.toLowerCase());
+        validUsers.push({
+          username, role, branchCode,
+          displayName: String(u.display_name || u.displayName || username).trim().slice(0, 120) || username,
+          active: u.active === false || Number(u.active) === 0 ? 0 : 1,
+          existing: currentByName.get(username.toLowerCase()) || null
+        });
+      }
+      const hasRestorableActiveOwner = validUsers.some(u => u.role === "owner" && u.active === 1 && u.existing);
+      const currentActiveOwners = currentUsers.filter(u => String(u.role).toLowerCase() === "owner" && !!u.active);
+      const preserveOwner = !hasRestorableActiveOwner && currentActiveOwners.length
+        ? String(currentActiveOwners[0].username).toLowerCase()
+        : null;
+
+      for (const u of validUsers) {
+        const existing = u.existing;
+        if (existing) {
+          const keepOwner = preserveOwner === u.username.toLowerCase();
+          const role = keepOwner ? "Owner" : u.role[0].toUpperCase() + u.role.slice(1);
+          const active = keepOwner ? 1 : u.active;
+          restoreStmts.push(
+            env.DB.prepare("UPDATE owner_users SET role=?,display_name=?,branch_code=?,active=?,updated_at=? WHERE username=? AND company_code=?")
+              .bind(role, u.displayName, u.branchCode, active, now(), existing.username, auth.companyCode)
+          );
+          restoredUsers++;
+        } else {
+          restoreStmts.push(
+            env.DB.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,?,0,?)")
+              .bind(u.username, auth.companyCode, "RESET_REQUIRED", u.role[0].toUpperCase() + u.role.slice(1), u.displayName, u.branchCode, now())
+          );
+          usersNeedPasswordReset++;
+        }
+      }
+      for (const current of currentUsers) {
+        const lower = String(current.username).toLowerCase();
+        if (lower === "gold" || String(current.role).toLowerCase() === "admin" || snapshotNames.has(lower)) continue;
+        if (preserveOwner === lower) continue;
+        restoreStmts.push(env.DB.prepare("UPDATE owner_users SET active=0,updated_at=? WHERE username=? AND company_code=?").bind(now(), current.username, auth.companyCode));
+      }
     }
 
     if (Array.isArray(snapshot.productPrices)) {
@@ -1608,28 +1689,92 @@ async function handleAdmin(req, url, env, auth) {
     }
 
     const eventInsertStartIdx = restoreStmts.length;
+    const restoredPriceChangeEvents = [];
+    const saleBalanceStmts = [];
+    const returnBalanceStmts = [];
     for (const ev of snapshot.events) {
       const eid = String(ev?.event_id || ev?.eventId || "").trim();
       const bc = String(ev?.branch_code || ev?.branchCode || "MAIN").trim().toUpperCase();
       const et = String(ev?.entity_type || ev?.entityType || "").trim();
       const op = String(ev?.operation || "").trim();
       if (!eid || !et || !op) continue;
+      if (!snapshotBranchCodes.has(bc) && bc !== "CENTRAL" && !(bc === "MAIN" && auth.companyCode === "MAIN")) continue;
       const payloadStr = typeof ev.payload === "string" ? ev.payload : JSON.stringify(ev.payload || {});
+      const held = Number(ev.held || 0);
       restoreStmts.push(
         env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,?)")
-          .bind(eid, auth.companyCode, bc, ev.device_id || ev.deviceId || null, et, op, payloadStr, ev.created_at || ev.createdAt || null, ev.received_at || now(), Number(ev.held || 0))
+          .bind(eid, auth.companyCode, bc, ev.device_id || ev.deviceId || null, et, op, payloadStr, ev.created_at || ev.createdAt || null, ev.received_at || now(), held)
       );
+      if (held !== 0) continue;
+      const payload = eventPayload(payloadStr);
+      if (et === "Sale" && op === "Create") {
+        const sale = payload.Sale || payload.sale || payload;
+        const invoiceNo = String(sale.InvoiceNo || sale.invoiceNo || sale.InvoiceNumber || sale.invoiceNumber || payload.InvoiceNo || payload.invoiceNo || "").trim();
+        const items = Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : []);
+        if (invoiceNo) for (const item of items) {
+          const barcode = String(item.Barcode || item.barcode || "").trim();
+          const qty = Number(item.Quantity ?? item.quantity ?? 0);
+          if (!barcode || !Number.isFinite(qty) || qty <= 0) continue;
+          saleBalanceStmts.push(
+            env.DB.prepare("INSERT INTO mobile_return_balances(company_code,branch_code,invoice_no,barcode,sold_quantity,returned_quantity) VALUES(?,?,?,?,?,0) ON CONFLICT(company_code,branch_code,invoice_no,barcode) DO UPDATE SET sold_quantity=excluded.sold_quantity,returned_quantity=0")
+              .bind(auth.companyCode, bc, invoiceNo, barcode, qty)
+          );
+        }
+      } else if (et === "Return" && op === "Create") {
+        const invoiceNo = String(payload.OriginalInvoiceNo || payload.originalInvoiceNo || "").trim();
+        const items = Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : []);
+        if (invoiceNo) for (const item of items) {
+          const barcode = String(item.Barcode || item.barcode || "").trim();
+          const qty = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
+          if (!barcode || !Number.isFinite(qty) || qty <= 0) continue;
+          returnBalanceStmts.push(
+            env.DB.prepare("UPDATE mobile_return_balances SET returned_quantity=MIN(sold_quantity,returned_quantity+?) WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=? AND barcode=?")
+              .bind(qty, auth.companyCode, bc, invoiceNo, barcode)
+          );
+        }
+      }
     }
+    const eventInsertEndIdx = restoreStmts.length;
+    restoredReturnBalances = saleBalanceStmts.length;
+    restoreStmts.push(...saleBalanceStmts, ...returnBalanceStmts);
 
     const batchResults = await env.DB.batch(restoreStmts);
-    for (let i = eventInsertStartIdx; i < batchResults.length; i++) {
+    for (let i = eventInsertStartIdx; i < eventInsertEndIdx; i++) {
       restoredEvents += Number(batchResults[i]?.meta?.changes || 0);
     }
 
-    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · أحداث مستعادة: ${restoredEvents}`;
+    if (Array.isArray(snapshot.priceChanges)) {
+      for (const pc of snapshot.priceChanges) {
+        const barcode = String(pc?.barcode || "").trim();
+        const branchCode = String(pc?.branch_code || pc?.branchCode || "").trim().toUpperCase();
+        const newPrice = Number(pc?.new_price ?? pc?.newPrice);
+        const status = String(pc?.status || "pending").toLowerCase();
+        if (!barcode || !branchCode || !Number.isFinite(newPrice) || !["pending", "approved", "rejected"].includes(status)) continue;
+        const createdAt = pc.created_at || pc.createdAt || now();
+        const inserted = await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?,?,NULL,?,?,?) RETURNING id")
+          .bind(auth.companyCode, barcode, pc.name || null, pc.old_price ?? pc.oldPrice ?? null, newPrice, branchCode, status, createdAt, pc.decided_at || pc.decidedAt || null, pc.decided_by || pc.decidedBy || null).first();
+        if (inserted?.id) {
+          restoredPriceChanges++;
+          const eventId = String(pc.event_id || pc.eventId || "").trim();
+          if (eventId) {
+            const evRow = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
+            if (evRow?.id) await env.DB.prepare("UPDATE price_changes SET event_row=? WHERE id=? AND company_code=?").bind(evRow.id, inserted.id, auth.companyCode).run();
+          }
+        }
+      }
+    }
+
+    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · مستخدمون: ${restoredUsers} · أحداث: ${restoredEvents}`;
     await recordBackupActivity(env, auth.companyCode, b.source === "cloud" ? "استعادة سحابية" : "استعادة محلية", "نجاح", auth.username || "owner", detailMsg);
     await log(env, null, "admin", "BackupRestore", restoredEvents, "ok", detailMsg, auth.companyCode);
-    return { status: 200, body: { ok: true, safetyBackupId: safetyId, restoredBranches, restoredPrices, restoredEvents } };
+    return {
+      status: 200,
+      body: {
+        ok: true, safetyBackupId: safetyId, restoredBranches, restoredBranchKeys,
+        restoredUsers, usersNeedPasswordReset, restoredPrices, restoredPriceChanges,
+        restoredEvents, restoredReturnBalances
+      }
+    };
   }
 
   return { status: 404, body: { error: "مسار غير معروف" } };
