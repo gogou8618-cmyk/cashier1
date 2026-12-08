@@ -1732,11 +1732,11 @@ async function handleAdmin(req, url, env, auth) {
       const payload = eventPayload(payloadStr);
       if (et === "Sale" && op === "Create") {
         const sale = payload.Sale || payload.sale || payload;
-        const invoiceNo = String(sale.InvoiceNo || sale.invoiceNo || sale.InvoiceNumber || sale.invoiceNumber || payload.InvoiceNo || payload.invoiceNo || "").trim();
-        const items = Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : []);
+        const invoiceNo = String(sale.InvoiceNo || sale.invoiceNo || sale.InvoiceNumber || sale.invoiceNumber || sale.Number || payload.InvoiceNo || payload.invoiceNo || "").trim();
+        const items = Array.isArray(sale.Items) ? sale.Items : (Array.isArray(sale.items) ? sale.items : (Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : [])));
         if (invoiceNo) for (const item of items) {
-          const barcode = String(item.Barcode || item.barcode || "").trim();
-          const qty = Number(item.Quantity ?? item.quantity ?? 0);
+          const barcode = String(item.Barcode || item.barcode || item.ProductBarcode || item.productBarcode || "").trim();
+          const qty = Number(item.Quantity ?? item.quantity ?? item.Qty ?? item.qty ?? 0);
           if (!barcode || !Number.isFinite(qty) || qty <= 0) continue;
           saleBalanceStmts.push(
             env.DB.prepare("INSERT INTO mobile_return_balances(company_code,branch_code,invoice_no,barcode,sold_quantity,returned_quantity) VALUES(?,?,?,?,?,0) ON CONFLICT(company_code,branch_code,invoice_no,barcode) DO UPDATE SET sold_quantity=excluded.sold_quantity,returned_quantity=0")
@@ -1744,11 +1744,12 @@ async function handleAdmin(req, url, env, auth) {
           );
         }
       } else if (et === "Return" && op === "Create") {
-        const invoiceNo = String(payload.OriginalInvoiceNo || payload.originalInvoiceNo || "").trim();
-        const items = Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : []);
+        const ret = payload.Return || payload.return || payload;
+        const invoiceNo = String(ret.OriginalInvoiceNo || ret.originalInvoiceNo || ret.SaleInvoiceNo || ret.saleInvoiceNo || "").trim();
+        const items = Array.isArray(ret.Items) ? ret.Items : (Array.isArray(ret.items) ? ret.items : (Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : [])));
         if (invoiceNo) for (const item of items) {
-          const barcode = String(item.Barcode || item.barcode || "").trim();
-          const qty = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
+          const barcode = String(item.Barcode || item.barcode || item.ProductBarcode || item.productBarcode || "").trim();
+          const qty = Math.abs(Number(item.Quantity ?? item.quantity ?? item.Qty ?? item.qty ?? 0));
           if (!barcode || !Number.isFinite(qty) || qty <= 0) continue;
           returnBalanceStmts.push(
             env.DB.prepare("UPDATE mobile_return_balances SET returned_quantity=MIN(sold_quantity,returned_quantity+?) WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=? AND barcode=?")
