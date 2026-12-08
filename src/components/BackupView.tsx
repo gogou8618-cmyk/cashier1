@@ -563,7 +563,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
               {tr(
                 english,
                 '• يتم تشفير النسخ السحابية فعليًا بخوارزمية AES-256-GCM مع التحقق ببصمة SHA-256 والاحتفاظ بآخر نسختين تلقائيًا.\n• لربط Cloudflare R2 على الـ Worker: فعّل [[r2_buckets]] (BACKUP_BUCKET) في wrangler.toml.\n• لنسخ قاعدة SQLite من جهاز Windows إلى MEGA: اضبط المتغيرات CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
-                '• Cloud snapshots use real AES-256-GCM encryption + SHA-256 verification and retain the latest 2 snapshots automatically.\n• For Cloudflare R2 on Worker: enable [[r2_buckets]] (BACKUP_BUCKET) in wrangler.toml.\n• For Windows SQLite MEGA backups: configure CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD, and CASHIERGOLD_BACKUP_KEY.'
+                '• Cloud snapshots use AES-256-GCM encryption + SHA-256 verification and retain the latest 2 snapshots automatically.\n• Windows full-database archives are encrypted on the PC with AES-256-GCM before upload to Cloudflare R2.\n• Create the R2 bucket cashier-gold-backups and bind BACKUP_BUCKET in wrangler.toml.\n• Set CASHIERGOLD_BACKUP_KEY on Windows to a Base64-encoded 32-byte key. Keep CASHIERGOLD_BACKUP_KEY_OLD temporarily when rotating keys; never place either key in the app or repository.'
               )}
             </div>
             <div className="flex justify-end">

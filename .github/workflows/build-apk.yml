@@ -3,7 +3,7 @@ name: Build Cashier Gold APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, 'fix/**']
 
 permissions:
   contents: read
@@ -19,6 +19,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -36,8 +39,6 @@ jobs:
         with:
           path: ~/.cashiergold-signing
           key: cashiergold-apk-signing-v1-${{ github.repository }}
-          restore-keys: |
-            cashiergold-apk-signing-v1-
 
       - name: Configure APK signing keystore
         env:
@@ -60,29 +61,11 @@ jobs:
           else
             KS_FILE="$SIGN_DIR/release.keystore"
             ENV_FILE="$SIGN_DIR/keystore.env"
-            if [ ! -f "$KS_FILE" ] || [ ! -f "$ENV_FILE" ]; then
-              rm -f "$KS_FILE" "$ENV_FILE"
-              GEN_PASS="$(openssl rand -hex 24)"
-              echo "::add-mask::$GEN_PASS"
-              KS_ALIAS="cashiergold"
-              keytool -genkeypair -v \
-                -keystore "$KS_FILE" \
-                -storetype PKCS12 \
-                -alias "$KS_ALIAS" \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -storepass "$GEN_PASS" \
-                -keypass "$GEN_PASS" \
-                -dname "CN=Cashier Gold, OU=Mobile, O=Cashier Gold, L=Cairo, S=Cairo, C=EG"
-              chmod 600 "$KS_FILE"
-              {
-                echo "KS_PASS=$GEN_PASS"
-                echo "KS_ALIAS=$KS_ALIAS"
-                echo "KEY_PASS=$GEN_PASS"
-              } > "$ENV_FILE"
-              chmod 600 "$ENV_FILE"
+            if [ ! -s "$KS_FILE" ] || [ ! -s "$ENV_FILE" ]; then
+              echo "::error::The existing Cashier Gold release signing key is unavailable. Do not generate a replacement key; restore the original keystore or configure the matching Android signing secrets."
+              exit 1
             fi
+            # Reuse only the exact existing cached signing key. Never silently rotate it.
             # shellcheck disable=SC1090
             source "$ENV_FILE"
           fi
@@ -98,10 +81,10 @@ jobs:
 
       - name: Install dependencies, verify lint/tests, and sync Capacitor
         run: |
-          npm install
-          npm run lint
-          npm test
-          npm run android:sync
+          bun install --frozen-lockfile
+          bun run lint
+          bun run test
+          bun run android:sync
 
       - name: Build and verify signed Release APK
         run: |

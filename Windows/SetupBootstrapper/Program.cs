@@ -1,6 +1,8 @@
+#nullable enable
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.Versioning;
 using System.Text;
 
 namespace CashierGoldSetup;
@@ -31,6 +33,7 @@ internal static class Program
         return sb.ToString();
     }
 
+    [SupportedOSPlatform("windows")]
     static int Main()
     {
         string log = Path.Combine(Path.GetTempPath(), "CashierGold-Setup-Error.txt");

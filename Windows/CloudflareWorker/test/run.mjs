@@ -1,8 +1,68 @@
-import fs from "node:fs"; import assert from "node:assert/strict";
-import worker from "../src/index.js"; import { makeD1 } from "./d1shim.js";
-const env = { DB: makeD1(fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8")), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
+import fs from "node:fs"; import assert from "node:assert/strict"; import { DatabaseSync } from "node:sqlite";
+import "./migrations.test.mjs";
+import worker from "../../../server/worker.mjs"; import { makeD1 } from "./d1shim.js";
+const cloudflareSchema = fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const nodeSchema = fs.readFileSync(new URL("../../../server/schema.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+assert.equal(nodeSchema, cloudflareSchema, "Node and Cloudflare D1 schemas must remain identical");
+const env = { DB: makeD1(nodeSchema), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
+const r2Objects = new Map();
+const testR2 = {
+  async put(key, value) { r2Objects.set(key, Buffer.from(value)); },
+  async get(key) {
+    const value = r2Objects.get(key);
+    if (!value) return null;
+    return {
+      async arrayBuffer() { return Uint8Array.from(value).buffer; },
+      async text() { return value.toString("utf8"); }
+    };
+  },
+  async delete(key) { r2Objects.delete(key); }
+};
 const call = async (method, path, key, body) => { const r = await worker.fetch(new Request("https://x" + path, { method, headers: { "X-CashierGold-Key": key ?? "", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env); return { s: r.status, j: await r.json() }; };
 let pass = 0; const ok = (c, m) => { assert.ok(c, m); pass++; console.log("PASS", m); };
+
+// Exercise migration 0003 against a legacy single-key schema and verify all dropped indexes return.
+{
+  const migrationDb = new DatabaseSync(":memory:");
+  migrationDb.exec(`
+    CREATE TABLE branches (
+      code TEXT PRIMARY KEY, company_code TEXT NOT NULL DEFAULT 'MAIN', name TEXT NOT NULL,
+      key_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+      last_seen TEXT, last_sync_ok TEXT, last_error TEXT
+    );
+    CREATE TABLE owner_users (
+      username TEXT PRIMARY KEY, company_code TEXT NOT NULL DEFAULT 'MAIN', password_hash TEXT NOT NULL,
+      role TEXT NOT NULL, display_name TEXT, branch_code TEXT, active INTEGER NOT NULL DEFAULT 1, updated_at TEXT
+    );
+    CREATE UNIQUE INDEX ux_branches_key_hash ON branches(key_hash);
+    CREATE INDEX ix_branches_company ON branches(company_code,code);
+    CREATE INDEX ix_users_company ON owner_users(company_code,username);
+    INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES('BR1','MAIN','Main branch','hash-main','2026-01-01');
+    INSERT INTO owner_users(username,company_code,password_hash,role,updated_at) VALUES('shared-user','MAIN','hash','Owner','2026-01-01');
+  `);
+  migrationDb.exec(fs.readFileSync(new URL("../migrations/0003_fix_composite_primary_keys.sql", import.meta.url), "utf8"));
+  migrationDb.prepare("INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES(?,?,?,?,?)").run("BR1","ACME","ACME branch","hash-acme","2026-01-01");
+  migrationDb.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,updated_at) VALUES(?,?,?,?,?)").run("shared-user","ACME","hash2","Owner","2026-01-01");
+  const branchIndexes = migrationDb.prepare("PRAGMA index_list('branches')").all();
+  const userIndexes = migrationDb.prepare("PRAGMA index_list('owner_users')").all();
+  ok(migrationDb.prepare("SELECT COUNT(*) c FROM branches WHERE code='BR1'").get().c === 2, "Migration 0003 permits the same branch code in separate companies");
+  ok(migrationDb.prepare("SELECT COUNT(*) c FROM owner_users WHERE username='shared-user'").get().c === 2, "Migration 0003 permits the same username in separate companies");
+  ok(branchIndexes.some(x => x.name === "ux_branches_key_hash" && x.unique === 1) && branchIndexes.some(x => x.name === "ix_branches_company"), "Migration 0003 restores branch key uniqueness and company lookup indexes");
+  ok(userIndexes.some(x => x.name === "ix_users_company"), "Migration 0003 restores the owner user company lookup index");
+  let duplicateKeyHashRejected = false;
+  try { migrationDb.prepare("INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES(?,?,?,?,?)").run("BR2","ACME","Duplicate key hash","hash-main","2026-01-01"); }
+  catch { duplicateKeyHashRejected = true; }
+  ok(duplicateKeyHashRejected, "Migration 0003 retains globally unique branch key hashes");
+  migrationDb.exec(`CREATE TABLE cloud_backups (
+    id TEXT PRIMARY KEY, company_code TEXT NOT NULL, branch_code TEXT,
+    kind TEXT NOT NULL DEFAULT 'cloud', label TEXT, encrypted INTEGER NOT NULL DEFAULT 0,
+    size_bytes INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL
+  );`);
+  migrationDb.exec(fs.readFileSync(new URL("../migrations/0004_r2_archive_index.sql", import.meta.url), "utf8"));
+  const backupIndexes = migrationDb.prepare("PRAGMA index_list('cloud_backups')").all();
+  ok(backupIndexes.some(x => x.name === "ix_cloud_backups_branch_kind_created"), "Migration 0004 indexes R2 archive retention by company and branch");
+  migrationDb.close();
+}
 const env2 = (id, br, type, op, payload, companyCode = "MAIN") => ({ EventId: id, CompanyCode: companyCode, DeviceId: "d", BranchCode: br, EntityType: type, Operation: op, Payload: JSON.stringify(payload), CreatedAt: new Date().toISOString() });
 
 ok((await call("GET", "/health")).j.status === "ok", "health بدون مفتاح");
@@ -60,7 +120,7 @@ r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1);
 ok(!r.j.events.some(e => e.entityType === "Branch" || e.event.entityType === "Branch"), "فرع لا يضيف فروعًا");
 // تكرار الإرسال idempotent
 r = await call("POST", "/api/sync/push", "owner-secret", [env2("E1", "MAIN", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 100 })]);
-ok(r.j.acceptedEventIds.includes("E1") && env.DB._db.prepare("select count(*) c from events where event_id='E1'").get().c === 1, "إعادة الإرسال لا تكرر");
+ok(r.j.acceptedEventIds.includes("E1") && env.DB._db.prepare("select count(*) c from events where event_id='MAIN:E1'").get().c === 1, "إعادة الإرسال لا تكرر");
 // إيقاف فرع
 await call("PATCH", "/api/admin/branches/BR2", "owner-secret", { active: false });
 ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1)).s === 403, "فرع موقوف مرفوض");
@@ -108,14 +168,68 @@ ok((await call("POST", "/api/admin/users/upsert", "owner-secret", { companyCode:
 const acmeLogin = await call("POST", "/api/auth/login", "", { username: "acme-owner", password, companyCode: "ACME" });
 ok(acmeLogin.s === 200 && acmeLogin.j.companyCode === "ACME", "تسجيل الدخول مع نطاق الشركة وإصدار توكن محدود بها");
 const acmeAccess = acmeLogin.j.accessToken;
-const ownerBranchForbidden = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
-ok(ownerBranchForbidden.status === 403, "إدارة الفروع تقتصر على مدير النظام (Admin) ولا تتاح لصاحب الشركة (Owner)");
-const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
+const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
 const acmeBranch = await acmeBranchResponse.json();
-ok(acmeBranchResponse.status === 200, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
+ok(acmeBranchResponse.status === 200 && !!acmeBranch.key, "صاحب الشركة ينشئ فرعًا داخل شركته فقط");
+env.BACKUP_BUCKET = testR2;
+const encryptedArchive = Buffer.from([0x43,0x47,0x42,0x41,...Array(28).fill(7)]).toString("base64");
+const archiveUpload = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "AC1", label: "Test archive", payloadBase64: encryptedArchive, allowPrune: false })
+}), env);
+const archiveUploadJson = await archiveUpload.json();
+ok(archiveUpload.status === 201 && archiveUploadJson.storage === "r2" && archiveUploadJson.encrypted === true, "رفع أرشيف Windows مشفر إلى R2 مع نطاق الشركة والفرع");
+const archiveDownload = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC1", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
+const archiveDownloadJson = await archiveDownload.json();
+ok(archiveDownload.status === 200 && archiveDownloadJson.payloadBase64 === encryptedArchive, "تنزيل أحدث أرشيف R2 والتحقق من تطابق البايتات");
+const crossCompanyArchive = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${archiveUploadJson.id}`, { headers: { "X-CashierGold-Key": "owner-secret" } }), env);
+ok(crossCompanyArchive.status === 404, "منع شركة أخرى من الوصول إلى أرشيف R2");
+for (let n = 0; n < 3; n++) {
+  await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
+    body: JSON.stringify({ branchCode: "AC1", label: "Retention " + n, payloadBase64: encryptedArchive, allowPrune: true })
+  }), env);
+}
+const retainedArchives = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='ACME' AND branch_code='AC1' AND kind='desktop-archive'").first();
+ok(retainedArchives.c === 2, "الاحتفاظ بآخر نسختين مشفرتين لكل فرع بعد تحقق النسخة الجديدة");
+const acmeSecondBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC2", name: "فرع مركزي" }) }), env);
+const acmeSecondBranch = await acmeSecondBranchResponse.json();
+ok(acmeSecondBranchResponse.status === 200 && !!acmeSecondBranch.key, "مفتاح الإدارة المركزي ينشئ فرعًا داخل الشركة المحددة");
+const branchArchiveUpload = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+  method: "POST",
+  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "AC1", label: "Branch-only archive", payloadBase64: encryptedArchive, allowPrune: false })
+}), env);
+const branchArchiveJson = await branchArchiveUpload.json();
+ok(branchArchiveUpload.status === 201 && branchArchiveJson.branchCode === "AC1", "مفتاح الفرع يرفع نسخته المشفرة إلى R2 لفرعه فقط");
+const ownerSecondArchive = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "AC2", label: "Second branch archive", payloadBase64: encryptedArchive, allowPrune: false })
+}), env);
+const ownerSecondArchiveJson = await ownerSecondArchive.json();
+const branchCannotUploadOther = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+  method: "POST",
+  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "AC2", label: "Forbidden", payloadBase64: encryptedArchive, allowPrune: false })
+}), env);
+const branchCannotReadOther = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${ownerSecondArchiveJson.id}`, {
+  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
+}), env);
+const branchOwnDownload = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${branchArchiveJson.id}`, {
+  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
+}), env);
+const branchOwnDownloadJson = await branchOwnDownload.json();
+const branchLatest = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC2", {
+  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
+}), env);
+const branchLatestJson = await branchLatest.json();
+ok(ownerSecondArchive.status === 201 && branchCannotUploadOther.status === 403 && branchCannotReadOther.status === 404 && branchOwnDownload.status === 200 && branchOwnDownloadJson.payloadBase64 === encryptedArchive && branchLatest.status === 200 && branchLatestJson.branchCode === "AC1", "عزل نسخ R2 بين الفروع مع السماح للفرع بتنزيل نسخته فقط");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
-ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 1 && acmeStatus.branches[0].code === "AC1", "حصر لوحة إدارة الفروع في الشركة المصادق عليها");
+ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 2 && acmeStatus.branches.some(b => b.code === "AC1") && acmeStatus.branches.some(b => b.code === "AC2"), "حصر لوحة إدارة الفروع في الشركة المصادق عليها مع عرض فروعها فقط");
 const acmeUsersResponse = await worker.fetch(new Request("https://x/api/admin/users", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeUsers = await acmeUsersResponse.json();
 ok(acmeUsersResponse.status === 200 && acmeUsers.users.length === 1 && acmeUsers.users[0].username === "acme-owner", "حصر إدارة المستخدمين في الشركة المصادق عليها");
@@ -216,11 +330,22 @@ const hdrUpsert = await (await worker.fetch(new Request("https://x/api/admin/use
 ok(hdrUpsert.ok === true, "مزامنة مالك عبر ترويسة X-CashierGold-Company مع بصمة 100000");
 const hdrLogin = await call("POST", "/api/auth/login", "", { username: "acmehdrowner", password, companyCode: "ACME" });
 ok(hdrLogin.s === 200 && hdrLogin.j.companyCode === "ACME", "دخول مالك متزامن عبر ترويسة الشركة وبصمة 100000");
+const ownerAdminEscalation = await worker.fetch(new Request("https://x/api/admin/users/upsert", { method: "POST", headers: { Authorization: `Bearer ${hdrLogin.j.accessToken}`, "content-type": "application/json" }, body: JSON.stringify({ username: "forbidden-admin", passwordHash: hash100k, role: "Admin", active: true }) }), env);
+ok(ownerAdminEscalation.status === 403, "منع صاحب الشركة من إنشاء أو ترقية حساب Admin");
+const invalidBranchUser = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "invalid-branch-user", passwordHash: hash100k, role: "Manager", branchCode: "NO-SUCH-BRANCH", active: true });
+ok(invalidBranchUser.s === 400, "رفض ربط المستخدم بفرع غير موجود");
 const mgrUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "DesktopMgr", passwordHash: hash100k, role: "Manager", displayName: "Mgr", branchCode: "BR1", active: true });
 ok(mgrUpsert.s === 200 && mgrUpsert.j.branchCode === "BR1", "مزامنة حساب Manager مع حفظ الفرع المعيّن له");
 const mgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
 ok(mgrLogin.s === 200 && mgrLogin.j.role === "Manager" && mgrLogin.j.branchCode === "BR1", "دخول Manager يعيد الدور والفرع المعيّن");
+const inactiveBranchCheck = await env.DB.prepare("UPDATE branches SET active=0 WHERE code='BR1' AND company_code='MAIN'").run();
+const inactivePull = await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=BR1", { headers: { Authorization: `Bearer ${createdLogin.j.accessToken}` } }), env);
+ok(inactivePull.status === 403, "منع سحب البيانات من فرع موقوف حتى باستخدام جلسة Owner");
+await env.DB.prepare("UPDATE branches SET active=1 WHERE code='BR1' AND company_code='MAIN'").run();
 const mgrWhoami = await (await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env)).json();
+const mgrStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env);
+const mgrStatus = await mgrStatusResponse.json();
+ok(mgrStatusResponse.status === 200 && mgrStatus.branches.length === 1 && mgrStatus.branches[0].code === "BR1" && !Object.hasOwn(mgrStatus, "usage") && !Object.hasOwn(mgrStatus, "limits"), "قصر حالة المدير وإحصاءاته على فرعه دون كشف استخدام الشركة بالكامل");
 ok(mgrWhoami.role === "manager" && mgrWhoami.userRole === "manager" && mgrWhoami.branchCode === "BR1", "/api/whoami يعيد الدور الفعلي والفرع المعيّن");
 
 // Manager/Cashier cannot directly overwrite unified company price in push, and cannot access/push another branch
@@ -272,6 +397,12 @@ const badMgrUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret
 ok(badMgrUpsert.s === 400, "رفض مزامنة Manager بدون تعيين فرع");
 const clearMgrBranch = await call("PATCH", "/api/admin/users/desktopmgr", "owner-secret", { branchCode: "" });
 ok(clearMgrBranch.s === 400, "رفض إزالة الفرع المعيّن لحساب Manager");
+const inactiveUserBranch = await env.DB.prepare("UPDATE branches SET active=0 WHERE code='BR2' AND company_code='MAIN'").run();
+const createOnInactiveBranch = await call("POST", "/api/admin/users", "owner-secret", { username: "inactive-branch-user", password: "Strong-Pass-123!", role: "Manager", branchCode: "BR2" });
+ok(createOnInactiveBranch.s === 400, "رفض إنشاء مستخدم على فرع موقوف");
+const patchToInactiveBranch = await call("PATCH", "/api/admin/users/desktopmgr", "owner-secret", { branchCode: "BR2" });
+ok(patchToInactiveBranch.s === 400, "رفض نقل مستخدم إلى فرع موقوف");
+await env.DB.prepare("UPDATE branches SET active=1 WHERE code='BR2' AND company_code='MAIN'").run();
 
 await env.DB.prepare("INSERT INTO owner_users(company_code,username,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,?,1,?)")
   .bind("MAIN", "legacy-unassigned-cashier", hash100k, "Cashier", "Legacy Cashier", "", new Date().toISOString()).run();
@@ -286,6 +417,26 @@ ok((await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode
 // Cashier assigned to BR1 gets ONLY minimal branch directory from /api/admin/status (no sales/usage/pendingPriceApprovals)
 ok((await call("POST", "/api/admin/users", "owner-secret", { username: "cashier-br1", password: "Cashier-Pass-123!", role: "Cashier", branchCode: "BR1" })).s === 201, "إنشاء كاشير معيّن لفرع BR1");
 const br1CashierLogin = await call("POST", "/api/auth/login", "", { username: "cashier-br1", password: "Cashier-Pass-123!" });
+const cashierForbiddenPush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("CASHIER-STOCK-ADJUST-1", "BR1", "StockAdjustment", "Create", { delta: 5 })])
+}), env);
+const cashierForbiddenPushJson = await cashierForbiddenPush.json();
+ok(cashierForbiddenPush.status === 200 && cashierForbiddenPushJson.rejected.length === 1, "منع الكاشير من إرسال نوع عملية خارج قائمة صلاحياته عبر sync push");
+const cashierDeletePush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("CASHIER-DELETE-1", "BR1", "Sale", "Delete", { InvoiceNo: "INV-1" })])
+}), env);
+const managerDeletePush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST", headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("MANAGER-DELETE-1", "BR1", "Sale", "Delete", { InvoiceNo: "INV-1" })])
+}), env);
+const mobileInvalidOperation = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "BR1", entityType: "Sale", operation: "Delete", payload: { InvoiceNo: "INV-1" } })
+}), env);
+ok((await cashierDeletePush.json()).rejected.length === 1 && (await managerDeletePush.json()).rejected.length === 1 && mobileInvalidOperation.status === 400, "تطبيق نفس قواعد نوع العملية على sync push وmobile operations للمدير والكاشير");
 const br1CashierStatusRes = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}` } }), env);
 const br1CashierStatus = await br1CashierStatusRes.json();
 ok(
@@ -321,7 +472,13 @@ ok(ownerMobProd.status === 201, "صاحب الشركة يعدّل السعر ا�
 const mainPullMobPrice = await (await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=MAIN", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
 ok(mainPullMobPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 77), "تحديث سعر المالك من الموبايل يصل لكل الفروع عبر CENTRAL");
 
-// Real encrypted cloud backup (keeps latest 2), full export, and atomic point-in-time restore
+// Real encrypted cloud backup (keeps latest 2), full export, and point-in-time restore
+const restorePendingEventId = "MAIN:RESTORE-PENDING-PRICE-SEED";
+await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,1)")
+  .bind(restorePendingEventId, "MAIN", "BR1", "restore-test", "Product", "Upsert", JSON.stringify({ Barcode: "111", Name: "خاتم", SalePrice: 66 }), new Date().toISOString(), new Date().toISOString()).run();
+const restorePendingEventRow = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company='MAIN'").bind(restorePendingEventId).first();
+await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES('MAIN','111','خاتم',77,66,'BR1','pending',?,?)")
+  .bind(restorePendingEventRow.id, new Date().toISOString()).run();
 for (let k = 1; k <= 3; k++) {
   const upRes = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
     method: "POST",
@@ -336,22 +493,62 @@ ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين ف
 
 // Add a post-snapshot event, then restore cloud snapshot and verify post-snapshot event is rolled back cleanly
 await call("POST", "/api/sync/push", "owner-secret", [env2("POST-SNAP-EV", "MAIN", "Expense", "Create", { Expense: { Description: "مصروف بعد النسخة", Amount: 999 } })]);
-const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
+const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
 ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
 
 const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
-ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير قاعدة البيانات كاملة بصيغة آمنة بدون بصمات كلمات المرور");
+ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && Array.isArray(exportedSnap.users) && Array.isArray(exportedSnap.priceChanges) && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير الشركة والفروع والمستخدمين والأسعار والأحداث دون بصمات كلمات المرور");
 
+const ownerBeforeRestore = await env.DB.prepare("SELECT display_name FROM owner_users WHERE lower(username)='ownermixed' AND company_code='MAIN'").first();
+await env.DB.prepare("UPDATE owner_users SET display_name='Changed After Snapshot' WHERE lower(username)='ownermixed' AND company_code='MAIN'").run();
+ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC3", name: "فرع بعد النسخة" })).s === 200, "إنشاء فرع بعد النسخة لاختبار تعطيله عند الاستعادة");
+ok((await call("POST", "/api/admin/users", "owner-secret", { username: "post-snapshot-user", password: "Strong-Pass-123!", role: "Owner", displayName: "مستخدم بعد النسخة" })).s === 201, "إنشاء مستخدم بعد النسخة لاختبار إيقافه عند الاستعادة");
+const goldBeforeRestore = await env.DB.prepare("SELECT password_hash,role,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN'").first();
+await env.DB.prepare("DELETE FROM branches WHERE code='BR2' AND company_code='MAIN'").run();
+
+// Simulate enabling a dedicated BACKUP_KEY after older backups were encrypted with JWT_SECRET.
+env.BACKUP_KEY = "dedicated-backup-key-for-cashier-gold-tests-2026";
 const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
   method: "POST",
   headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
   body: JSON.stringify({ source: "cloud" })
 }), env);
 const restoreJson = await restoreRes.json();
-const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
-ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة الذرية الفعلية تحذف ما بعد النسخة وتنشئ نسخة أمان تلقائية");
+const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
+const restoredOwner = await env.DB.prepare("SELECT display_name FROM owner_users WHERE lower(username)='ownermixed' AND company_code='MAIN'").first();
+const disabledPostSnapshotUser = await env.DB.prepare("SELECT active FROM owner_users WHERE lower(username)='post-snapshot-user' AND company_code='MAIN'").first();
+const disabledPostSnapshotBranch = await env.DB.prepare("SELECT active FROM branches WHERE code='AC3' AND company_code='MAIN'").first();
+const goldAfterRestore = await env.DB.prepare("SELECT password_hash,role,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN'").first();
+const restoredPending = await env.DB.prepare("SELECT event_row FROM price_changes WHERE company_code='MAIN' AND barcode='111' AND new_price=66 AND status='pending'").first();
+ok(exportedSnap.priceChanges.some(p => p.barcode === "111" && p.new_price === 66 && p.status === "pending"), "تضمين طلبات الأسعار المعلقة في النسخة قبل الاستعادة");
+const rebuiltReturnBalances = await env.DB.prepare("SELECT COUNT(*) c FROM mobile_return_balances WHERE company_code='MAIN'").first();
+ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية");
+ok(restoredOwner?.display_name === ownerBeforeRestore?.display_name, "استعادة أسماء المستخدمين وأدوارهم من بيانات النسخة");
+ok(disabledPostSnapshotUser?.active === 0 && disabledPostSnapshotBranch?.active === 0, "تعطيل المستخدمين والفروع التي أُنشئت بعد تاريخ النسخة دون حذفها");
+ok(restoreJson.restoredBranchKeys.some(b => b.code === "BR2" && !!b.key && b.key !== k1), "إرجاع مفتاح جديد للفرع الذي أعيد إنشاؤه بعد فقد مفتاحه القديم");
+ok(goldAfterRestore?.password_hash === goldBeforeRestore?.password_hash && goldAfterRestore?.role === goldBeforeRestore?.role && goldAfterRestore?.active === goldBeforeRestore?.active, "الاستعادة لا تغيّر حساب gold أو كلمة مروره أو صلاحياته");
+ok(restoreJson.restoredPriceChanges >= 1 && !!restoredPending?.event_row, "استعادة طلبات الأسعار المعلقة وربطها بالأحداث المستعادة");
+ok(rebuiltReturnBalances.c > 0 && restoreJson.restoredReturnBalances > 0, "إعادة بناء أرصدة المرتجعات من فواتير البيع والمرتجعات المستعادة");
 
-// Multi-tenant same username and branch code isolation across companies
+// Multi-tenant same username, branch code and event ID isolation across companies
+const mainCollisionPush = await call("POST", "/api/sync/push", "owner-secret", [env2("TENANT-COLLISION", "MAIN", "Expense", "Create", { amount: 11 })]);
+const acmeCollisionPush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("TENANT-COLLISION", "AC1", "Expense", "Create", { amount: 22 }, "ACME")])
+}), env);
+const collisionRows = await env.DB.prepare("SELECT event_id,company FROM events WHERE event_id IN ('MAIN:TENANT-COLLISION','ACME:TENANT-COLLISION') ORDER BY company").all();
+ok(mainCollisionPush.j.acceptedEventIds.includes("TENANT-COLLISION") && acmeCollisionPush.status === 200 && collisionRows.results.length === 2 && collisionRows.results.some(x => x.event_id === "MAIN:TENANT-COLLISION" && x.company === "MAIN") && collisionRows.results.some(x => x.event_id === "ACME:TENANT-COLLISION" && x.company === "ACME"), "عزل أرقام العمليات المتطابقة بين الشركات دون إسقاط أو تكرار بيانات");
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");
+
+// Rotate the dedicated key while retaining the previous one for old encrypted artifacts.
+env.BACKUP_KEY_OLD = env.BACKUP_KEY;
+env.BACKUP_KEY = "new-dedicated-backup-key-for-cashier-gold-tests-2027";
+const restoreSafety = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  body: JSON.stringify({ source: "cloud", backupId: restoreJson.safetyBackupId })
+}), env);
+ok(restoreSafety.status === 200 && (await restoreSafety.json()).ok === true, "فك تشفير واستعادة النسخ القديمة بعد تدوير مفتاح BACKUP_KEY باستخدام BACKUP_KEY_OLD");
 
 console.log(`\n${pass} checks passed`);

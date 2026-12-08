@@ -9,15 +9,18 @@ using System.Text;
 namespace CashierGold.Infrastructure;
 
 /// <summary>
-/// Creates a validated rolling local snapshot after every successful database write.
+/// Creates a validated rolling snapshot promptly after successful database writes. Bursts are coalesced to avoid excessive disk I/O.
 /// Backup errors are logged and never cancel a completed business transaction.
 /// </summary>
 internal static class AutomaticLocalBackup
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static int _queued;
+    private static int _pendingWrite;
     private static DateTime _lastSnapshotUtc = DateTime.MinValue;
-    private static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(45);
+    // Bound the normal post-write backup delay to five seconds while coalescing rapid multi-table saves.
+    private static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(5);
+    private static readonly Timer SnapshotTimer = new(_ => SchedulePendingSnapshot(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     private static string Root => AppDataPaths.Root;
     private static string DatabasePath => Path.Combine(Root, "cashier.db");
     private static string BackupDirectory => Path.Combine(Root, "Backups");
@@ -25,20 +28,40 @@ internal static class AutomaticLocalBackup
 
     public static void RequestAfterWrite()
     {
-        // لا نعمل نسخة محلية فورية لكل عملية حفظ: فاصل أدنى بين النسخ حتى لا يُحمَّل القرص
-        // مع بيع متواصل. نسخة الأمان عند قفل الشيفت (TryCreateForShiftClose) تتجاوز هذا الفاصل دائمًا.
-        if (DateTime.UtcNow - _lastSnapshotUtc < MinInterval) return;
+        if (!BackupPreferences.Load().LocalAuto) return;
+        Interlocked.Exchange(ref _pendingWrite, 1);
+        SchedulePendingSnapshot();
+    }
+
+    private static void SchedulePendingSnapshot()
+    {
+        if (Volatile.Read(ref _pendingWrite) == 0 || Volatile.Read(ref _queued) != 0) return;
+        var remaining = MinInterval - (DateTime.UtcNow - _lastSnapshotUtc);
+        if (remaining > TimeSpan.Zero)
+        {
+            try { SnapshotTimer.Change(remaining, Timeout.InfiniteTimeSpan); } catch { }
+            return;
+        }
         if (Interlocked.Exchange(ref _queued, 1) != 0) return;
         _ = Task.Run(() =>
         {
-            try { TryCreateAfterWrite(); }
-            finally { Interlocked.Exchange(ref _queued, 0); }
+            try
+            {
+                if (Interlocked.Exchange(ref _pendingWrite, 0) == 1) TryCreateAfterWrite();
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _queued, 0);
+                if (Volatile.Read(ref _pendingWrite) == 1) SchedulePendingSnapshot();
+            }
         });
     }
 
     public static void TryCreateAfterWrite() => TryCreate(force: false);
 
     /// <summary>Creates a safety snapshot for shift close even if routine automatic snapshots are disabled.</summary>
+    public static bool TryCreateForShiftOpen() => TryCreate(force: true);
+
     public static bool TryCreateForShiftClose() => TryCreate(force: true);
 
     private static bool TryCreate(bool force)
@@ -130,8 +153,8 @@ internal static class AutomaticLocalBackup
             {
                 var stagedPrevious = Path.Combine(BackupDirectory, $"previous-{id}.tmp.zip");
                 File.Copy(current, stagedPrevious, false);
-                if (File.Exists(previous)) File.Delete(previous);
-                File.Move(stagedPrevious, previous);
+                // Replace the older copy only after the staged copy is complete.
+                File.Move(stagedPrevious, previous, true);
             }
             File.Move(tempZip, current, true);
             var user = Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "النظام";

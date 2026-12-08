@@ -7,11 +7,11 @@ binding = "DB"
 database_name = "cashier-gold-sync"
 database_id = "a9bf3dae-e14f-4af8-99dd-a2bc3e9699cb"
 
-# اختياري: لربط تخزين النسخ الاحتياطي السحابي على Cloudflare R2 بدل D1، أنشئ Bucket باسم
-# cashier-gold-backups ثم أزل التعليق عن السطور التالية قبل النشر:
-# [[r2_buckets]]
-# binding = "BACKUP_BUCKET"
-# bucket_name = "cashier-gold-backups"
+# Cloudflare R2 storage for encrypted Windows archives and cloud backup artifacts.
+# Create this bucket in the same Cloudflare account before deploying the Worker.
+[[r2_buckets]]
+binding = "BACKUP_BUCKET"
+bucket_name = "cashier-gold-backups"
 
 # المفاتيح السرية لا توضع هنا أبدًا. تُضاف كسر عبر wrangler:
 #   npx wrangler secret put OWNER_KEY
