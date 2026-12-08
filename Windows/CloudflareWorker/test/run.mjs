@@ -168,9 +168,19 @@ ok((await call("POST", "/api/admin/users/upsert", "owner-secret", { companyCode:
 const acmeLogin = await call("POST", "/api/auth/login", "", { username: "acme-owner", password, companyCode: "ACME" });
 ok(acmeLogin.s === 200 && acmeLogin.j.companyCode === "ACME", "تسجيل الدخول مع نطاق الشركة وإصدار توكن محدود بها");
 const acmeAccess = acmeLogin.j.accessToken;
-const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
+const acmeOwnerBranchAttempt = await worker.fetch(new Request("https://x/api/admin/branches", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
+  body: JSON.stringify({ code: "AC1", name: "فرع الشركة" })
+}), env);
+ok(acmeOwnerBranchAttempt.status === 403, "منع صاحب الشركة من إنشاء فرع؛ الإضافة لمدير النظام فقط");
+const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", {
+  method: "POST",
+  headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" },
+  body: JSON.stringify({ code: "AC1", name: "فرع الشركة" })
+}), env);
 const acmeBranch = await acmeBranchResponse.json();
-ok(acmeBranchResponse.status === 200 && !!acmeBranch.key, "صاحب الشركة ينشئ فرعًا داخل شركته فقط");
+ok(acmeBranchResponse.status === 200 && !!acmeBranch.key, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
 env.BACKUP_BUCKET = testR2;
 const encryptedArchive = Buffer.from([0x43,0x47,0x42,0x41,...Array(28).fill(7)]).toString("base64");
 const archiveUpload = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
