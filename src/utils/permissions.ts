@@ -49,6 +49,7 @@ export const MANAGER_ROUTES = new Set<string>([
 
 export const OWNER_ROUTES = new Set<string>([
   ...MANAGER_ROUTES,
+  'branches',
   'users',
   'settings',
   'backup',
