@@ -362,7 +362,9 @@ public partial class BackupPage : Page
                 var settingsReady = false;
                 try
                 {
-                    var currentKey = (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsPath)) as System.Text.Json.Nodes.JsonObject)?["SyncKey"]?.GetValue<string>();
+                    string? currentKey = null;
+                    if (File.Exists(settingsPath))
+                        currentKey = (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsPath)) as System.Text.Json.Nodes.JsonObject)?["SyncKey"]?.GetValue<string>();
                     var restoredSettings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsTemp));
                     if (restoredSettings is not System.Text.Json.Nodes.JsonObject restoredObject)
                         throw new InvalidDataException("Backup settings JSON is invalid.");
