@@ -239,6 +239,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         // ignore
       }
       loadOverview();
+      loadLatestLocalBackupSnapshot().then((saved) => setLocalAutoAvailable(!!saved)).catch(() => setLocalAutoAvailable(false));
     };
     window.addEventListener('cg-backup-updated', onBackupUpdated);
     return () => window.removeEventListener('cg-backup-updated', onBackupUpdated);

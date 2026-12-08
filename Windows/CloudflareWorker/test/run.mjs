@@ -339,6 +339,8 @@ const mainPullMobPrice = await (await worker.fetch(new Request("https://x/api/sy
 ok(mainPullMobPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 77), "تحديث سعر المالك من الموبايل يصل لكل الفروع عبر CENTRAL");
 
 // Real encrypted cloud backup (keeps latest 2), full export, and atomic point-in-time restore
+const snapshotOnlyBranch = await call("POST", "/api/admin/branches", "owner-secret", { code: "SNAPONLY", name: "فرع داخل النسخة فقط" });
+ok(snapshotOnlyBranch.s === 200, "إضافة فرع سيتم تضمينه في النسخة قبل الاستعادة");
 for (let k = 1; k <= 3; k++) {
   const upRes = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
     method: "POST",
@@ -351,7 +353,12 @@ const bkOverview = await (await worker.fetch(new Request("https://x/api/admin/ba
 const cloudCount = bkOverview.cloudBackups.filter(b => b.kind === "cloud").length;
 ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين فقط تلقائيًا");
 
-// Add a post-snapshot event, then restore cloud snapshot and verify post-snapshot event is rolled back cleanly
+// Simulate a branch removed after snapshot, plus new post-snapshot branch/user/event.
+await env.DB.prepare("DELETE FROM branches WHERE code='SNAPONLY' AND company_code='MAIN'").run();
+const postSnapshotBranch = await call("POST", "/api/admin/branches", "owner-secret", { code: "POSTSNAP", name: "فرع بعد النسخة" });
+ok(postSnapshotBranch.s === 200, "إنشاء فرع بعد النسخة لاختبار تعطيله عند الاستعادة");
+const postSnapshotUser = await call("POST", "/api/admin/users", "owner-secret", { username: "post-snapshot-user", password: "Strong-Post-Snapshot-123!", role: "Owner", displayName: "Post Snapshot User" });
+ok(postSnapshotUser.s === 201, "إنشاء مستخدم بعد النسخة لاختبار تعطيله عند الاستعادة");
 await call("POST", "/api/sync/push", "owner-secret", [env2("POST-SNAP-EV", "MAIN", "Expense", "Create", { Expense: { Description: "مصروف بعد النسخة", Amount: 999 } })]);
 const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
 ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
@@ -369,8 +376,12 @@ const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE
 ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة الفعلية تحذف ما بعد النسخة وتنشئ نسخة أمان تلقائية");
 const restoredMobileUser = await env.DB.prepare("SELECT role,display_name,active,password_hash FROM owner_users WHERE lower(username)='mobile-created' AND company_code='MAIN'").first();
 ok(!!restoredMobileUser && restoredMobileUser.role === "Owner" && restoredMobileUser.display_name === "Mobile Created" && restoredMobileUser.active === 1 && restoredMobileUser.password_hash !== "RESTORE_DISABLED$", "استعادة بيانات المستخدم مع الحفاظ على كلمة المرور الحالية");
-const restoredNewBranch = await env.DB.prepare("SELECT active,key_hash FROM branches WHERE code='AC2' AND company_code='ACME'").first();
-ok(!!restoredNewBranch, "بيانات الفروع الجديدة لا تحذف أثناء الاستعادة");
+const restoredPostSnapshotBranch = await env.DB.prepare("SELECT active FROM branches WHERE code='POSTSNAP' AND company_code='MAIN'").first();
+ok(!!restoredPostSnapshotBranch && restoredPostSnapshotBranch.active === 0, "الفرع الذي أُنشئ بعد النسخة يبقى محفوظًا لكنه يتوقف بعد الاستعادة");
+const restoredSnapshotOnlyBranch = await env.DB.prepare("SELECT active FROM branches WHERE code='SNAPONLY' AND company_code='MAIN'").first();
+ok(!!restoredSnapshotOnlyBranch && restoredSnapshotOnlyBranch.active === 1 && restoreJson.branchPairing.some(x => x.code === "SNAPONLY" && x.key.length > 10), "إعادة إنشاء فرع النسخة بمفتاح ربط جديد وإرجاعه مرة واحدة");
+const restoredPostSnapshotUser = await env.DB.prepare("SELECT active FROM owner_users WHERE username='post-snapshot-user' AND company_code='MAIN'").first();
+ok(!!restoredPostSnapshotUser && restoredPostSnapshotUser.active === 0, "المستخدم الذي أُنشئ بعد النسخة يبقى محفوظًا ومعطلًا بعد الاستعادة");
 
 // Multi-tenant same username and branch code isolation across companies
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");
