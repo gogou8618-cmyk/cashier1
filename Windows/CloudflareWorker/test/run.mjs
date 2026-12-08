@@ -393,6 +393,12 @@ for (let k = 1; k <= 3; k++) {
 const bkOverview = await (await worker.fetch(new Request("https://x/api/admin/backup", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
 const cloudCount = bkOverview.cloudBackups.filter(b => b.kind === "cloud").length;
 ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين فقط تلقائيًا");
+const latestCloudRow = bkOverview.cloudBackups.find(x => x.kind === "cloud");
+const legacyBackupGet = await worker.fetch(new Request(`https://x/api/admin/backup/cloud/${latestCloudRow.id}`, { headers: { Authorization: `Bearer ${ownerBearer}` } }), env);
+const legacySnapshot = { ...(await legacyBackupGet.json()).snapshot };
+delete legacySnapshot.priceChanges;
+const legacyRestore = await worker.fetch(new Request("https://x/api/admin/backup/restore", { method: "POST", headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" }, body: JSON.stringify({ source: "local", snapshot: legacySnapshot }) }), env);
+ok(legacyRestore.status === 409, "رفض استعادة نسخة قديمة لا تحفظ طلبات اعتماد الأسعار بدل فقدها");
 
 // Simulate a branch removed after snapshot, plus new post-snapshot branch/user/event.
 await env.DB.prepare("DELETE FROM branches WHERE code='SNAPONLY' AND company_code='MAIN'").run();

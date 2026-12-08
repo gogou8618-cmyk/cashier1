@@ -173,6 +173,7 @@ export interface BackupRestoreResponse {
   restoredBranches: number;
   restoredUsers?: number;
   restoredPrices: number;
+  restoredPriceChanges?: number;
   restoredEvents: number;
   branchPairing?: Array<{ code: string; key: string }>;
 }

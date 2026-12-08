@@ -313,8 +313,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
       setStatusMsg(
         tr(
           english,
-          `تمت الاستعادة الفعلية بنجاح (نسخة الأمان: ${res.safetyBackupId} · فروع: ${res.restoredBranches} · مستخدمون: ${res.restoredUsers ?? 0} · أحداث مستعادة: ${res.restoredEvents}).`,
-          `Restore applied successfully (Safety snapshot: ${res.safetyBackupId} · Branches: ${res.restoredBranches} · Users: ${res.restoredUsers ?? 0} · Events restored: ${res.restoredEvents}).`
+          `تمت الاستعادة الفعلية بنجاح (نسخة الأمان: ${res.safetyBackupId} · فروع: ${res.restoredBranches} · مستخدمون: ${res.restoredUsers ?? 0} · طلبات أسعار: ${res.restoredPriceChanges ?? 0} · أحداث مستعادة: ${res.restoredEvents}).`,
+          `Restore applied successfully (Safety snapshot: ${res.safetyBackupId} · Branches: ${res.restoredBranches} · Users: ${res.restoredUsers ?? 0} · Price approvals: ${res.restoredPriceChanges ?? 0} · Events restored: ${res.restoredEvents}).`
         ) + pairingText
       );
     } catch (err) {

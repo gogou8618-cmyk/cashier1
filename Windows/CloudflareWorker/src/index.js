@@ -1581,6 +1581,16 @@ async function handleAdmin(req, url, env, auth) {
       return { status: 400, body: { error: "الملف لا يحتوي على بيانات الفروع والأحداث" } };
     }
 
+    // Older snapshots omit price approval metadata. Refuse an unsafe restore when
+    // either the snapshot contains held Product events or the current company has approvals.
+    if (!Array.isArray(snapshot.priceChanges)) {
+      const currentChanges = await env.DB.prepare("SELECT COUNT(*) c FROM price_changes WHERE company_code=?").bind(auth.companyCode).first();
+      const snapshotHasHeldProducts = snapshot.events.some(ev => String(ev?.entity_type || ev?.entityType || "").toLowerCase() === "product" && Number(ev?.held || 0) === 1);
+      if (Number(currentChanges?.c || 0) > 0 || snapshotHasHeldProducts) {
+        return { status: 409, body: { error: "هذه نسخة قديمة لا تحتوي على سجل طلبات اعتماد الأسعار؛ تم إيقاف الاستعادة لحماية الطلبات المعلقة. أنشئ نسخة حديثة أولاً." } };
+      }
+    }
+
     // Create mandatory safety backup before applying restore
     const preRestore = await buildCompanyBackupSnapshot(env, auth.companyCode);
     const safetyId = `safety_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
@@ -1593,7 +1603,7 @@ async function handleAdmin(req, url, env, auth) {
     let restoredBranches = 0, restoredPrices = 0, restoredEvents = 0, restoredUsers = 0;
     const branchPairing = [];
     const restoreStmts = [
-      ...(Array.isArray(snapshot.priceChanges) ? [env.DB.prepare("DELETE FROM price_changes WHERE company_code=?").bind(auth.companyCode)] : []),
+      env.DB.prepare("DELETE FROM price_changes WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM mobile_return_balances WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM product_prices_by_company WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM events WHERE company=?").bind(auth.companyCode),
