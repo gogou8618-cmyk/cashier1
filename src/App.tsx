@@ -107,7 +107,7 @@ export function App() {
     if (!session || !canAccessBackup(session.role)) return;
     const runScheduledTick = async () => {
       if (autoBackupBusyRef.current) return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine;
       let prefs: { localAuto?: boolean; cloudAuto?: boolean; schedule?: string } = {};
       try {
         const raw = localStorage.getItem('cg_backup_prefs_v1');
@@ -124,8 +124,9 @@ export function App() {
       const nowMs = Date.now();
       const lastLocalAt = Number(localStorage.getItem('cg_backup_last_local_auto_v1') || 0);
       const lastCloudAt = Number(localStorage.getItem('cg_backup_last_auto_v1') || 0);
+      // Local snapshots do not require an internet connection. Cloud uploads do.
       const needLocal = localAuto && nowMs - lastLocalAt >= intervalMs;
-      const needCloud = cloudAuto && nowMs - lastCloudAt >= intervalMs;
+      const needCloud = cloudAuto && isOnline && nowMs - lastCloudAt >= intervalMs;
       if (!needLocal && !needCloud) return;
 
       autoBackupBusyRef.current = true;
@@ -136,27 +137,35 @@ export function App() {
       });
       try {
         if (needLocal) {
-          const snapshot = await client.backupExport();
-          const jsonStr = JSON.stringify(snapshot);
-          const sizeLabel = `${(new Blob([jsonStr]).size / 1024).toFixed(1)} KB`;
-          const stamp = formatDateTime12(new Date().toISOString(), english);
-          localStorage.setItem('cg_backup_last_local_auto_v1', String(Date.now()));
-          localStorage.setItem('cg_backup_last_local_v1', JSON.stringify({ time: stamp, size: sizeLabel }));
-          if (jsonStr.length <= 1_500_000) {
-            try {
-              localStorage.setItem('cg_backup_latest_local_snapshot_v1', jsonStr);
-            } catch {
-              // ignore storage quota
+          try {
+            const snapshot = await client.backupExport();
+            const jsonStr = JSON.stringify(snapshot);
+            if (jsonStr.length > 1_500_000) throw new Error('Local snapshot exceeds the safe browser-storage limit.');
+            const sizeLabel = `${(new Blob([jsonStr]).size / 1024).toFixed(1)} KB`;
+            const stamp = formatDateTime12(new Date().toISOString(), english);
+            localStorage.setItem('cg_backup_latest_local_snapshot_v1', jsonStr);
+            if (localStorage.getItem('cg_backup_latest_local_snapshot_v1') !== jsonStr) {
+              throw new Error('Local snapshot verification failed.');
             }
+            const savedAt = Date.now();
+            localStorage.setItem('cg_backup_last_local_auto_v1', String(savedAt));
+            localStorage.setItem('cg_backup_last_local_v1', JSON.stringify({ time: stamp, size: sizeLabel }));
+            await client.backupRecordActivity({
+              op: english ? 'Auto local snapshot' : 'نسخ محلي تلقائي',
+              status: english ? 'Success' : 'نجاح',
+              details: english
+                ? `Auto local snapshot saved and verified (${snapshot.eventsCount} events, ${sizeLabel})`
+                : `تم حفظ النسخة المحلية والتحقق منها (${snapshot.eventsCount} عملية، ${sizeLabel})`,
+            }).catch(() => {});
+            changed = true;
+          } catch (localError) {
+            const details = localError instanceof Error ? localError.message : String(localError);
+            await client.backupRecordActivity({
+              op: english ? 'Auto local snapshot' : 'نسخ محلي تلقائي',
+              status: english ? 'Failed' : 'فشل',
+              details,
+            }).catch(() => {});
           }
-          await client.backupRecordActivity({
-            op: english ? 'Auto local snapshot' : 'نسخ محلي تلقائي',
-            status: english ? 'Success' : 'نجاح',
-            details: english
-              ? `Auto local snapshot saved (${snapshot.eventsCount} events, ${sizeLabel})`
-              : `تم حفظ نسخة محلية تلقائية (${snapshot.eventsCount} عملية، ${sizeLabel})`,
-          }).catch(() => {});
-          changed = true;
         }
         if (needCloud) {
           await client.backupUploadCloud({ branchCode: 'ALL', label: 'Auto' });
