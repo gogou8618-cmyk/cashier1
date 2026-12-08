@@ -210,9 +210,8 @@ internal static class CloudBackupUploader
     private static HttpRequestMessage CreateRequest(HttpMethod method, string path, SyncSettings settings)
     {
         var server = (settings.ServerUrl ?? string.Empty).Trim().TrimEnd('/');
-        if (!Uri.TryCreate(server, UriKind.Absolute, out var baseUri) ||
-            (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp))
-            throw new InvalidOperationException("رابط Worker غير مضبوط أو غير صالح.");
+        if (!Uri.TryCreate(server, UriKind.Absolute, out var baseUri) || baseUri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("يجب أن يكون رابط Worker صالحًا ويستخدم HTTPS لحماية مفتاح المزامنة أثناء النقل.");
         var request = new HttpRequestMessage(method, server + path);
         request.Headers.TryAddWithoutValidation("X-CashierGold-Key", (settings.SyncKey ?? string.Empty).Trim());
         request.Headers.TryAddWithoutValidation("X-CashierGold-Company", string.IsNullOrWhiteSpace(settings.CompanyCode) ? "MAIN" : settings.CompanyCode.Trim().ToUpperInvariant());
