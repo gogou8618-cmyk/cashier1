@@ -75,7 +75,7 @@ export function getDefaultRoute(role?: string | null, platform: 'windows' | 'mob
 }
 
 export function canManageBranches(role?: string | null): boolean {
-  return isAdminRole(role);
+  return isOwnerOrAdmin(role);
 }
 
 export function canManageUsers(role?: string | null): boolean {
