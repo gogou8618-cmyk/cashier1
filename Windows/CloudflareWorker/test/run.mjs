@@ -420,6 +420,19 @@ const cashierForbiddenPush = await worker.fetch(new Request("https://x/api/sync/
 }), env);
 const cashierForbiddenPushJson = await cashierForbiddenPush.json();
 ok(cashierForbiddenPush.status === 200 && cashierForbiddenPushJson.rejected.length === 1, "منع الكاشير من إرسال نوع عملية خارج قائمة صلاحياته عبر sync push");
+const cashierDeletePush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("CASHIER-DELETE-1", "BR1", "Sale", "Delete", { InvoiceNo: "INV-1" })])
+}), env);
+const managerDeletePush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST", headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("MANAGER-DELETE-1", "BR1", "Sale", "Delete", { InvoiceNo: "INV-1" })])
+}), env);
+const mobileInvalidOperation = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "BR1", entityType: "Sale", operation: "Delete", payload: { InvoiceNo: "INV-1" } })
+}), env);
+ok((await cashierDeletePush.json()).rejected.length === 1 && (await managerDeletePush.json()).rejected.length === 1 && mobileInvalidOperation.status === 400, "تطبيق نفس قواعد نوع العملية على sync push وmobile operations للمدير والكاشير");
 const br1CashierStatusRes = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}` } }), env);
 const br1CashierStatus = await br1CashierStatusRes.json();
 ok(
