@@ -59,7 +59,7 @@ public partial class BackupPage : Page
         PageTitle.Text = ar ? "النسخة الاحتياطية" : "Backup & Restore";
         PageDescription.Text = ar ? "نسخ محلية آمنة ورفع مشفر إلى Cloudflare R2 عند إعداد الاتصال." : "Secure local backups and encrypted uploads to Cloudflare R2 once configured.";
         CloudTitle.Text = ar ? "حالة Cloudflare R2" : "Cloudflare R2 status";
-        CloudDescription.Text = ar ? "لا تُحفظ الأسرار داخل البرنامج. تُقرأ بيانات حساب Cloudflare R2 ومفتاح التشفير من متغيرات بيئة Windows." : "Secrets are not embedded in the app. Cloudflare R2 account credentials and the encryption key are read from Windows environment variables.";
+        CloudDescription.Text = ar ? "لا تُحفظ المفاتيح داخل البرنامج. رابط Worker ومفتاح الشركة من إعدادات الفروع، ومفتاح تشفير النسخة من متغير Windows؛ وربط Bucket يتم على Worker." : "Keys are not embedded in the app. The Worker URL and company key come from Branch Settings, the archive key comes from a Windows environment variable, and the bucket is bound on the Worker.";
         MegaSetupButton.Content = Icons.Label("info", ar ? "عرض متطلبات الربط" : "View connection requirements", 20);
         UploadCloudButton.Content = Icons.Label("upload", ar ? "رفع نسخة إلى Cloudflare R2 الآن" : "Upload backup to Cloudflare R2 now", 20);
         CloudStatusText.Text = CloudBackupUploader.IsConfigured ? (ar ? "Cloudflare R2: الإعدادات موجودة؛ لم يُختبر الاتصال بعد" : "Cloudflare R2: configured; connectivity not yet tested") : (ar ? "Cloudflare R2: يحتاج إعداد الاتصال" : "Cloudflare R2: setup required");
