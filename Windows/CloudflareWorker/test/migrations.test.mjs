@@ -7,8 +7,10 @@ try {
   // Minimal pre-tenant production-shaped schema, including representative live data.
   db.exec(`
     CREATE TABLE events (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT, branch_code TEXT,
-      entity_type TEXT, operation TEXT, held INTEGER NOT NULL DEFAULT 0
+      id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE,
+      company TEXT, branch_code TEXT, device_id TEXT, entity_type TEXT,
+      operation TEXT, payload TEXT, created_at TEXT, received_at TEXT,
+      held INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE branches (
       code TEXT PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL,
@@ -27,7 +29,8 @@ try {
     INSERT INTO branches(code,name,key_hash,created_at) VALUES('BR1','فرع قائم','hash-br1','2026-01-01');
     INSERT INTO owner_users(username,password_hash,role,display_name,updated_at) VALUES('gold','preserved-hash','Admin','gold','2026-01-01');
     INSERT INTO refresh_tokens(id,token_hash) VALUES('rt-1','refresh-hash');
-    INSERT INTO events(company,branch_code,entity_type,operation,held) VALUES('ACME','BR1','Product','Upsert',0);
+    INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held)
+      VALUES('same-client-event','ACME','BR1','device-acme','Product','Upsert','{}','2026-01-01','2026-01-01',0);
     INSERT INTO price_changes(id,branch_code,status) VALUES(1,'BR1','pending');
     INSERT INTO sync_log(id,branch_code,direction) VALUES(1,'BR1','server');
     INSERT INTO product_prices(barcode,price,updated_at,decided_by) VALUES('111',125,'2026-01-01','gold');
@@ -40,6 +43,7 @@ try {
     "0002_rbac_tenants_backups.sql",
     "0003_fix_composite_primary_keys.sql",
     "0004_r2_archive_index.sql",
+    "0005_company_scoped_event_ids.sql",
   ]) {
     db.exec(fs.readFileSync(new URL(file, migrationRoot), "utf8"));
   }
@@ -51,6 +55,11 @@ try {
   assert.equal(db.prepare("SELECT requests FROM usage_daily_by_company WHERE day='2026-01-01'").get().requests, 7);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM price_changes").get().n, 1);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sync_log").get().n, 1);
+  assert.equal(db.prepare("SELECT event_id FROM events WHERE company='ACME'").get().event_id, "same-client-event");
+  db.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .run("same-client-event","MAIN","BR1","device-main","Expense","Create","{}","2026-01-02","2026-01-02",0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE event_id='same-client-event'").get().n, 2);
+
 
   db.prepare("INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES(?,?,?,?,?)")
     .run("BR1","MAIN","Main branch","hash-main","2026-01-02");
