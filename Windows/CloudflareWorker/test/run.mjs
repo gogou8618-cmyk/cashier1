@@ -115,7 +115,7 @@ const acmeSecondBranchResponse = await worker.fetch(new Request("https://x/api/a
 ok(acmeSecondBranchResponse.status === 200, "مفتاح الإدارة المركزي ينشئ فرعًا داخل الشركة المحددة");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
-ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 1 && acmeStatus.branches[0].code === "AC1", "حصر لوحة إدارة الفروع في الشركة المصادق عليها");
+ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 2 && acmeStatus.branches.some(b => b.code === "AC1") && acmeStatus.branches.some(b => b.code === "AC2"), "حصر لوحة إدارة الفروع في الشركة المصادق عليها مع عرض فروعها فقط");
 const acmeUsersResponse = await worker.fetch(new Request("https://x/api/admin/users", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeUsers = await acmeUsersResponse.json();
 ok(acmeUsersResponse.status === 200 && acmeUsers.users.length === 1 && acmeUsers.users[0].username === "acme-owner", "حصر إدارة المستخدمين في الشركة المصادق عليها");
