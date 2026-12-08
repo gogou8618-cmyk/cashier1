@@ -1,6 +1,9 @@
 import fs from "node:fs"; import assert from "node:assert/strict"; import { DatabaseSync } from "node:sqlite";
-import worker from "../src/index.js"; import { makeD1 } from "./d1shim.js";
-const env = { DB: makeD1(fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8")), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
+import worker from "../../../server/worker.mjs"; import { makeD1 } from "./d1shim.js";
+const cloudflareSchema = fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const nodeSchema = fs.readFileSync(new URL("../../../server/schema.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+assert.equal(nodeSchema, cloudflareSchema, "Node and Cloudflare D1 schemas must remain identical");
+const env = { DB: makeD1(nodeSchema), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
 const r2Objects = new Map();
 const testR2 = {
   async put(key, value) { r2Objects.set(key, Buffer.from(value)); },
