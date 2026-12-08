@@ -221,6 +221,8 @@ public partial class BackupPage : Page
     {
         string? tempDb = null;
         string? safetyDb = null;
+        string? settingsTemp = null;
+        string? settingsPath = null;
         bool safetyDbValidated = false;
         try
         {
@@ -277,6 +279,39 @@ public partial class BackupPage : Page
                 + "\n\n" + (ar ? "البيانات الحالية:\n" : "Current data:\n") + Describe(currentCounts)
                 + "\n\n" + (ar ? "سيتم استبدال البيانات الحالية بالنسخة، وتُحفظ نسخة أمان أولاً. هل تتابع؟" : "Current data will be replaced by this backup (a safety copy is kept first). Continue?");
             if (LanguageManager.Box(confirmText, "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return false;
+
+            // Prepare settings restore before replacing the live database. The backup deliberately
+            // redacts SyncKey, so merge the current device key into the parsed backup settings.
+            var settingsEntry = archive.GetEntry("settings.json");
+            if (settingsEntry != null)
+            {
+                settingsPath = Path.Combine(dataDir, "settings.json");
+                settingsTemp = settingsPath + ".restore." + restoreToken + ".tmp";
+                using (var input = settingsEntry.Open())
+                using (var output = new FileStream(settingsTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    input.CopyTo(output);
+
+                try
+                {
+                    var backupSettings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsTemp)) as System.Text.Json.Nodes.JsonObject
+                        ?? throw new InvalidDataException("Backup settings file is not a valid JSON object.");
+                    System.Text.Json.Nodes.JsonNode? currentSyncKey = null;
+                    if (File.Exists(settingsPath))
+                    {
+                        var currentSettings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsPath)) as System.Text.Json.Nodes.JsonObject
+                            ?? throw new InvalidDataException("Current settings file is unreadable; restore stopped before changing the database.");
+                        currentSyncKey = currentSettings["SyncKey"]?.DeepClone();
+                    }
+                    backupSettings["SyncKey"] = currentSyncKey ?? System.Text.Json.Nodes.JsonValue.Create("");
+                    File.WriteAllText(settingsTemp, backupSettings.ToJsonString());
+                }
+                catch
+                {
+                    try { if (settingsTemp != null && File.Exists(settingsTemp)) File.Delete(settingsTemp); } catch { }
+                    settingsTemp = null;
+                    throw;
+                }
+            }
 
             // Preserve current data through SQLite's backup API. Pooling must be disabled:
             // Microsoft.Data.Sqlite can otherwise keep the destination DB handle alive after
@@ -350,34 +385,35 @@ public partial class BackupPage : Page
                 restored.BackupDatabase(live);
             }
 
-            var settingsEntry = archive.GetEntry("settings.json");
-            if (settingsEntry != null)
-            {
-                var settingsPath = Path.Combine(dataDir, "settings.json");
-                var settingsTemp = settingsPath + ".restore." + restoreToken + ".tmp";
-                using (var input = settingsEntry.Open())
-                using (var output = new FileStream(settingsTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output);
-                // النسخة الاحتياطية محلية غير مشفّرة، فمفتاح المزامنة SyncKey محذوف منها عمدًا؛
-                // نحافظ على مفتاح هذا الجهاز الحالي بدل استبداله بقيمة فارغة من النسخة.
-                try
-                {
-                    var currentKey = (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsPath)) as System.Text.Json.Nodes.JsonObject)?["SyncKey"]?.GetValue<string>();
-                    if (!string.IsNullOrWhiteSpace(currentKey))
-                    {
-                        var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsTemp));
-                        if (node != null) { node["SyncKey"] = currentKey; File.WriteAllText(settingsTemp, node.ToJsonString()); }
-                    }
-                }
-                catch { /* لو فشل الدمج، تُستعاد الإعدادات كما هي ويُعاد ضبط مفتاح المزامنة يدويًا */ }
-                File.Move(settingsTemp, settingsPath, true);
-            }
-            try { BackupExtras.RestoreFrom(archive, dataDir); } catch { /* الملفات الإضافية لا تُفشل الاستعادة */ }
-            // Prove the restore worked: the live database must now hold exactly what the backup held.
+            // Verify the live database before applying settings or optional files.
             var afterCounts = BackupContent.ReadCounts(DbPath);
             if (afterCounts != backupCounts)
+            {
+                if (safetyDbValidated && safetyDb is not null)
+                {
+                    using var safetySource = new SqliteConnection(new SqliteConnectionStringBuilder
+                    {
+                        DataSource = safetyDb, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 30
+                    }.ToString());
+                    using var liveRollback = new SqliteConnection(new SqliteConnectionStringBuilder
+                    {
+                        DataSource = DbPath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 30
+                    }.ToString());
+                    safetySource.Open();
+                    liveRollback.Open();
+                    safetySource.BackupDatabase(liveRollback);
+                }
                 throw new InvalidDataException(ar
-                    ? "فشل التحقق بعد الاستعادة: أرقام قاعدة البيانات لا تطابق النسخة. نسخة الأمان محفوظة في: " + (safetyDb ?? "-")
-                    : "Post-restore verification failed: the database does not match the backup. The safety copy is kept at: " + (safetyDb ?? "-"));
+                    ? "فشل التحقق بعد الاستعادة؛ تمت إعادة قاعدة البيانات الحالية من نسخة الأمان: " + (safetyDb ?? "-")
+                    : "Post-restore verification failed; the current database was rolled back from the safety copy: " + (safetyDb ?? "-"));
+            }
+
+            if (settingsTemp is not null && settingsPath is not null)
+            {
+                File.Move(settingsTemp, settingsPath, true);
+                settingsTemp = null;
+            }
+            try { BackupExtras.RestoreFrom(archive, dataDir); } catch { /* optional files must not interrupt database recovery */ }
             LanguageManager.Box((ar ? "تم استرجاع النسخة والتحقق منها ✓\n" : "Backup restored and verified ✓\n") + Describe(afterCounts)
                 + "\n\n" + (ar ? "أغلق البرنامج وافتحه مرة أخرى لإعادة تحميل البيانات." : "Close and reopen the program to reload the data."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
             RefreshStatus();
@@ -387,6 +423,7 @@ public partial class BackupPage : Page
         {
             // Only remove temporary files created by this invocation. Never delete safety ZIPs.
             try { if (tempDb is not null && File.Exists(tempDb)) File.Delete(tempDb); } catch { }
+            try { if (settingsTemp is not null && File.Exists(settingsTemp)) File.Delete(settingsTemp); } catch { }
             // Retain a validated pre-restore database permanently as the recovery point.
             // Delete it only when creation/validation failed and it is not a usable backup.
             try { if (!safetyDbValidated && safetyDb is not null && File.Exists(safetyDb)) File.Delete(safetyDb); } catch { }
