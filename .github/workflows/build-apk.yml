@@ -96,9 +96,11 @@ jobs:
             echo "CASHIERGOLD_KEY_PASSWORD=$KEY_PASS"
           } >> "$GITHUB_ENV"
 
-      - name: Install dependencies, verify lint/tests, and sync Capacitor
+      - name: Install dependencies, audit, verify lint/tests, and sync Capacitor
         run: |
           npm install
+          npm audit --json > npm-audit.json || true
+          node -e "const a=require('./npm-audit.json'); for (const [name,v] of Object.entries(a.vulnerabilities || {})) console.log(name + ': ' + v.severity + '; fix=' + JSON.stringify(v.fixAvailable) + '; via=' + v.via.map(x => typeof x === 'string' ? x : x.title).join(' | '))"
           npm run lint
           npm test
           npm run android:sync
