@@ -41,6 +41,9 @@ public partial class BranchesPage : Page
     List<BranchRow> _rows = new();
     static string T(string s) => LanguageManager.T(s);
     bool OwnerCanManage => Session.IsOwner && _role == "owner";
+    // إنشاء الفروع محصور بحساب مدير النظام المحلي (ومن ضمنه gold)،
+    // مع اتصال ناجح ومفتاح إدارة معترف به من الخادم.
+    bool AdminCanAddBranch => Session.IsAdmin && _online && (_role == "owner" || _role == "admin");
 
     public BranchesPage()
     {
@@ -109,7 +112,7 @@ public partial class BranchesPage : Page
         LastOkText.Text = string.IsNullOrWhiteSpace(s.LastSuccessfulSync) ? T("آخر اتصال/مزامنة ناجحة: لم يحدث بعد") : T("آخر اتصال/مزامنة ناجحة: ") + s.LastSuccessfulSync;
         var canConfigure = Session.IsAdmin;
         SaveBtn.IsEnabled = canConfigure;
-        AddBranchBtn.IsEnabled = OwnerCanManage;
+        AddBranchBtn.IsEnabled = AdminCanAddBranch;
         BranchNote.Text = OwnerCanManage ? "" : (Session.IsOwner
             ? T("إدارة الفروع تحتاج اتصالًا بمفتاح مالك الشركة.")
             : T("إدارة الفروع متاحة لصاحب الشركة أو مدير النظام فقط."));
@@ -346,7 +349,7 @@ public partial class BranchesPage : Page
 
     async void AddBranch_Click(object s, RoutedEventArgs e)
     {
-        if (!OwnerCanManage) { LanguageManager.Box(T("إضافة الفروع تحتاج صاحب الشركة أو مدير النظام مع مفتاح مالك متصل بالخادم.")); return; }
+        if (!AdminCanAddBranch) { LanguageManager.Box(T("إضافة الفروع متاحة لحساب مدير النظام فقط، بعد الاتصال بالخادم بمفتاح إدارة صالح.")); return; }
 
         var body = new StackPanel { Margin = new Thickness(26, 16, 26, 0), FlowDirection = LanguageManager.Direction };
         body.Children.Add(new TextBlock { Text = T("كود الفرع (اتولد تلقائي ويمكنك تعديله)"), FontWeight = FontWeights.SemiBold });
@@ -393,7 +396,7 @@ public partial class BranchesPage : Page
                 db.SyncQueue.Add(new SyncQueue { EntityType = "Branch", EntityId = b.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(b) }); db.SaveChanges();
             }
             await RefreshServerAsync(true); // تأكيد أن حالة الاتصال/الصلاحية محدّثة قبل الحكم عليها (قد تكون قديمة لو جه المستخدم من صفحة الإعدادات مباشرة)
-            if (OwnerCanManage)
+            if (AdminCanAddBranch)
             {
                 var r = await CentralClient.SendAsync(HttpMethod.Post, "/api/admin/branches", new { code = c, name = n });
                 if (r.status == 200) { var d = JsonDocument.Parse(r.body).RootElement; ShowKeyDialog(c, n, Str(d, "key"), "تم تسجيل الفرع على الخادم. انسخ كود الربط وضعه في جهاز الفرع:"); }
