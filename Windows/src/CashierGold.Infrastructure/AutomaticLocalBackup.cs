@@ -59,6 +59,8 @@ internal static class AutomaticLocalBackup
     public static void TryCreateAfterWrite() => TryCreate(force: false);
 
     /// <summary>Creates a safety snapshot for shift close even if routine automatic snapshots are disabled.</summary>
+    public static bool TryCreateForShiftOpen() => TryCreate(force: true);
+
     public static bool TryCreateForShiftClose() => TryCreate(force: true);
 
     private static bool TryCreate(bool force)
