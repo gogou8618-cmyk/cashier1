@@ -448,6 +448,7 @@ await env.DB.prepare("UPDATE owner_users SET display_name='Changed After Snapsho
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC3", name: "فرع بعد النسخة" })).s === 200, "إنشاء فرع بعد النسخة لاختبار تعطيله عند الاستعادة");
 ok((await call("POST", "/api/admin/users", "owner-secret", { username: "post-snapshot-user", password: "Strong-Pass-123!", role: "Owner", displayName: "مستخدم بعد النسخة" })).s === 201, "إنشاء مستخدم بعد النسخة لاختبار إيقافه عند الاستعادة");
 const goldBeforeRestore = await env.DB.prepare("SELECT password_hash,role,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN'").first();
+await env.DB.prepare("DELETE FROM branches WHERE code='BR2' AND company_code='MAIN'").run();
 
 // Simulate enabling a dedicated BACKUP_KEY after older backups were encrypted with JWT_SECRET.
 env.BACKUP_KEY = "dedicated-backup-key-for-cashier-gold-tests-2026";
@@ -468,6 +469,7 @@ const rebuiltReturnBalances = await env.DB.prepare("SELECT COUNT(*) c FROM mobil
 ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية");
 ok(restoredOwner?.display_name === ownerBeforeRestore?.display_name, "استعادة أسماء المستخدمين وأدوارهم من بيانات النسخة");
 ok(disabledPostSnapshotUser?.active === 0 && disabledPostSnapshotBranch?.active === 0, "تعطيل المستخدمين والفروع التي أُنشئت بعد تاريخ النسخة دون حذفها");
+ok(restoreJson.restoredBranchKeys.some(b => b.code === "BR2" && !!b.key && b.key !== k1), "إرجاع مفتاح جديد للفرع الذي أعيد إنشاؤه بعد فقد مفتاحه القديم");
 ok(goldAfterRestore?.password_hash === goldBeforeRestore?.password_hash && goldAfterRestore?.role === goldBeforeRestore?.role && goldAfterRestore?.active === goldBeforeRestore?.active, "الاستعادة لا تغيّر حساب gold أو كلمة مروره أو صلاحياته");
 ok(restoreJson.restoredPriceChanges >= 1 && !!restoredPending?.event_row, "استعادة طلبات الأسعار المعلقة وربطها بالأحداث المستعادة");
 ok(rebuiltReturnBalances.c > 0 && restoreJson.restoredReturnBalances > 0, "إعادة بناء أرصدة المرتجعات من فواتير البيع والمرتجعات المستعادة");
