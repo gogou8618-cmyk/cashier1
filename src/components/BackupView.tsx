@@ -119,7 +119,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
 
   useEffect(() => {
     loadOverview();
-    loadLatestLocalBackupSnapshot().then((saved) => setLocalAutoAvailable(!!saved)).catch(() => setLocalAutoAvailable(false));
+    loadLatestLocalBackupSnapshot(session.companyCode).then((saved) => setLocalAutoAvailable(!!saved)).catch(() => setLocalAutoAvailable(false));
   }, [loadOverview]);
 
   const pushActivity = useCallback(
@@ -239,7 +239,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         // ignore
       }
       loadOverview();
-      loadLatestLocalBackupSnapshot().then((saved) => setLocalAutoAvailable(!!saved)).catch(() => setLocalAutoAvailable(false));
+      loadLatestLocalBackupSnapshot(session.companyCode).then((saved) => setLocalAutoAvailable(!!saved)).catch(() => setLocalAutoAvailable(false));
     };
     window.addEventListener('cg-backup-updated', onBackupUpdated);
     return () => window.removeEventListener('cg-backup-updated', onBackupUpdated);
@@ -248,7 +248,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   const handleRestoreLatestLocalSnapshot = async () => {
     setBusy(true);
     try {
-      const saved = await loadLatestLocalBackupSnapshot();
+      const saved = await loadLatestLocalBackupSnapshot(session.companyCode);
       if (!saved) throw new Error(tr(english, 'لا توجد نسخة محلية تلقائية محفوظة', 'No automatic local snapshot is available'));
       const parsed = JSON.parse(saved.payload) as BackupSnapshotPayload;
       if (parsed.app !== 'Cashier Gold' || !Array.isArray(parsed.events) || !Array.isArray(parsed.branches) || !Array.isArray(parsed.priceChanges) || parsed.companyCode !== session.companyCode) {
