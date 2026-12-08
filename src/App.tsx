@@ -108,6 +108,7 @@ export function App() {
     const runScheduledTick = async () => {
       if (autoBackupBusyRef.current) return;
       const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+      // This snapshot is exported from the Worker API; do not report a fresh local backup while offline.
       let prefs: { localAuto?: boolean; cloudAuto?: boolean; schedule?: string } = {};
       try {
         const raw = localStorage.getItem('cg_backup_prefs_v1');
@@ -124,8 +125,7 @@ export function App() {
       const nowMs = Date.now();
       const lastLocalAt = Number(localStorage.getItem('cg_backup_last_local_auto_v1') || 0);
       const lastCloudAt = Number(localStorage.getItem('cg_backup_last_auto_v1') || 0);
-      // Local snapshots do not require an internet connection. Cloud uploads do.
-      const needLocal = localAuto && nowMs - lastLocalAt >= intervalMs;
+      const needLocal = localAuto && isOnline && nowMs - lastLocalAt >= intervalMs;
       const needCloud = cloudAuto && isOnline && nowMs - lastCloudAt >= intervalMs;
       if (!needLocal && !needCloud) return;
 
