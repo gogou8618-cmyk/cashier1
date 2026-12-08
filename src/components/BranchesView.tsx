@@ -4,7 +4,7 @@ import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, SessionData, StatusResponse, SyncLogEntry } from '../types';
 import { formatDateTime, money } from '../utils/events';
-import { canManageBranches } from '../utils/permissions';
+import { isAdminRole } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -56,7 +56,7 @@ export const BranchesView: React.FC<Props> = ({
   const [editingCode, setEditingCode] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
 
-  const isAdmin = canManageBranches(session.role);
+  const isAdmin = isAdminRole(session.role);
   const baseServerUrl = (session.serverUrl || window.location.origin).replace(/\/+$/, '');
 
   const load = useCallback(async () => {
