@@ -16,8 +16,12 @@ internal static class AutomaticLocalBackup
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static int _queued;
+    private static int _deferredQueued;
+    private static long _writeVersion;
+    private static long _snapshotVersion;
     private static DateTime _lastSnapshotUtc = DateTime.MinValue;
     private static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(45);
+    private static readonly Timer DeferredSnapshotTimer = new(_ => RunDeferredSnapshot(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     private static string Root => AppDataPaths.Root;
     private static string DatabasePath => Path.Combine(Root, "cashier.db");
     private static string BackupDirectory => Path.Combine(Root, "Backups");
@@ -25,21 +29,61 @@ internal static class AutomaticLocalBackup
 
     public static void RequestAfterWrite()
     {
-        // لا نعمل نسخة محلية فورية لكل عملية حفظ: فاصل أدنى بين النسخ حتى لا يُحمَّل القرص
-        // مع بيع متواصل. نسخة الأمان عند قفل الشيفت (TryCreateForShiftClose) تتجاوز هذا الفاصل دائمًا.
-        if (DateTime.UtcNow - _lastSnapshotUtc < MinInterval) return;
-        if (Interlocked.Exchange(ref _queued, 1) != 0) return;
+        if (!BackupPreferences.Load().LocalAuto || !File.Exists(DatabasePath)) return;
+        Interlocked.Increment(ref _writeVersion);
+        QueueSnapshot();
+    }
+
+    private static void QueueSnapshot()
+    {
+        if (!BackupPreferences.Load().LocalAuto || !File.Exists(DatabasePath)) return;
+        if (DateTime.UtcNow - _lastSnapshotUtc < MinInterval || Interlocked.Exchange(ref _queued, 1) != 0)
+        {
+            ScheduleDeferredSnapshot();
+            return;
+        }
         _ = Task.Run(() =>
         {
             try { TryCreateAfterWrite(); }
-            finally { Interlocked.Exchange(ref _queued, 0); }
+            finally
+            {
+                Interlocked.Exchange(ref _queued, 0);
+                if (Interlocked.Read(ref _writeVersion) > Interlocked.Read(ref _snapshotVersion))
+                    ScheduleDeferredSnapshot();
+            }
         });
     }
 
-    public static void TryCreateAfterWrite() => TryCreate(force: false);
+    private static void ScheduleDeferredSnapshot()
+    {
+        if (!BackupPreferences.Load().LocalAuto || !File.Exists(DatabasePath)) return;
+        var remaining = MinInterval - (DateTime.UtcNow - _lastSnapshotUtc);
+        if (remaining < TimeSpan.FromSeconds(1)) remaining = TimeSpan.FromSeconds(1);
+        if (Interlocked.Exchange(ref _deferredQueued, 1) == 0)
+            DeferredSnapshotTimer.Change(remaining, Timeout.InfiniteTimeSpan);
+    }
+
+    private static void RunDeferredSnapshot()
+    {
+        if (Interlocked.Exchange(ref _deferredQueued, 0) == 0) return;
+        QueueSnapshot();
+    }
+
+    public static void TryCreateAfterWrite()
+    {
+        var version = Interlocked.Read(ref _writeVersion);
+        if (TryCreate(force: false))
+            Interlocked.Exchange(ref _snapshotVersion, version);
+    }
 
     /// <summary>Creates a safety snapshot for shift close even if routine automatic snapshots are disabled.</summary>
-    public static bool TryCreateForShiftClose() => TryCreate(force: true);
+    public static bool TryCreateForShiftClose()
+    {
+        var version = Interlocked.Read(ref _writeVersion);
+        var created = TryCreate(force: true);
+        if (created) Interlocked.Exchange(ref _snapshotVersion, version);
+        return created;
+    }
 
     private static bool TryCreate(bool force)
     {
