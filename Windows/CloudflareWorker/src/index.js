@@ -1103,6 +1103,9 @@ async function handleR2BackupUpload(req, env, auth) {
   }
   const bytes = new Uint8Array(await req.arrayBuffer());
   if (bytes.byteLength < 32 || bytes.byteLength > maxBytes) return { status: 400, body: { error: "ملف النسخة غير صالح أو حجمه خارج الحدود" } };
+  if (bytes[0] !== 0x43 || bytes[1] !== 0x47 || bytes[2] !== 0x42 || bytes[3] !== 0x41) {
+    return { status: 400, body: { error: "الملف ليس بتنسيق النسخة المشفرة CGBA؛ تم رفض رفع بيانات غير مشفرة" } };
+  }
   const id = "r2_" + Date.now() + "_" + crypto.randomUUID().slice(0, 10);
   const key = `${auth.companyCode}/archives/${branchCode}/${id}.cgba`;
   const label = String(req.headers.get("X-CashierGold-Backup-Label") || `CashierGold_${branchCode}_${now().slice(0, 10)}`).slice(0, 120);

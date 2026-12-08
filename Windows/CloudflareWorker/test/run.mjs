@@ -149,6 +149,8 @@ const forbiddenR2Download = await worker.fetch(new Request("https://x/api/backup
 ok(forbiddenR2Download.status === 403 || forbiddenR2Download.status === 404, "عزل نسخ R2 بين الشركات والفروع (403/404)");
 const emptyR2Upload = await worker.fetch(new Request("https://x/api/backup/upload", { method: "POST", headers: { ...r2UploadHeaders, "X-CashierGold-Backup-Has-Data": "false" }, body: new Uint8Array([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]) }), env);
 ok(emptyR2Upload.status === 422, "رفض رفع نسخة فارغة إلى R2 دون المساس بالنسخ السابقة");
+const plaintextR2Upload = await worker.fetch(new Request("https://x/api/backup/upload", { method: "POST", headers: { ...r2UploadHeaders, "X-CashierGold-Backup-Has-Data": "true" }, body: new Uint8Array([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]) }), env);
+ok(plaintextR2Upload.status === 400, "رفض رفع ملف غير مشفر إلى R2 حتى لو ادعى العميل أنه يحتوي بيانات");
 const crossCompanySameEventId = await call("POST", "/api/sync/push", acmeBranch.key, [env2("E1", "AC1", "Expense", "Create", { Expense: { Description: "Cross-tenant idempotency test", Amount: 12 } }, "ACME")]);
 ok(crossCompanySameEventId.j.acceptedEventIds.includes("E1") && env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE event_id='E1'").get().c === 2, "السماح بنفس EventId في شركتين دون تصادم أو إسقاط العملية");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
