@@ -1775,8 +1775,10 @@ async function handleAdmin(req, url, env, auth) {
         const status = String(pc?.status || "pending").toLowerCase();
         if (!barcode || !snapshotBranchCodes.has(branchCode) || !Number.isFinite(newPrice) || !["pending", "approved", "rejected"].includes(status)) continue;
         const createdAt = pc.created_at || pc.createdAt || now();
-        const inserted = await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?,?,NULL,?,?,?) RETURNING id")
-          .bind(auth.companyCode, barcode, pc.name || null, pc.old_price ?? pc.oldPrice ?? null, newPrice, branchCode, status, createdAt, pc.decided_at || pc.decidedAt || null, pc.decided_by || pc.decidedBy || null).first();
+        await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?,?,NULL,?,?,?)")
+          .bind(auth.companyCode, barcode, pc.name || null, pc.old_price ?? pc.oldPrice ?? null, newPrice, branchCode, status, createdAt, pc.decided_at || pc.decidedAt || null, pc.decided_by || pc.decidedBy || null).run();
+        const inserted = await env.DB.prepare("SELECT id FROM price_changes WHERE company_code=? AND barcode=? AND branch_code=? AND new_price=? AND status=? AND created_at=? ORDER BY id DESC LIMIT 1")
+          .bind(auth.companyCode, barcode, branchCode, newPrice, status, createdAt).first();
         if (inserted?.id) {
           restoredPriceChanges++;
           const eventId = String(pc.event_id || pc.eventId || "").trim();
