@@ -506,4 +506,11 @@ const eventIndexes = migrationEventsDb.prepare("PRAGMA index_list('events')").al
 ok(eventIndexes.includes("ix_events_pull") && eventIndexes.includes("ix_events_company_branch_type"), "Migration 0004 restores event query indexes");
 migrationEventsDb.close();
 
+let scheduledTask;
+await worker.scheduled({ cron: "*/15 * * * *", scheduledTime: Date.now() }, env, { waitUntil(promise) { scheduledTask = promise; } });
+const scheduledResults = await scheduledTask;
+const mainScheduledCount = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='MAIN' AND branch_code='ALL' AND kind='cloud'").first();
+const acmeScheduledCount = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='ACME' AND branch_code='ALL' AND kind='cloud'").first();
+ok(scheduledResults.length >= 2 && scheduledResults.every(x => x.ok) && mainScheduledCount.c === 2 && acmeScheduledCount.c === 1, "النسخ السحابي المجدول يعمل دون تشغيل جهاز المحل ويحتفظ بنسختين لكل شركة");
+
 console.log(`\n${pass} checks passed`);

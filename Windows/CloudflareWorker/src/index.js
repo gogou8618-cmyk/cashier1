@@ -1748,7 +1748,35 @@ async function handleAdmin(req, url, env, auth) {
   return { status: 404, body: { error: "مسار غير معروف" } };
 }
 
+
+async function runScheduledCloudBackups(env) {
+  await ensureWorkerSchema(env);
+  if (!env.BACKUP_BUCKET) throw new Error("BACKUP_BUCKET غير مربوط؛ تم إيقاف النسخ المجدول حتى لا تُحفظ النسخ في مخزن بديل دون علم المستخدم");
+  const companies = await env.DB.prepare("SELECT code FROM companies WHERE active=1 ORDER BY code").all();
+  const results = [];
+  for (const company of companies.results || []) {
+    const companyCode = String(company.code || "").trim().toUpperCase();
+    if (!companyCode) continue;
+    try {
+      const snapshot = await buildCompanyBackupSnapshot(env, companyCode);
+      const stored = await storeBackupArtifact(env, companyCode, "ALL", "Scheduled every 15 minutes", snapshot);
+      await pruneOldCloudBackups(env, companyCode, "ALL", 2);
+      await recordBackupActivity(env, companyCode, "نسخ سحابي مجدول كل 15 دقيقة", "نجاح", "Cloudflare Worker", `${snapshot.eventsCount} events · ${stored.storage || "R2"}`);
+      results.push({ companyCode, ok: true, id: stored.id });
+    } catch (err) {
+      await recordBackupActivity(env, companyCode, "نسخ سحابي مجدول كل 15 دقيقة", "فشل", "Cloudflare Worker", String(err?.message || err).slice(0, 300));
+      results.push({ companyCode, ok: false, error: String(err?.message || err) });
+    }
+  }
+  return results;
+}
+
 export default {
+  async scheduled(controller, env, ctx) {
+    const task = runScheduledCloudBackups(env);
+    if (ctx?.waitUntil) ctx.waitUntil(task);
+    else await task;
+  },
   async fetch(req, env) {
     const url = new URL(req.url);
     const bytesIn = Number(req.headers.get("content-length") || 0);
