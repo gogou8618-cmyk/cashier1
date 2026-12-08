@@ -1076,7 +1076,7 @@ function base64ToBytes(value) {
 }
 
 async function pruneOldDesktopArchives(env, companyCode, branchCode, keep = 2) {
-  const rs = await env.DB.prepare("SELECT id,payload FROM cloud_backups WHERE company_code=? AND branch_code=? AND kind='desktop-archive' ORDER BY created_at DESC,id DESC").bind(companyCode, branchCode).all();
+  const rs = await env.DB.prepare("SELECT id,payload FROM cloud_backups WHERE company_code=? AND branch_code=? AND kind='desktop-archive' undefined").bind(companyCode, branchCode).all();
   for (const victim of (rs.results || []).slice(keep)) {
     if (typeof victim.payload === "string" && victim.payload.startsWith("r2:") && env.BACKUP_BUCKET) {
       try { await env.BACKUP_BUCKET.delete(victim.payload.slice(3)); } catch { }
@@ -1515,7 +1515,7 @@ async function handleAdmin(req, url, env, auth) {
   if (path === "/api/admin/backup/archive/latest" && m === "GET") {
     if (!env.BACKUP_BUCKET) return { status: 503, body: { error: "تخزين Cloudflare R2 غير مربوط على الخادم" } };
     const branchCode = String(url.searchParams.get("branchCode") || "MAIN").trim().toUpperCase();
-    const row = await env.DB.prepare("SELECT id,branch_code,payload,size_bytes,created_at FROM cloud_backups WHERE company_code=? AND branch_code=? AND kind='desktop-archive' ORDER BY created_at DESC,id DESC LIMIT 1").bind(auth.companyCode, branchCode).first();
+    const row = await env.DB.prepare("SELECT id,branch_code,payload,size_bytes,created_at FROM cloud_backups WHERE company_code=? AND branch_code=? AND kind='desktop-archive' ORDER BY created_at DESC,rowid DESC LIMIT 1").bind(auth.companyCode, branchCode).first();
     if (!row) return { status: 404, body: { error: "لا توجد نسخة Windows سحابية لهذا الفرع" } };
     const key = String(row.payload || "").startsWith("r2:") ? String(row.payload).slice(3) : "";
     if (!key) return { status: 500, body: { error: "مرجع ملف النسخة في R2 غير صالح" } };
