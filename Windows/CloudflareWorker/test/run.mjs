@@ -417,9 +417,12 @@ const mainPullMobPrice = await (await worker.fetch(new Request("https://x/api/sy
 ok(mainPullMobPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 77), "تحديث سعر المالك من الموبايل يصل لكل الفروع عبر CENTRAL");
 
 // Real encrypted cloud backup (keeps latest 2), full export, and point-in-time restore
-await call("POST", "/api/sync/push", nk, [
-  env2("RESTORE-PENDING-PRICE", "BR1", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 66 })
-]);
+const restorePendingEventId = "MAIN:RESTORE-PENDING-PRICE-SEED";
+await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,1)")
+  .bind(restorePendingEventId, "MAIN", "BR1", "restore-test", "Product", "Upsert", JSON.stringify({ Barcode: "111", Name: "خاتم", SalePrice: 66 }), new Date().toISOString(), new Date().toISOString()).run();
+const restorePendingEventRow = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company='MAIN'").bind(restorePendingEventId).first();
+await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES('MAIN','111','خاتم',77,66,'BR1','pending',?,?)")
+  .bind(restorePendingEventRow.id, new Date().toISOString()).run();
 for (let k = 1; k <= 3; k++) {
   const upRes = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
     method: "POST",
@@ -459,8 +462,8 @@ const restoredOwner = await env.DB.prepare("SELECT display_name FROM owner_users
 const disabledPostSnapshotUser = await env.DB.prepare("SELECT active FROM owner_users WHERE lower(username)='post-snapshot-user' AND company_code='MAIN'").first();
 const disabledPostSnapshotBranch = await env.DB.prepare("SELECT active FROM branches WHERE code='AC3' AND company_code='MAIN'").first();
 const goldAfterRestore = await env.DB.prepare("SELECT password_hash,role,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN'").first();
-const restoredPending = await env.DB.prepare("SELECT event_row FROM price_changes WHERE company_code='MAIN' AND barcode='111' AND status='pending'").first();
-console.log("RESTORE_PRICE_DEBUG", JSON.stringify({ snapshot: exportedSnap.priceChanges?.filter(p => p.barcode === "RESTORE-PENDING"), restoredPriceChanges: restoreJson.restoredPriceChanges, restoredPending }));
+const restoredPending = await env.DB.prepare("SELECT event_row FROM price_changes WHERE company_code='MAIN' AND barcode='111' AND new_price=66 AND status='pending'").first();
+ok(exportedSnap.priceChanges.some(p => p.barcode === "111" && p.new_price === 66 && p.status === "pending"), "تضمين طلبات الأسعار المعلقة في النسخة قبل الاستعادة");
 const rebuiltReturnBalances = await env.DB.prepare("SELECT COUNT(*) c FROM mobile_return_balances WHERE company_code='MAIN'").first();
 ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية");
 ok(restoredOwner?.display_name === ownerBeforeRestore?.display_name, "استعادة أسماء المستخدمين وأدوارهم من بيانات النسخة");
