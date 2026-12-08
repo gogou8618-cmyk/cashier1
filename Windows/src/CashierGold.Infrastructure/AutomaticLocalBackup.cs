@@ -76,8 +76,13 @@ internal static class AutomaticLocalBackup
             Interlocked.Exchange(ref _snapshotVersion, version);
     }
 
+    /// <summary>Creates a safety snapshot when a shift opens, even if routine automatic snapshots are disabled.</summary>
+    public static bool TryCreateForShiftOpen() => TryCreateForcedSnapshot();
+
     /// <summary>Creates a safety snapshot for shift close even if routine automatic snapshots are disabled.</summary>
-    public static bool TryCreateForShiftClose()
+    public static bool TryCreateForShiftClose() => TryCreateForcedSnapshot();
+
+    private static bool TryCreateForcedSnapshot()
     {
         var version = Interlocked.Read(ref _writeVersion);
         var created = TryCreate(force: true);
