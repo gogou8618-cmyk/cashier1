@@ -44,7 +44,8 @@ internal static class CloudBackupUploader
 
     public static void RequestThrottledUpload(string archivePath)
     {
-        if (!BackupPreferences.Load().UploadOnChange || !File.Exists(archivePath)) return;
+        var preferences = BackupPreferences.Load();
+        if (!(preferences.CloudAuto || preferences.UploadOnChange) || !File.Exists(archivePath)) return;
         try { Directory.CreateDirectory(Root); File.WriteAllText(PendingPath, archivePath, Encoding.UTF8); }
         catch (Exception ex) { Log("تعذر وضع نسخة R2 في قائمة الانتظار: " + ex.Message); return; }
         _ = RetryPendingAsync();
@@ -78,7 +79,7 @@ internal static class CloudBackupUploader
         try
         {
             var preferences = BackupPreferences.Load();
-            if (!preferences.CloudAuto || !IsConfigured || !File.Exists(PendingPath)) return;
+            if (!(preferences.CloudAuto || preferences.UploadOnChange) || !IsConfigured || !File.Exists(PendingPath)) return;
             var path = File.ReadAllText(PendingPath, Encoding.UTF8).Trim();
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
             if (DateTime.UtcNow - _lastUploadUtc < preferences.CloudInterval) return;
