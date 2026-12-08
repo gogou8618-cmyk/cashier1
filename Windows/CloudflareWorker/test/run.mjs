@@ -377,7 +377,9 @@ ok(ownerMobProd.status === 201, "صاحب الشركة يعدّل السعر ا�
 const mainPullMobPrice = await (await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=MAIN", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
 ok(mainPullMobPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 77), "تحديث سعر المالك من الموبايل يصل لكل الفروع عبر CENTRAL");
 
-// Real encrypted cloud backup (keeps latest 2), full export, and atomic point-in-time restore
+// Create a pending product-price approval before the snapshot; it must survive restore.
+await call("POST", "/api/sync/push", nk, [env2("PBACK-REQ", "BR1", "Product", "Upsert", { Barcode: "PBACK", Name: "Pending Backup Price", SalePrice: 7 })]);
+ok((await env.DB.prepare("SELECT COUNT(*) c FROM price_changes WHERE company_code='MAIN' AND barcode='PBACK' AND status='pending'").first()).c === 1, "إنشاء طلب اعتماد سعر قبل النسخة");
 const snapshotOnlyBranch = await call("POST", "/api/admin/branches", "owner-secret", { code: "SNAPONLY", name: "فرع داخل النسخة فقط" });
 ok(snapshotOnlyBranch.s === 200, "إضافة فرع سيتم تضمينه في النسخة قبل الاستعادة");
 for (let k = 1; k <= 3; k++) {
@@ -399,6 +401,8 @@ ok(postSnapshotBranch.s === 200, "إنشاء فرع بعد النسخة لاخت
 const postSnapshotUser = await call("POST", "/api/admin/users", "owner-secret", { username: "post-snapshot-user", password: "Strong-Post-Snapshot-123!", role: "Owner", displayName: "Post Snapshot User" });
 ok(postSnapshotUser.s === 201, "إنشاء مستخدم بعد النسخة لاختبار تعطيله عند الاستعادة");
 await call("POST", "/api/sync/push", "owner-secret", [env2("POST-SNAP-EV", "MAIN", "Expense", "Create", { Expense: { Description: "مصروف بعد النسخة", Amount: 999 } })]);
+await env.DB.prepare("UPDATE price_changes SET status='rejected',event_row=NULL WHERE company_code='MAIN' AND barcode='PBACK'").run();
+await env.DB.prepare("UPDATE events SET held=2 WHERE company='MAIN' AND event_id='PBACK-REQ'").run();
 const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
 ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
 
@@ -421,6 +425,9 @@ const restoredSnapshotOnlyBranch = await env.DB.prepare("SELECT active FROM bran
 ok(!!restoredSnapshotOnlyBranch && restoredSnapshotOnlyBranch.active === 1 && restoreJson.branchPairing.some(x => x.code === "SNAPONLY" && x.key.length > 10), "إعادة إنشاء فرع النسخة بمفتاح ربط جديد وإرجاعه مرة واحدة");
 const restoredPostSnapshotUser = await env.DB.prepare("SELECT active FROM owner_users WHERE username='post-snapshot-user' AND company_code='MAIN'").first();
 ok(!!restoredPostSnapshotUser && restoredPostSnapshotUser.active === 0, "المستخدم الذي أُنشئ بعد النسخة يبقى محفوظًا ومعطلًا بعد الاستعادة");
+const restoredPendingPrice = await env.DB.prepare("SELECT id,status,event_row FROM price_changes WHERE company_code='MAIN' AND barcode='PBACK'").first();
+const restoredPendingEvent = await env.DB.prepare("SELECT held FROM events WHERE company='MAIN' AND event_id='PBACK-REQ'").first();
+ok(!!restoredPendingPrice && restoredPendingPrice.status === "pending" && !!restoredPendingPrice.event_row && restoredPendingEvent?.held === 1, "استعادة طلبات اعتماد الأسعار وربطها بصف الحدث الجديد");
 
 // Multi-tenant same username and branch code isolation across companies
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");

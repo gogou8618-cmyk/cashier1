@@ -985,6 +985,11 @@ async function buildCompanyBackupSnapshot(env, companyCode) {
   const branchesRes = await env.DB.prepare("SELECT code,company_code,name,active,created_at,last_seen,last_sync_ok,last_error FROM branches WHERE company_code=? ORDER BY code").bind(companyCode).all();
   const usersRes = await env.DB.prepare("SELECT username,company_code,role,display_name,branch_code,active,updated_at FROM owner_users WHERE company_code=? ORDER BY username").bind(companyCode).all();
   const pricesRes = await env.DB.prepare("SELECT barcode,price,updated_at,decided_by FROM product_prices_by_company WHERE company_code=? ORDER BY barcode").bind(companyCode).all();
+  const priceChangesRes = await env.DB.prepare(
+    "SELECT pc.barcode,pc.name,pc.old_price,pc.new_price,pc.branch_code,pc.status,pc.created_at,pc.decided_at,pc.decided_by,e.event_id " +
+    "FROM price_changes pc LEFT JOIN events e ON e.id=pc.event_row AND e.company=pc.company_code " +
+    "WHERE pc.company_code=? ORDER BY pc.id"
+  ).bind(companyCode).all();
   const events = [];
   let afterId = 0;
   while (true) {
@@ -1006,6 +1011,7 @@ async function buildCompanyBackupSnapshot(env, companyCode) {
     branches: (branchesRes.results || []).map(b => ({ ...b, active: !!b.active })),
     users: (usersRes.results || []).map(u => ({ ...u, active: !!u.active })),
     productPrices: pricesRes.results || [],
+    priceChanges: priceChangesRes.results || [],
     eventsCount: events.length,
     events
   };
@@ -1587,7 +1593,7 @@ async function handleAdmin(req, url, env, auth) {
     let restoredBranches = 0, restoredPrices = 0, restoredEvents = 0, restoredUsers = 0;
     const branchPairing = [];
     const restoreStmts = [
-      env.DB.prepare("DELETE FROM price_changes WHERE company_code=?").bind(auth.companyCode),
+      ...(Array.isArray(snapshot.priceChanges) ? [env.DB.prepare("DELETE FROM price_changes WHERE company_code=?").bind(auth.companyCode)] : []),
       env.DB.prepare("DELETE FROM mobile_return_balances WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM product_prices_by_company WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM events WHERE company=?").bind(auth.companyCode),
@@ -1687,10 +1693,35 @@ async function handleAdmin(req, url, env, auth) {
       restoredEvents += Number(batchResults[i]?.meta?.changes || 0);
     }
 
-    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · مستخدمون: ${restoredUsers} · أحداث مستعادة: ${restoredEvents}`;
+    let restoredPriceChanges = 0;
+    if (Array.isArray(snapshot.priceChanges)) {
+      const priceChangeStmts = [];
+      for (const pc of snapshot.priceChanges) {
+        const barcode = String(pc?.barcode || "").trim();
+        const branchCode = String(pc?.branch_code || "").trim().toUpperCase();
+        const status = String(pc?.status || "").trim().toLowerCase();
+        const newPrice = Number(pc?.new_price);
+        if (!barcode || barcode.length > 128 || !branchCode || !["pending", "approved", "rejected"].includes(status) || !Number.isFinite(newPrice)) continue;
+        const eventId = String(pc?.event_id || "").trim();
+        const eventRow = eventId
+          ? await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first()
+          : null;
+        const oldPrice = pc?.old_price == null ? null : Number(pc.old_price);
+        priceChangeStmts.push(
+          env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(auth.companyCode, barcode, pc.name == null ? null : String(pc.name).slice(0, 160), Number.isFinite(oldPrice) ? oldPrice : null, newPrice, branchCode, status, eventRow?.id ?? null, pc.created_at || now(), pc.decided_at || null, pc.decided_by || null)
+        );
+      }
+      if (priceChangeStmts.length) {
+        const priceChangeResults = await env.DB.batch(priceChangeStmts);
+        restoredPriceChanges = priceChangeResults.reduce((sum, result) => sum + Number(result?.meta?.changes || 0), 0);
+      }
+    }
+
+    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · مستخدمون: ${restoredUsers} · طلبات أسعار: ${restoredPriceChanges} · أحداث مستعادة: ${restoredEvents}`;
     await recordBackupActivity(env, auth.companyCode, b.source === "cloud" ? "استعادة سحابية" : "استعادة محلية", "نجاح", auth.username || "owner", detailMsg);
     await log(env, null, "admin", "BackupRestore", restoredEvents, "ok", detailMsg, auth.companyCode);
-    return { status: 200, body: { ok: true, safetyBackupId: safetyId, restoredBranches, restoredUsers, restoredPrices, restoredEvents, branchPairing } };
+    return { status: 200, body: { ok: true, safetyBackupId: safetyId, restoredBranches, restoredUsers, restoredPrices, restoredPriceChanges, restoredEvents, branchPairing } };
   }
 
   return { status: 404, body: { error: "مسار غير معروف" } };
