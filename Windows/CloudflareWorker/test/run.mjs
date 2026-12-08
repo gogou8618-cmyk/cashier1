@@ -73,7 +73,7 @@ r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1);
 ok(!r.j.events.some(e => e.entityType === "Branch" || e.event.entityType === "Branch"), "فرع لا يضيف فروعًا");
 // تكرار الإرسال idempotent
 r = await call("POST", "/api/sync/push", "owner-secret", [env2("E1", "MAIN", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 100 })]);
-ok(r.j.acceptedEventIds.includes("E1") && env.DB._db.prepare("select count(*) c from events where event_id='E1'").get().c === 1, "إعادة الإرسال لا تكرر");
+ok(r.j.acceptedEventIds.includes("E1") && env.DB._db.prepare("select count(*) c from events where event_id='MAIN:E1'").get().c === 1, "إعادة الإرسال لا تكرر");
 // إيقاف فرع
 await call("PATCH", "/api/admin/branches/BR2", "owner-secret", { active: false });
 ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1)).s === 403, "فرع موقوف مرفوض");
@@ -399,7 +399,7 @@ ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين ف
 
 // Add a post-snapshot event, then restore cloud snapshot and verify post-snapshot event is rolled back cleanly
 await call("POST", "/api/sync/push", "owner-secret", [env2("POST-SNAP-EV", "MAIN", "Expense", "Create", { Expense: { Description: "مصروف بعد النسخة", Amount: 999 } })]);
-const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
+const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
 ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
 
 const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
@@ -419,7 +419,7 @@ const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/re
   body: JSON.stringify({ source: "cloud" })
 }), env);
 const restoreJson = await restoreRes.json();
-const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
+const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
 const restoredOwner = await env.DB.prepare("SELECT display_name FROM owner_users WHERE lower(username)='ownermixed' AND company_code='MAIN'").first();
 const disabledPostSnapshotUser = await env.DB.prepare("SELECT active FROM owner_users WHERE lower(username)='post-snapshot-user' AND company_code='MAIN'").first();
 const disabledPostSnapshotBranch = await env.DB.prepare("SELECT active FROM branches WHERE code='AC3' AND company_code='MAIN'").first();
@@ -434,7 +434,15 @@ ok(goldAfterRestore?.password_hash === goldBeforeRestore?.password_hash && goldA
 ok(restoreJson.restoredPriceChanges >= 1 && !!restoredPending?.event_row, "استعادة طلبات الأسعار المعلقة وربطها بالأحداث المستعادة");
 ok(rebuiltReturnBalances.c > 0 && restoreJson.restoredReturnBalances > 0, "إعادة بناء أرصدة المرتجعات من فواتير البيع والمرتجعات المستعادة");
 
-// Multi-tenant same username and branch code isolation across companies
+// Multi-tenant same username, branch code and event ID isolation across companies
+const mainCollisionPush = await call("POST", "/api/sync/push", "owner-secret", [env2("TENANT-COLLISION", "MAIN", "Expense", "Create", { amount: 11 })]);
+const acmeCollisionPush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("TENANT-COLLISION", "AC1", "Expense", "Create", { amount: 22 }, "ACME")])
+}), env);
+const collisionRows = await env.DB.prepare("SELECT event_id,company FROM events WHERE event_id IN ('MAIN:TENANT-COLLISION','ACME:TENANT-COLLISION') ORDER BY company").all();
+ok(mainCollisionPush.j.acceptedEventIds.includes("TENANT-COLLISION") && acmeCollisionPush.status === 200 && collisionRows.results.length === 2 && collisionRows.results.some(x => x.event_id === "MAIN:TENANT-COLLISION" && x.company === "MAIN") && collisionRows.results.some(x => x.event_id === "ACME:TENANT-COLLISION" && x.company === "ACME"), "عزل أرقام العمليات المتطابقة بين الشركات دون إسقاط أو تكرار بيانات");
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");
 
 // Rotate the dedicated key while retaining the previous one for old encrypted artifacts.
