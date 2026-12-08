@@ -15,7 +15,7 @@
 -- copy of the database first to confirm, as with any migration here.
 
 CREATE TABLE branches_v2 (
-  code TEXT NOT NULL, company_code TEXT NOT NULL DEFAULT 'MAIN', name TEXT NOT NULL, key_hash TEXT NOT NULL,
+  code TEXT NOT NULL, company_code TEXT NOT NULL DEFAULT 'MAIN', name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
   active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
   last_seen TEXT, last_sync_ok TEXT, last_error TEXT,
   PRIMARY KEY(code, company_code)
@@ -34,8 +34,3 @@ INSERT INTO owner_users_v2 (username, company_code, password_hash, role, display
   SELECT username, company_code, password_hash, role, display_name, branch_code, active, updated_at FROM owner_users;
 DROP TABLE owner_users;
 ALTER TABLE owner_users_v2 RENAME TO owner_users;
-
--- Recreate secondary indexes dropped when the legacy tables were rebuilt.
-CREATE UNIQUE INDEX IF NOT EXISTS ux_branches_key_hash ON branches(key_hash);
-CREATE INDEX IF NOT EXISTS ix_branches_company ON branches(company_code, code);
-CREATE INDEX IF NOT EXISTS ix_users_company ON owner_users(company_code, username);

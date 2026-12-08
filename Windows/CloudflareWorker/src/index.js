@@ -1462,13 +1462,18 @@ async function handleAdmin(req, url, env, auth) {
       snapshotText: JSON.stringify(preRestore), encrypted: true, createdBy: auth.username || "owner"
     });
 
-    let restoredBranches = 0, restoredPrices = 0, restoredEvents = 0;
+    let restoredBranches = 0, restoredPrices = 0, restoredEvents = 0, restoredUsers = 0;
+    const branchPairing = [];
     const restoreStmts = [
       env.DB.prepare("DELETE FROM price_changes WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM mobile_return_balances WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM product_prices_by_company WHERE company_code=?").bind(auth.companyCode),
-      env.DB.prepare("DELETE FROM events WHERE company=?").bind(auth.companyCode)
+      env.DB.prepare("DELETE FROM events WHERE company=?").bind(auth.companyCode),
+      env.DB.prepare("UPDATE branches SET active=0 WHERE company_code=?").bind(auth.companyCode)
     ];
+    if (typeof snapshot.companyName === "string" && snapshot.companyName.trim()) {
+      restoreStmts.push(env.DB.prepare("UPDATE companies SET name=? WHERE code=?").bind(snapshot.companyName.trim().slice(0, 120), auth.companyCode));
+    }
 
     for (const br of snapshot.branches) {
       const code = String(br?.code || "").trim().toUpperCase();
@@ -1481,12 +1486,51 @@ async function handleAdmin(req, url, env, auth) {
             .bind(name, br.active === false ? 0 : 1, br.last_seen || null, br.last_sync_ok || null, existingBr.code, auth.companyCode)
         );
       } else {
+        const pairingKey = newKey();
         restoreStmts.push(
           env.DB.prepare("INSERT OR IGNORE INTO branches(code,company_code,name,key_hash,active,created_at,last_seen,last_sync_ok,last_error) VALUES(?,?,?,?,?,?,?,?,?)")
-            .bind(code, auth.companyCode, name, await sha256(newKey()), br.active === false ? 0 : 1, br.created_at || now(), br.last_seen || null, br.last_sync_ok || null, br.last_error || null)
+            .bind(code, auth.companyCode, name, await sha256(pairingKey), br.active === false ? 0 : 1, br.created_at || now(), br.last_seen || null, br.last_sync_ok || null, br.last_error || null)
         );
+        branchPairing.push({ code, key: pairingKey });
       }
       restoredBranches++;
+    }
+
+    // Restore account metadata without exporting or replacing password hashes.
+    // Existing users keep their current credentials; newly restored users stay disabled
+    // until an owner assigns a new password. The protected gold/Admin accounts are untouched.
+    if (Array.isArray(snapshot.users)) {
+      restoreStmts.push(
+        env.DB.prepare("UPDATE owner_users SET active=0 WHERE company_code=? AND lower(username)<>'gold' AND lower(role)<>'admin'").bind(auth.companyCode),
+        env.DB.prepare("UPDATE refresh_tokens SET revoked=1 WHERE company_code=?").bind(auth.companyCode)
+      );
+      for (const savedUser of snapshot.users) {
+        const username = String(savedUser?.username || "").trim();
+        const role = normalizeUserRole(savedUser?.role);
+        if (!username || username.length > 64 || username.toLowerCase() === "gold" || !["owner", "manager", "cashier"].includes(role)) continue;
+        const savedBranch = savedUser?.branch_code ?? savedUser?.branchCode ?? null;
+        const branchCode = savedBranch ? String(savedBranch).trim().toUpperCase() : null;
+        const branchIsActive = !branchCode ||
+          (branchCode === "MAIN" && auth.companyCode === "MAIN") ||
+          snapshot.branches.some(x => String(x?.code || "").toUpperCase() === branchCode && x?.active !== false);
+        const requestedActive = savedUser?.active === true || savedUser?.active === 1;
+        const active = requestedActive && branchIsActive ? 1 : 0;
+        const existingUser = await env.DB.prepare("SELECT username,role FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, auth.companyCode).first();
+        if (existingUser && String(existingUser.role).toLowerCase() === "admin") continue;
+        const displayName = String(savedUser?.display_name || savedUser?.displayName || username).trim().slice(0, 120) || username;
+        if (existingUser) {
+          restoreStmts.push(
+            env.DB.prepare("UPDATE owner_users SET role=?,display_name=?,branch_code=?,active=?,updated_at=? WHERE username=? AND company_code=?")
+              .bind(role === "owner" ? "Owner" : role === "manager" ? "Manager" : "Cashier", displayName, branchCode, active, now(), existingUser.username, auth.companyCode)
+          );
+        } else {
+          restoreStmts.push(
+            env.DB.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,?,0,?)")
+              .bind(username, auth.companyCode, "RESTORE_DISABLED$" + crypto.randomUUID(), role === "owner" ? "Owner" : role === "manager" ? "Manager" : "Cashier", displayName, branchCode, now())
+          );
+        }
+        restoredUsers++;
+      }
     }
 
     if (Array.isArray(snapshot.productPrices)) {
@@ -1521,10 +1565,10 @@ async function handleAdmin(req, url, env, auth) {
       restoredEvents += Number(batchResults[i]?.meta?.changes || 0);
     }
 
-    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · أحداث مستعادة: ${restoredEvents}`;
+    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · مستخدمون: ${restoredUsers} · أحداث مستعادة: ${restoredEvents}`;
     await recordBackupActivity(env, auth.companyCode, b.source === "cloud" ? "استعادة سحابية" : "استعادة محلية", "نجاح", auth.username || "owner", detailMsg);
     await log(env, null, "admin", "BackupRestore", restoredEvents, "ok", detailMsg, auth.companyCode);
-    return { status: 200, body: { ok: true, safetyBackupId: safetyId, restoredBranches, restoredPrices, restoredEvents } };
+    return { status: 200, body: { ok: true, safetyBackupId: safetyId, restoredBranches, restoredUsers, restoredPrices, restoredEvents, branchPairing } };
   }
 
   return { status: 404, body: { error: "مسار غير معروف" } };

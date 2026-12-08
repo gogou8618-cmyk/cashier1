@@ -364,7 +364,11 @@ const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/re
 }), env);
 const restoreJson = await restoreRes.json();
 const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
-ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة الذرية الفعلية تحذف ما بعد النسخة وتنشئ نسخة أمان تلقائية");
+ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة الفعلية تحذف ما بعد النسخة وتنشئ نسخة أمان تلقائية");
+const restoredMobileUser = await env.DB.prepare("SELECT role,display_name,active,password_hash FROM owner_users WHERE lower(username)='mobile-created' AND company_code='MAIN'").first();
+ok(!!restoredMobileUser && restoredMobileUser.role === "Owner" && restoredMobileUser.display_name === "Mobile Created" && restoredMobileUser.active === 1 && restoredMobileUser.password_hash !== "RESTORE_DISABLED$", "استعادة بيانات المستخدم مع الحفاظ على كلمة المرور الحالية");
+const restoredNewBranch = await env.DB.prepare("SELECT active,key_hash FROM branches WHERE code='AC2' AND company_code='ACME'").first();
+ok(!!restoredNewBranch, "بيانات الفروع الجديدة لا تحذف أثناء الاستعادة");
 
 // Multi-tenant same username and branch code isolation across companies
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");

@@ -49,7 +49,6 @@ export const MANAGER_ROUTES = new Set<string>([
 
 export const OWNER_ROUTES = new Set<string>([
   ...MANAGER_ROUTES,
-  'branches',
   'users',
   'settings',
   'backup',
@@ -76,7 +75,7 @@ export function getDefaultRoute(role?: string | null, platform: 'windows' | 'mob
 }
 
 export function canManageBranches(role?: string | null): boolean {
-  return isOwnerOrAdmin(role);
+  return isAdminRole(role);
 }
 
 export function canManageUsers(role?: string | null): boolean {

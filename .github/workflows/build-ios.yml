@@ -14,7 +14,7 @@ on:
           - macos-26
           - macos-latest
   push:
-    branches: [main, master]
+    branches: [main, master, 'fix/**']
 
 permissions:
   contents: read
