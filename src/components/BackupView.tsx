@@ -302,12 +302,20 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           : await client.backupRestore({ source: 'cloud', backupId: latestCloud?.id });
 
       await loadOverview();
+      const pairing = (res.branchPairing || []).filter((x) => x && x.code && x.key);
+      const pairingText = pairing.length
+        ? tr(
+            english,
+            `\n\nمفاتيح ربط الفروع التي أُعيد إنشاؤها — احفظها الآن في مكان آمن؛ لن تظهر مرة أخرى:\n${pairing.map((x) => `${x.code}: ${x.key}`).join('\n')}`,
+            `\n\nNew branch pairing keys — save them securely now; they will not be shown again:\n${pairing.map((x) => `${x.code}: ${x.key}`).join('\n')}`
+          )
+        : '';
       setStatusMsg(
         tr(
           english,
-          `تمت الاستعادة الفعلية بنجاح (نسخة الأمان: ${res.safetyBackupId} · فروع: ${res.restoredBranches} · أحداث مستعادة: ${res.restoredEvents}).`,
-          `Restore applied successfully (Safety snapshot: ${res.safetyBackupId} · Branches: ${res.restoredBranches} · Events restored: ${res.restoredEvents}).`
-        )
+          `تمت الاستعادة الفعلية بنجاح (نسخة الأمان: ${res.safetyBackupId} · فروع: ${res.restoredBranches} · مستخدمون: ${res.restoredUsers ?? 0} · أحداث مستعادة: ${res.restoredEvents}).`,
+          `Restore applied successfully (Safety snapshot: ${res.safetyBackupId} · Branches: ${res.restoredBranches} · Users: ${res.restoredUsers ?? 0} · Events restored: ${res.restoredEvents}).`
+        ) + pairingText
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : tr(english, 'فشلت عملية الاستعادة', 'Restore failed');
@@ -537,7 +545,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <span>{tr(english, 'استعادة أحدث نسخة سحابية', 'Restore latest cloud backup')}</span>
           </button>
 
-          <div className="p-3 rounded-xl glass-inset text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+          <div className="p-3 rounded-xl glass-inset text-[11px] leading-relaxed whitespace-pre-wrap break-all" style={{ color: 'var(--text-muted)' }}>
             {statusMsg}
           </div>
         </div>

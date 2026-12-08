@@ -171,8 +171,10 @@ export interface BackupRestoreResponse {
   ok: boolean;
   safetyBackupId: string;
   restoredBranches: number;
+  restoredUsers?: number;
   restoredPrices: number;
   restoredEvents: number;
+  branchPairing?: Array<{ code: string; key: string }>;
 }
 
 export interface UserSummary {
