@@ -411,6 +411,8 @@ ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC3", nam
 ok((await call("POST", "/api/admin/users", "owner-secret", { username: "post-snapshot-user", password: "Strong-Pass-123!", role: "Owner", displayName: "مستخدم بعد النسخة" })).s === 201, "إنشاء مستخدم بعد النسخة لاختبار إيقافه عند الاستعادة");
 const goldBeforeRestore = await env.DB.prepare("SELECT password_hash,role,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN'").first();
 
+// Simulate enabling a dedicated BACKUP_KEY after older backups were encrypted with JWT_SECRET.
+env.BACKUP_KEY = "dedicated-backup-key-for-cashier-gold-tests-2026";
 const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
   method: "POST",
   headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
@@ -433,5 +435,15 @@ ok(rebuiltReturnBalances.c > 0 && restoreJson.restoredReturnBalances > 0, "إع�
 
 // Multi-tenant same username and branch code isolation across companies
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");
+
+// Rotate the dedicated key while retaining the previous one for old encrypted artifacts.
+env.BACKUP_KEY_OLD = env.BACKUP_KEY;
+env.BACKUP_KEY = "new-dedicated-backup-key-for-cashier-gold-tests-2027";
+const restoreSafety = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  body: JSON.stringify({ source: "cloud", backupId: restoreJson.safetyBackupId })
+}), env);
+ok(restoreSafety.status === 200 && (await restoreSafety.json()).ok === true, "فك تشفير واستعادة النسخ القديمة بعد تدوير مفتاح BACKUP_KEY باستخدام BACKUP_KEY_OLD");
 
 console.log(`\n${pass} checks passed`);
