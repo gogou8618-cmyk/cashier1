@@ -24,6 +24,60 @@ import { ExpensesView } from './components/ExpensesView';
 import { BackupView } from './components/BackupView';
 import { canAccessBackup, canAccessRoute, getDefaultRoute, isOwnerOrAdmin } from './utils/permissions';
 
+const LOCAL_BACKUP_DB = 'cashier-gold-local-backups';
+const LOCAL_BACKUP_STORE = 'snapshots';
+
+function openLocalBackupDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB is not available in this app runtime.'));
+      return;
+    }
+    const request = indexedDB.open(LOCAL_BACKUP_DB, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(LOCAL_BACKUP_STORE)) db.createObjectStore(LOCAL_BACKUP_STORE);
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    request.onerror = () => reject(request.error || new Error('Could not open local backup storage.'));
+    request.onblocked = () => reject(new Error('Local backup storage is blocked by another app tab.'));
+  });
+}
+
+async function saveLocalBackupSnapshot(json: string): Promise<void> {
+  if (typeof indexedDB === 'undefined') {
+    if (json.length > 1_500_000) throw new Error('IndexedDB is unavailable and the localStorage fallback limit was exceeded.');
+    localStorage.setItem('cg_backup_latest_local_snapshot_v1', json);
+    if (localStorage.getItem('cg_backup_latest_local_snapshot_v1') !== json) {
+      throw new Error('Local snapshot verification failed.');
+    }
+    return;
+  }
+  const db = await openLocalBackupDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(LOCAL_BACKUP_STORE, 'readwrite');
+      tx.objectStore(LOCAL_BACKUP_STORE).put({ json, savedAt: Date.now() }, 'latest');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Local snapshot write failed.'));
+      tx.onabort = () => reject(tx.error || new Error('Local snapshot write was aborted.'));
+    });
+    const verified = await new Promise<string | null>((resolve, reject) => {
+      const tx = db.transaction(LOCAL_BACKUP_STORE, 'readonly');
+      const request = tx.objectStore(LOCAL_BACKUP_STORE).get('latest');
+      request.onsuccess = () => resolve(typeof request.result?.json === 'string' ? request.result.json : null);
+      request.onerror = () => reject(request.error || new Error('Local snapshot verification read failed.'));
+    });
+    if (verified !== json) throw new Error('Local snapshot verification failed.');
+  } finally {
+    db.close();
+  }
+}
+
 interface MainPage {
   route: string;
   arabic: string;
@@ -140,13 +194,9 @@ export function App() {
           try {
             const snapshot = await client.backupExport();
             const jsonStr = JSON.stringify(snapshot);
-            if (jsonStr.length > 1_500_000) throw new Error('Local snapshot exceeds the safe browser-storage limit.');
             const sizeLabel = `${(new Blob([jsonStr]).size / 1024).toFixed(1)} KB`;
             const stamp = formatDateTime12(new Date().toISOString(), english);
-            localStorage.setItem('cg_backup_latest_local_snapshot_v1', jsonStr);
-            if (localStorage.getItem('cg_backup_latest_local_snapshot_v1') !== jsonStr) {
-              throw new Error('Local snapshot verification failed.');
-            }
+            await saveLocalBackupSnapshot(jsonStr);
             const savedAt = Date.now();
             localStorage.setItem('cg_backup_last_local_auto_v1', String(savedAt));
             localStorage.setItem('cg_backup_last_local_v1', JSON.stringify({ time: stamp, size: sizeLabel }));
