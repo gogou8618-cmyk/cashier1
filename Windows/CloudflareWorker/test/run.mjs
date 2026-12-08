@@ -127,6 +127,10 @@ const ownerBranchCreate = await worker.fetch(new Request("https://x/api/admin/br
 ok(ownerBranchCreate.status === 200, "صاحب الشركة يدير فروع شركته فقط");
 const ownerAdminEscalation = await worker.fetch(new Request("https://x/api/admin/users/upsert", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ username: "forbidden-admin", passwordHash, role: "Admin", displayName: "Forbidden Admin", active: true }) }), env);
 ok(ownerAdminEscalation.status === 403, "منع Owner من ترقية حساب إلى Admin دون مفتاح الإدارة المركزي");
+ok((await call("POST", "/api/admin/users/upsert", "owner-secret", { companyCode: "ACME", username: "acme-admin", passwordHash, role: "Admin", displayName: "ACME Admin", active: true })).s === 200, "المفتاح المركزي فقط ينشئ حساب Admin");
+const acmeAdminLogin = await call("POST", "/api/auth/login", "", { username: "acme-admin", password, companyCode: "ACME" });
+const adminSelfEscalation = await worker.fetch(new Request("https://x/api/admin/users/upsert", { method: "POST", headers: { Authorization: `Bearer ${acmeAdminLogin.j.accessToken}`, "content-type": "application/json" }, body: JSON.stringify({ username: "second-admin", passwordHash, role: "Admin", displayName: "Second Admin", active: true }) }), env);
+ok(acmeAdminLogin.s === 200 && adminSelfEscalation.status === 403, "حتى حساب Admin لا يستطيع إنشاء أو ترقية Admin آخر دون المفتاح المركزي");
 const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
 const acmeBranch = await acmeBranchResponse.json();
 ok(acmeBranchResponse.status === 200, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");

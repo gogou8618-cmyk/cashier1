@@ -1368,8 +1368,8 @@ async function handleAdmin(req, url, env, auth) {
     const roleRaw = normalizeUserRole(b.role);
     const roleMap = { owner: "Owner", admin: "Admin", manager: "Manager", cashier: "Cashier" };
     const storedRole = roleMap[roleRaw];
-    if (roleRaw === "admin" && !isAdminActor) {
-      return { status: 403, body: { error: "ترقية الحساب إلى مدير النظام متاحة لمفتاح الإدارة المركزي أو مدير النظام فقط" } };
+    if (roleRaw === "admin" && !auth.viaMasterKey) {
+      return { status: 403, body: { error: "ترقية الحساب إلى مدير النظام متاحة لمفتاح الإدارة المركزي فقط" } };
     }
     const hasBranch = Object.prototype.hasOwnProperty.call(b, "branchCode");
     const branchCode = b.branchCode ? String(b.branchCode).trim().toUpperCase() : null;
