@@ -115,7 +115,7 @@ ok(ownerAdminEscalation.status === 403, "منع Owner من ترقية حساب �
 const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
 const acmeBranch = await acmeBranchResponse.json();
 ok(acmeBranchResponse.status === 200, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
-const crossCompanySameEventId = await call("POST", "/api/sync/push", acmeBranch.key, [env2("E1", "AC1", "Sale", "Create", { Sale: { InvoiceNo: "ACME-E1", Total: 12 } }, "ACME")]);
+const crossCompanySameEventId = await call("POST", "/api/sync/push", acmeBranch.key, [env2("E1", "AC1", "Expense", "Create", { Expense: { Description: "Cross-tenant idempotency test", Amount: 12 } }, "ACME")]);
 ok(crossCompanySameEventId.j.acceptedEventIds.includes("E1") && env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE event_id='E1'").get().c === 2, "السماح بنفس EventId في شركتين دون تصادم أو إسقاط العملية");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
