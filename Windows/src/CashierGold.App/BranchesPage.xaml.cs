@@ -177,7 +177,8 @@ public partial class BranchesPage : Page
             _role = role; _online = ok;
             SaveBtn.IsEnabled = Session.IsAdmin;
             AddBranchBtn.IsEnabled = OwnerCanManage;
-            if (!OwnerCanManage && Session.IsOwner) BranchNote.Text = T("إدارة الفروع تحتاج اتصالًا بمفتاح مالك الشركة.");
+            if (OwnerCanManage) BranchNote.Text = "";
+            else if (Session.IsOwner) BranchNote.Text = T("إدارة الفروع تحتاج اتصالًا بمفتاح مالك الشركة.");
             SetBadge(ok, ok ? "متصل" : "غير متصل");
             ConnMessage.Text = T(msg);
             if (ok) { var st = AppSettingsStore.Load(); st.LastSuccessfulSync = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"); AppSettingsStore.Save(st); LastOkText.Text = T("آخر اتصال/مزامنة ناجحة: ") + st.LastSuccessfulSync; }
