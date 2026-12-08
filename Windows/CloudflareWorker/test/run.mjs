@@ -1,6 +1,19 @@
 import fs from "node:fs"; import assert from "node:assert/strict"; import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js"; import { makeD1 } from "./d1shim.js";
-const env = { DB: makeD1(fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8")), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
+const r2Objects = new Map();
+const fakeR2 = {
+  async put(key, value) {
+    const bytes = value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
+    r2Objects.set(key, bytes);
+  },
+  async get(key) {
+    const bytes = r2Objects.get(key);
+    if (!bytes) return null;
+    return { size: bytes.byteLength, body: new Response(bytes).body, text: async () => new TextDecoder().decode(bytes) };
+  },
+  async delete(key) { r2Objects.delete(key); }
+};
+const env = { DB: makeD1(fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8")), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac", BACKUP_BUCKET: fakeR2 };
 const call = async (method, path, key, body) => { const r = await worker.fetch(new Request("https://x" + path, { method, headers: { "X-CashierGold-Key": key ?? "", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env); return { s: r.status, j: await r.json() }; };
 let pass = 0; const ok = (c, m) => { assert.ok(c, m); pass++; console.log("PASS", m); };
 const env2 = (id, br, type, op, payload, companyCode = "MAIN") => ({ EventId: id, CompanyCode: companyCode, DeviceId: "d", BranchCode: br, EntityType: type, Operation: op, Payload: JSON.stringify(payload), CreatedAt: new Date().toISOString() });
@@ -115,6 +128,25 @@ ok(ownerAdminEscalation.status === 403, "منع Owner من ترقية حساب �
 const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
 const acmeBranch = await acmeBranchResponse.json();
 ok(acmeBranchResponse.status === 200, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
+const r2UploadHeaders = { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/octet-stream", "X-CashierGold-Backup-Has-Data": "true", "X-CashierGold-Backup-Label": "ACME-Branch-Backup" };
+let r2UploadResponse;
+for (let i = 0; i < 3; i++) {
+  r2UploadResponse = await worker.fetch(new Request("https://x/api/backup/upload", { method: "POST", headers: r2UploadHeaders, body: new Uint8Array([67,71,66,65,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40]) }), env);
+  const r2UploadJson = await r2UploadResponse.json();
+  ok(r2UploadResponse.status === 201 && r2UploadJson.encrypted === true && r2UploadJson.storage === "r2", `رفع نسخة R2 مشفرة للفرع AC1 #${i + 1}`);
+}
+const r2Rows = await env.DB.prepare("SELECT id,payload FROM cloud_backups WHERE company_code='ACME' AND branch_code='AC1' AND kind='r2-archive' ORDER BY created_at DESC").all();
+ok(r2Rows.results.length === 2 && r2Objects.size >= 2, "الاحتفاظ بآخر نسختين R2 لكل فرع");
+const latestR2 = await worker.fetch(new Request("https://x/api/backup/latest", { headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" } }), env);
+const latestR2Json = await latestR2.json();
+ok(latestR2.status === 200 && latestR2Json.id === r2Rows.results[0].id, "عرض أحدث نسخة R2 للفرع نفسه");
+const r2Download = await worker.fetch(new Request("https://x/api/backup/download/" + latestR2Json.id, { headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" } }), env);
+const downloadedR2 = new Uint8Array(await r2Download.arrayBuffer());
+ok(r2Download.status === 200 && downloadedR2.length === 40 && downloadedR2[0] === 67 && downloadedR2[1] === 71, "تنزيل ملف R2 المشفر كما رُفع دون تغييره");
+const forbiddenR2Download = await worker.fetch(new Request("https://x/api/backup/download/" + latestR2Json.id, { headers: { "X-CashierGold-Key": b1, "X-CashierGold-Company": "MAIN" } }), env);
+ok(forbiddenR2Download.status === 404, "عزل نسخ R2 بين الشركات والفروع");
+const emptyR2Upload = await worker.fetch(new Request("https://x/api/backup/upload", { method: "POST", headers: { ...r2UploadHeaders, "X-CashierGold-Backup-Has-Data": "false" }, body: new Uint8Array([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]) }), env);
+ok(emptyR2Upload.status === 422, "رفض رفع نسخة فارغة إلى R2 دون المساس بالنسخ السابقة");
 const crossCompanySameEventId = await call("POST", "/api/sync/push", acmeBranch.key, [env2("E1", "AC1", "Expense", "Create", { Expense: { Description: "Cross-tenant idempotency test", Amount: 12 } }, "ACME")]);
 ok(crossCompanySameEventId.j.acceptedEventIds.includes("E1") && env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE event_id='E1'").get().c === 2, "السماح بنفس EventId في شركتين دون تصادم أو إسقاط العملية");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);

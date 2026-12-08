@@ -1055,6 +1055,104 @@ async function pruneOldCloudBackups(env, companyCode, branchKey, keep = 2) {
   }
 }
 
+
+async function pruneR2ArchiveBackups(env, companyCode, branchCode, keep = 2) {
+  const rs = await env.DB.prepare("SELECT id,payload FROM cloud_backups WHERE company_code=? AND kind='r2-archive' AND branch_code=? ORDER BY created_at DESC,id DESC").bind(companyCode, branchCode).all();
+  const rows = rs.results || [];
+  for (const victim of rows.slice(keep)) {
+    const key = typeof victim.payload === "string" && victim.payload.startsWith("r2:") ? victim.payload.slice(3) : null;
+    if (key) await env.BACKUP_BUCKET.delete(key);
+    await env.DB.prepare("DELETE FROM cloud_backups WHERE id=? AND company_code=? AND kind='r2-archive'").bind(victim.id, companyCode).run();
+  }
+}
+
+function r2BackupAccess(auth) {
+  return auth.role === "branch" || isOwnerOrAdminActor(auth);
+}
+
+async function resolveR2BackupBranch(req, env, auth) {
+  if (auth.role === "branch") return String(auth.code || "").trim().toUpperCase();
+  if (!isOwnerOrAdminActor(auth)) return null;
+  const requested = String(req.headers.get("X-CashierGold-Branch") || "ALL").trim().toUpperCase();
+  if (requested === "ALL") return "ALL";
+  if (!/^[A-Z0-9_-]{2,20}$/.test(requested)) return null;
+  if (requested === "MAIN" && auth.companyCode === "MAIN") return requested;
+  const row = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(requested, auth.companyCode).first();
+  return row?.code || null;
+}
+
+async function handleR2BackupUpload(req, env, auth) {
+  if (!env.BACKUP_BUCKET) return { status: 503, body: { error: "تخزين Cloudflare R2 غير مربوط على الخادم" } };
+  if (!r2BackupAccess(auth)) return { status: 403, body: { error: "رفع النسخ السحابية متاح لصاحب الشركة أو مفتاح الفرع فقط" } };
+  if (req.headers.get("X-CashierGold-Backup-Has-Data") !== "true") {
+    return { status: 422, body: { error: "تم رفض نسخة فارغة أو غير متحققة؛ النسخ السحابية السابقة محفوظة" } };
+  }
+  const contentLength = Number(req.headers.get("content-length") || 0);
+  const maxBytes = 50 * 1024 * 1024;
+  if (contentLength > maxBytes) return { status: 413, body: { error: "حجم النسخة أكبر من الحد المسموح (50 MB)" } };
+  if (!String(req.headers.get("content-type") || "").toLowerCase().startsWith("application/octet-stream")) {
+    return { status: 415, body: { error: "صيغة رفع النسخة غير مدعومة" } };
+  }
+  const branchCode = await resolveR2BackupBranch(req, env, auth);
+  if (!branchCode) return { status: 403, body: { error: "الفرع المحدد غير نشط أو لا يتبع هذه الشركة" } };
+  if (auth.role === "branch" && branchCode !== String(auth.code || "").toUpperCase()) {
+    return { status: 403, body: { error: "مفتاح الفرع لا يرفع نسخة لفرع آخر" } };
+  }
+  const bytes = new Uint8Array(await req.arrayBuffer());
+  if (bytes.byteLength < 32 || bytes.byteLength > maxBytes) return { status: 400, body: { error: "ملف النسخة غير صالح أو حجمه خارج الحدود" } };
+  const id = "r2_" + Date.now() + "_" + crypto.randomUUID().slice(0, 10);
+  const key = `${auth.companyCode}/archives/${branchCode}/${id}.cgba`;
+  const label = String(req.headers.get("X-CashierGold-Backup-Label") || `CashierGold_${branchCode}_${now().slice(0, 10)}`).slice(0, 120);
+  await env.BACKUP_BUCKET.put(key, bytes, {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: { companyCode: auth.companyCode, branchCode, encrypted: "true", format: "CGBA" }
+  });
+  try {
+    await env.DB.prepare("INSERT INTO cloud_backups(id,company_code,branch_code,kind,label,encrypted,size_bytes,payload,created_by,created_at) VALUES(?,?,?,'r2-archive',?,1,?,?,?,?)")
+      .bind(id, auth.companyCode, branchCode, label, bytes.byteLength, "r2:" + key, auth.username || (auth.role === "branch" ? auth.code : "owner"), now()).run();
+  } catch (err) {
+    try { await env.BACKUP_BUCKET.delete(key); } catch { }
+    throw err;
+  }
+  await pruneR2ArchiveBackups(env, auth.companyCode, branchCode, 2);
+  await recordBackupActivity(env, auth.companyCode, "رفع نسخة قاعدة بيانات مشفرة إلى R2", "نجاح", auth.username || auth.code || "owner", `${branchCode} · ${bytes.byteLength} bytes`);
+  return { status: 201, body: { ok: true, id, branchCode, encrypted: true, storage: "r2", sizeBytes: bytes.byteLength, createdAt: now() } };
+}
+
+async function handleR2BackupLatest(req, env, auth) {
+  if (!env.BACKUP_BUCKET) return { status: 503, body: { error: "تخزين Cloudflare R2 غير مربوط على الخادم" } };
+  if (!r2BackupAccess(auth)) return { status: 403, body: { error: "عرض النسخ السحابية غير متاح لهذه الصلاحية" } };
+  const branchCode = await resolveR2BackupBranch(req, env, auth);
+  if (!branchCode) return { status: 403, body: { error: "الفرع المحدد غير نشط أو لا يتبع هذه الشركة" } };
+  const row = await env.DB.prepare("SELECT id,branch_code,label,size_bytes,created_at FROM cloud_backups WHERE company_code=? AND kind='r2-archive' AND branch_code=? ORDER BY created_at DESC,id DESC LIMIT 1").bind(auth.companyCode, branchCode).first();
+  if (!row) return { status: 404, body: { error: "لا توجد نسخة R2 محفوظة لهذا الفرع" } };
+  return { status: 200, body: { id: row.id, branchCode: row.branch_code, label: row.label, sizeBytes: Number(row.size_bytes || 0), createdAt: row.created_at, encrypted: true } };
+}
+
+async function handleR2BackupDownload(req, env, auth, id) {
+  if (!env.BACKUP_BUCKET) return json({ error: "تخزين Cloudflare R2 غير مربوط على الخادم" }, 503);
+  if (!r2BackupAccess(auth)) return json({ error: "تنزيل النسخ السحابية غير متاح لهذه الصلاحية" }, 403);
+  const row = await env.DB.prepare("SELECT id,branch_code,payload,size_bytes FROM cloud_backups WHERE id=? AND company_code=? AND kind='r2-archive'").bind(id, auth.companyCode).first();
+  if (!row) return json({ error: "النسخة غير موجودة داخل الشركة" }, 404);
+  if (auth.role === "branch" && String(row.branch_code).toUpperCase() !== String(auth.code || "").toUpperCase()) {
+    return json({ error: "لا يمكن لفرع تنزيل نسخة فرع آخر" }, 403);
+  }
+  const key = String(row.payload || "").startsWith("r2:") ? String(row.payload).slice(3) : "";
+  if (!key) return json({ error: "مسار النسخة غير صالح" }, 500);
+  const object = await env.BACKUP_BUCKET.get(key);
+  if (!object) return json({ error: "ملف النسخة غير موجود في R2" }, 404);
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(row.size_bytes || object.size || 0),
+      "Content-Disposition": `attachment; filename="${id}.cgba"`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff"
+    }
+  });
+}
+
 async function handleAdmin(req, url, env, auth) {
   if (auth.role !== "owner") return { status: 403, body: { error: "هذه العملية لصاحب الشركة أو مدير النظام فقط" } };
   const path = url.pathname, m = req.method;
@@ -1590,6 +1688,16 @@ export default {
         if (auth.error) { await log(env, null, "auth", null, 0, "blocked", auth.error); res = json({ error: auth.error }, auth.status); }
         else {
           requestCompany = auth.companyCode || "MAIN";
+          if (url.pathname === "/api/backup/upload" && req.method === "POST") {
+            const r = await handleR2BackupUpload(req, env, auth);
+            res = json(r.body, r.status);
+          } else if (url.pathname === "/api/backup/latest" && req.method === "GET") {
+            const r = await handleR2BackupLatest(req, env, auth);
+            res = json(r.body, r.status);
+          } else if (url.pathname.startsWith("/api/backup/download/") && req.method === "GET") {
+            const id = decodeURIComponent(url.pathname.slice("/api/backup/download/".length));
+            res = await handleR2BackupDownload(req, env, auth, id);
+          } else {
           let r;
           if (url.pathname === "/api/mobile/summary" && req.method === "GET") r = await handleMobileSummary(url, env, auth);
           else if (url.pathname === "/api/mobile/operations") r = await handleMobileOperations(req, url, env, auth);
@@ -1602,6 +1710,7 @@ export default {
           else if (url.pathname.startsWith("/api/admin/")) r = await handleAdmin(req, url, env, auth);
           else r = { status: 404, body: { error: "مسار غير معروف" } };
           res = json(r.body, r.status);
+          }
         }
       }
     } catch (e) { await log(env, null, "server", null, 0, "error", e.message); res = json({ error: "خطأ في الخدمة" }, 500); }
