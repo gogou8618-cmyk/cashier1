@@ -517,6 +517,6 @@ await worker.scheduled({ cron: "*/15 * * * *", scheduledTime: Date.now() }, env,
 const scheduledResults = await scheduledTask;
 const mainScheduledCount = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='MAIN' AND branch_code='ALL' AND kind='cloud'").first();
 const acmeScheduledCount = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='ACME' AND branch_code='ALL' AND kind='cloud'").first();
-ok(scheduledResults.length >= 2 && scheduledResults.every(x => x.ok) && mainScheduledCount.c === 2 && acmeScheduledCount.c === 1, "النسخ السحابي المجدول يعمل دون تشغيل جهاز المحل ويحتفظ بنسختين لكل شركة");
+ok(scheduledResults.length >= 2 && scheduledResults.every(x => x.ok) && mainScheduledCount.c === 2 && acmeScheduledCount.c === 1, "النسخ السحابي المجدول يعمل دون تشغيل جهاز المحل ويحتفظ بنسختين لكل شركة " + JSON.stringify({ scheduledResults, mainCount: mainScheduledCount.c, acmeCount: acmeScheduledCount.c }));
 
 console.log(`\n${pass} checks passed`);
