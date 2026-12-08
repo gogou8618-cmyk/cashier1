@@ -425,6 +425,7 @@ const disabledPostSnapshotUser = await env.DB.prepare("SELECT active FROM owner_
 const disabledPostSnapshotBranch = await env.DB.prepare("SELECT active FROM branches WHERE code='AC3' AND company_code='MAIN'").first();
 const goldAfterRestore = await env.DB.prepare("SELECT password_hash,role,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN'").first();
 const restoredPending = await env.DB.prepare("SELECT event_row FROM price_changes WHERE company_code='MAIN' AND barcode='RESTORE-PENDING' AND status='pending'").first();
+console.log("RESTORE_PRICE_DEBUG", JSON.stringify({ snapshot: exportedSnap.priceChanges?.filter(p => p.barcode === "RESTORE-PENDING"), restoredPriceChanges: restoreJson.restoredPriceChanges, restoredPending }));
 const rebuiltReturnBalances = await env.DB.prepare("SELECT COUNT(*) c FROM mobile_return_balances WHERE company_code='MAIN'").first();
 ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية");
 ok(restoredOwner?.display_name === ownerBeforeRestore?.display_name, "استعادة أسماء المستخدمين وأدوارهم من بيانات النسخة");
