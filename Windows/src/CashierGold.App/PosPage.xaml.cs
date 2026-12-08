@@ -569,7 +569,14 @@ public partial class PosPage : Page
         if (LanguageManager.Box("هل أنت متأكد من بدء شفت جديد؟", "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         using var db=new AppDbContext();
         ShiftService.Start(db,Session.CurrentUser?.BranchId??1,Session.CurrentUser?.Id??1);
-        try { AutomaticLocalBackup.TryCreateAfterWrite(); }
+        try
+        {
+            if (AutomaticLocalBackup.TryCreateForShiftOpen())
+            {
+                var backupPath = System.IO.Path.Combine(AppDataPaths.Root, "Backups", "CashierGold_Current.zip");
+                CloudBackupUploader.RequestImmediateUpload(backupPath);
+            }
+        }
         catch { /* backup must never prevent a successfully opened shift */ }
         RefreshShiftStatus();
         LanguageManager.Box("تم بدء الشفت الجديد.", "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);

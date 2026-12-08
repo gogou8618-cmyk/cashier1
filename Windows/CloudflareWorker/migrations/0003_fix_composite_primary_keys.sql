@@ -34,3 +34,10 @@ INSERT INTO owner_users_v2 (username, company_code, password_hash, role, display
   SELECT username, company_code, password_hash, role, display_name, branch_code, active, updated_at FROM owner_users;
 DROP TABLE owner_users;
 ALTER TABLE owner_users_v2 RENAME TO owner_users;
+
+-- Recreate indexes that belonged to the old tables. SQLite drops table-owned indexes
+-- when the source tables are dropped above; without these, lookups and key-hash uniqueness
+-- silently lose their intended indexes after the rebuild.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_branches_key_hash ON branches(key_hash);
+CREATE INDEX IF NOT EXISTS ix_branches_company ON branches(company_code, code);
+CREATE INDEX IF NOT EXISTS ix_users_company ON owner_users(company_code, username);

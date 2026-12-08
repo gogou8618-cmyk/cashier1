@@ -24,6 +24,60 @@ import { ExpensesView } from './components/ExpensesView';
 import { BackupView } from './components/BackupView';
 import { canAccessBackup, canAccessRoute, getDefaultRoute, isOwnerOrAdmin } from './utils/permissions';
 
+const LOCAL_BACKUP_DB = 'cashier-gold-local-backups';
+const LOCAL_BACKUP_STORE = 'snapshots';
+
+function openLocalBackupDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB is not available in this app runtime.'));
+      return;
+    }
+    const request = indexedDB.open(LOCAL_BACKUP_DB, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(LOCAL_BACKUP_STORE)) db.createObjectStore(LOCAL_BACKUP_STORE);
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    request.onerror = () => reject(request.error || new Error('Could not open local backup storage.'));
+    request.onblocked = () => reject(new Error('Local backup storage is blocked by another app tab.'));
+  });
+}
+
+async function saveLocalBackupSnapshot(json: string): Promise<void> {
+  if (typeof indexedDB === 'undefined') {
+    if (json.length > 1_500_000) throw new Error('IndexedDB is unavailable and the localStorage fallback limit was exceeded.');
+    localStorage.setItem('cg_backup_latest_local_snapshot_v1', json);
+    if (localStorage.getItem('cg_backup_latest_local_snapshot_v1') !== json) {
+      throw new Error('Local snapshot verification failed.');
+    }
+    return;
+  }
+  const db = await openLocalBackupDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(LOCAL_BACKUP_STORE, 'readwrite');
+      tx.objectStore(LOCAL_BACKUP_STORE).put({ json, savedAt: Date.now() }, 'latest');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Local snapshot write failed.'));
+      tx.onabort = () => reject(tx.error || new Error('Local snapshot write was aborted.'));
+    });
+    const verified = await new Promise<string | null>((resolve, reject) => {
+      const tx = db.transaction(LOCAL_BACKUP_STORE, 'readonly');
+      const request = tx.objectStore(LOCAL_BACKUP_STORE).get('latest');
+      request.onsuccess = () => resolve(typeof request.result?.json === 'string' ? request.result.json : null);
+      request.onerror = () => reject(request.error || new Error('Local snapshot verification read failed.'));
+    });
+    if (verified !== json) throw new Error('Local snapshot verification failed.');
+  } finally {
+    db.close();
+  }
+}
+
 interface MainPage {
   route: string;
   arabic: string;
@@ -107,7 +161,8 @@ export function App() {
     if (!session || !canAccessBackup(session.role)) return;
     const runScheduledTick = async () => {
       if (autoBackupBusyRef.current) return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+      // This snapshot is exported from the Worker API; do not report a fresh local backup while offline.
       let prefs: { localAuto?: boolean; cloudAuto?: boolean; schedule?: string } = {};
       try {
         const raw = localStorage.getItem('cg_backup_prefs_v1');
@@ -124,8 +179,8 @@ export function App() {
       const nowMs = Date.now();
       const lastLocalAt = Number(localStorage.getItem('cg_backup_last_local_auto_v1') || 0);
       const lastCloudAt = Number(localStorage.getItem('cg_backup_last_auto_v1') || 0);
-      const needLocal = localAuto && nowMs - lastLocalAt >= intervalMs;
-      const needCloud = cloudAuto && nowMs - lastCloudAt >= intervalMs;
+      const needLocal = localAuto && isOnline && nowMs - lastLocalAt >= intervalMs;
+      const needCloud = cloudAuto && isOnline && nowMs - lastCloudAt >= intervalMs;
       if (!needLocal && !needCloud) return;
 
       autoBackupBusyRef.current = true;
@@ -136,40 +191,42 @@ export function App() {
       });
       try {
         if (needLocal) {
-          const snapshot = await client.backupExport();
-          const jsonStr = JSON.stringify(snapshot);
-          const sizeLabel = `${(new Blob([jsonStr]).size / 1024).toFixed(1)} KB`;
-          const stamp = formatDateTime12(new Date().toISOString(), english);
-          localStorage.setItem('cg_backup_last_local_auto_v1', String(Date.now()));
-          localStorage.setItem('cg_backup_last_local_v1', JSON.stringify({ time: stamp, size: sizeLabel }));
-          if (jsonStr.length <= 1_500_000) {
-            try {
-              localStorage.setItem('cg_backup_latest_local_snapshot_v1', jsonStr);
-            } catch {
-              // ignore storage quota
-            }
+          try {
+            const snapshot = await client.backupExport();
+            const jsonStr = JSON.stringify(snapshot);
+            const sizeLabel = `${(new Blob([jsonStr]).size / 1024).toFixed(1)} KB`;
+            const stamp = formatDateTime12(new Date().toISOString(), english);
+            await saveLocalBackupSnapshot(jsonStr);
+            const savedAt = Date.now();
+            localStorage.setItem('cg_backup_last_local_auto_v1', String(savedAt));
+            localStorage.setItem('cg_backup_last_local_v1', JSON.stringify({ time: stamp, size: sizeLabel }));
+            await client.backupRecordActivity({
+              op: english ? 'Auto local snapshot' : 'نسخ محلي تلقائي',
+              status: english ? 'Success' : 'نجاح',
+              details: english
+                ? `Auto local snapshot saved and verified (${snapshot.eventsCount} events, ${sizeLabel})`
+                : `تم حفظ النسخة المحلية والتحقق منها (${snapshot.eventsCount} عملية، ${sizeLabel})`,
+            }).catch(() => {});
+            changed = true;
+          } catch (localError) {
+            const details = localError instanceof Error ? localError.message : String(localError);
+            await client.backupRecordActivity({
+              op: english ? 'Auto local snapshot' : 'نسخ محلي تلقائي',
+              status: english ? 'Failed' : 'فشل',
+              details,
+            }).catch(() => {});
           }
-          await client.backupRecordActivity({
-            op: english ? 'Auto local snapshot' : 'نسخ محلي تلقائي',
-            status: english ? 'Success' : 'نجاح',
-            details: english
-              ? `Auto local snapshot saved (${snapshot.eventsCount} events, ${sizeLabel})`
-              : `تم حفظ نسخة محلية تلقائية (${snapshot.eventsCount} عملية، ${sizeLabel})`,
-          }).catch(() => {});
-          changed = true;
         }
         if (needCloud) {
           await client.backupUploadCloud({ branchCode: 'ALL', label: 'Auto' });
           localStorage.setItem('cg_backup_last_auto_v1', String(Date.now()));
           changed = true;
         }
-        if (changed) {
-          window.dispatchEvent(new CustomEvent('cg-backup-updated'));
-        }
       } catch {
-        // retry on next interval tick
+        // retry failed cloud work on the next interval tick; a verified local save remains valid
       } finally {
         autoBackupBusyRef.current = false;
+        if (changed) window.dispatchEvent(new CustomEvent('cg-backup-updated'));
       }
     };
     const timer = window.setInterval(runScheduledTick, 60 * 1000);
