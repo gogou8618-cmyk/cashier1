@@ -118,8 +118,8 @@ async function verifyToken(env, token) {
 }
 
 async function backupAesKey(env, source = "current") {
-  const secret = String(source === "backup" ? env.BACKUP_KEY : source === "jwt" ? env.JWT_SECRET : (env.BACKUP_KEY || env.JWT_SECRET) || "");
-  if (secret.length < 32) throw new Error(source === "backup" ? "BACKUP_KEY غير مضبوط أو أقصر من 32 حرفًا" : "JWT_SECRET غير مضبوط لتشفير النسخة القديمة");
+  const secret = String(source === "backup" ? env.BACKUP_KEY : source === "jwt" ? (env.BACKUP_LEGACY_KEY || env.JWT_SECRET) : (env.BACKUP_KEY || env.JWT_SECRET) || "");
+  if (secret.length < 32) throw new Error(source === "backup" ? "BACKUP_KEY غير مضبوط أو أقصر من 32 حرفًا" : "BACKUP_LEGACY_KEY/JWT_SECRET غير مضبوط لفك تشفير النسخة القديمة");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("cg-backup-aes:" + secret));
   return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }

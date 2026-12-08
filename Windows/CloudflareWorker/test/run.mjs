@@ -393,13 +393,19 @@ for (let k = 1; k <= 3; k++) {
 const bkOverview = await (await worker.fetch(new Request("https://x/api/admin/backup", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
 const cloudCount = bkOverview.cloudBackups.filter(b => b.kind === "cloud").length;
 ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين فقط تلقائيًا");
+const legacyJwtSecret = env.JWT_SECRET;
 env.BACKUP_KEY = "test-dedicated-backup-key-that-is-over-32-characters";
+env.BACKUP_LEGACY_KEY = legacyJwtSecret;
+env.JWT_SECRET = "rotated-test-jwt-secret-that-is-over-32-characters";
 const latestCloudRow = bkOverview.cloudBackups.find(x => x.kind === "cloud");
-const legacyBackupGet = await worker.fetch(new Request(`https://x/api/admin/backup/cloud/${latestCloudRow.id}`, { headers: { Authorization: `Bearer ${ownerBearer}` } }), env);
+const legacyBackupGet = await worker.fetch(new Request(`https://x/api/admin/backup/cloud/${latestCloudRow.id}`, { headers: { "X-CashierGold-Key": "owner-secret" } }), env);
 const legacySnapshot = { ...(await legacyBackupGet.json()).snapshot };
 delete legacySnapshot.priceChanges;
-const legacyRestore = await worker.fetch(new Request("https://x/api/admin/backup/restore", { method: "POST", headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" }, body: JSON.stringify({ source: "local", snapshot: legacySnapshot }) }), env);
+const legacyRestore = await worker.fetch(new Request("https://x/api/admin/backup/restore", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "content-type": "application/json" }, body: JSON.stringify({ source: "local", snapshot: legacySnapshot }) }), env);
 ok(legacyRestore.status === 409, "رفض استعادة نسخة قديمة لا تحفظ طلبات اعتماد الأسعار بدل فقدها");
+const dedicatedBackup = await call("POST", "/api/admin/backup/cloud", "owner-secret", { branchCode: "ALL", label: "مفتاح مخصص" });
+const dedicatedRead = await call("GET", `/api/admin/backup/cloud/${dedicatedBackup.j.id}`, "owner-secret");
+ok(dedicatedBackup.s === 201 && dedicatedRead.s === 200 && dedicatedRead.j.snapshot.companyCode === "MAIN", "النسخ الجديدة تستخدم BACKUP_KEY وتظل قابلة للفك بعد تدوير JWT_SECRET");
 
 // Simulate a branch removed after snapshot, plus new post-snapshot branch/user/event.
 await env.DB.prepare("DELETE FROM branches WHERE code='SNAPONLY' AND company_code='MAIN'").run();
@@ -413,12 +419,12 @@ await env.DB.prepare("UPDATE events SET held=2 WHERE company='MAIN' AND event_id
 const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
 ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
 
-const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { "X-CashierGold-Key": "owner-secret" } }), env)).json();
 ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير قاعدة البيانات كاملة بصيغة آمنة بدون بصمات كلمات المرور");
 
 const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
   method: "POST",
-  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  headers: { "X-CashierGold-Key": "owner-secret", "content-type": "application/json" },
   body: JSON.stringify({ source: "cloud" })
 }), env);
 const restoreJson = await restoreRes.json();
