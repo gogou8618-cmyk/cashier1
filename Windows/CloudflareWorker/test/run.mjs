@@ -49,6 +49,14 @@ let pass = 0; const ok = (c, m) => { assert.ok(c, m); pass++; console.log("PASS"
   try { migrationDb.prepare("INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES(?,?,?,?,?)").run("BR2","ACME","Duplicate key hash","hash-main","2026-01-01"); }
   catch { duplicateKeyHashRejected = true; }
   ok(duplicateKeyHashRejected, "Migration 0003 retains globally unique branch key hashes");
+  migrationDb.exec(`CREATE TABLE cloud_backups (
+    id TEXT PRIMARY KEY, company_code TEXT NOT NULL, branch_code TEXT,
+    kind TEXT NOT NULL DEFAULT 'cloud', label TEXT, encrypted INTEGER NOT NULL DEFAULT 0,
+    size_bytes INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL
+  );`);
+  migrationDb.exec(fs.readFileSync(new URL("../migrations/0004_r2_archive_index.sql", import.meta.url), "utf8"));
+  const backupIndexes = migrationDb.prepare("PRAGMA index_list('cloud_backups')").all();
+  ok(backupIndexes.some(x => x.name === "ix_cloud_backups_branch_kind_created"), "Migration 0004 indexes R2 archive retention by company and branch");
   migrationDb.close();
 }
 const env2 = (id, br, type, op, payload, companyCode = "MAIN") => ({ EventId: id, CompanyCode: companyCode, DeviceId: "d", BranchCode: br, EntityType: type, Operation: op, Payload: JSON.stringify(payload), CreatedAt: new Date().toISOString() });
