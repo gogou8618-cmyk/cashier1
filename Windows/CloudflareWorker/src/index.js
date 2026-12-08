@@ -1109,6 +1109,67 @@ async function pruneOldDesktopArchives(env, companyCode, branchCode, keep = 2) {
   }
 }
 
+async function handleBranchDesktopArchive(req, url, env, auth) {
+  if (auth.role !== "branch" || !auth.code) return { status: 403, body: { error: "مفتاح الفرع غير صالح" } };
+  if (!env.BACKUP_BUCKET) return { status: 503, body: { error: "تخزين Cloudflare R2 غير مربوط على الخادم" } };
+  const branchCode = String(auth.code).trim().toUpperCase();
+  const path = url.pathname, method = req.method;
+  if (path === "/api/admin/backup/archive" && method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    if (b.branchCode && String(b.branchCode).trim().toUpperCase() !== branchCode)
+      return { status: 403, body: { error: "مفتاح الفرع لا يسمح برفع نسخة لفرع آخر" } };
+    const label = String(b.label || "Cashier Gold Windows backup").trim().slice(0, 120);
+    const payloadBase64 = String(b.payloadBase64 || "");
+    if (!payloadBase64 || payloadBase64.length > 70_000_000)
+      return { status: 400, body: { error: "بيانات النسخة الاحتياطية غير صالحة أو أكبر من الحد المسموح" } };
+    let bytes;
+    try { bytes = base64ToBytes(payloadBase64); } catch { return { status: 400, body: { error: "صيغة بيانات النسخة غير صالحة" } }; }
+    if (bytes.length < 32 || bytes.length > 50 * 1024 * 1024 ||
+        String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== "CGBA") {
+      return { status: 400, body: { error: "النسخة ليست ملف Cashier Gold مشفرًا بصيغة CGBA أو تجاوزت الحجم المسموح" } };
+    }
+    const id = "desktop_" + Date.now() + "_" + crypto.randomUUID().slice(0, 8);
+    const key = `${auth.companyCode}/desktop-archives/${branchCode}/${id}.cgba`;
+    try {
+      await env.BACKUP_BUCKET.put(key, bytes, {
+        httpMetadata: { contentType: "application/octet-stream" },
+        customMetadata: { companyCode: auth.companyCode, branchCode, encrypted: "AES-256-GCM" }
+      });
+      await env.DB.prepare("INSERT INTO cloud_backups(id,company_code,branch_code,kind,label,encrypted,size_bytes,payload,created_by,created_at) VALUES(?,?,?,'desktop-archive',?,1,?,?,?,?)")
+        .bind(id, auth.companyCode, branchCode, label, bytes.length, "r2:" + key, "branch:" + branchCode, now()).run();
+    } catch (err) {
+      try { await env.BACKUP_BUCKET.delete(key); } catch { }
+      throw err;
+    }
+    if (b.allowPrune === true) await pruneOldDesktopArchives(env, auth.companyCode, branchCode, 2);
+    await recordBackupActivity(env, auth.companyCode, "رفع نسخة Windows إلى R2", "نجاح", "branch:" + branchCode, `فرع ${branchCode} · ${bytes.length} bytes · ${id}`);
+    return { status: 201, body: { ok: true, id, branchCode, sizeBytes: bytes.length, encrypted: true, storage: "r2" } };
+  }
+  if (path === "/api/admin/backup/archive/latest" && method === "GET") {
+    const row = await env.DB.prepare("SELECT id,branch_code,payload,size_bytes,created_at FROM cloud_backups WHERE company_code=? AND branch_code=? AND kind='desktop-archive' ORDER BY created_at DESC,rowid DESC LIMIT 1")
+      .bind(auth.companyCode, branchCode).first();
+    if (!row) return { status: 404, body: { error: "لا توجد نسخة Windows سحابية لهذا الفرع" } };
+    const key = String(row.payload || "").startsWith("r2:") ? String(row.payload).slice(3) : "";
+    const object = key ? await env.BACKUP_BUCKET.get(key) : null;
+    if (!object) return { status: 404, body: { error: "ملف النسخة غير موجود في R2" } };
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    return { status: 200, body: { id: row.id, branchCode: row.branch_code, sizeBytes: bytes.length, createdAt: row.created_at, payloadBase64: bytesToBase64(bytes) } };
+  }
+  const archiveMatch = path.match(/^\/api\/admin\/backup\/archive\/([^/]+)$/);
+  if (archiveMatch && method === "GET") {
+    const id = decodeURIComponent(archiveMatch[1]);
+    const row = await env.DB.prepare("SELECT id,branch_code,payload,size_bytes,created_at FROM cloud_backups WHERE id=? AND company_code=? AND branch_code=? AND kind='desktop-archive'")
+      .bind(id, auth.companyCode, branchCode).first();
+    if (!row) return { status: 404, body: { error: "النسخة غير موجودة ضمن فرعك" } };
+    const key = String(row.payload || "").startsWith("r2:") ? String(row.payload).slice(3) : "";
+    const object = key ? await env.BACKUP_BUCKET.get(key) : null;
+    if (!object) return { status: 404, body: { error: "ملف النسخة غير موجود في R2" } };
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    return { status: 200, body: { id: row.id, branchCode: row.branch_code, sizeBytes: bytes.length, createdAt: row.created_at, payloadBase64: bytesToBase64(bytes) } };
+  }
+  return { status: 404, body: { error: "مسار أرشيف الفرع غير معروف" } };
+}
+
 async function handleAdmin(req, url, env, auth) {
   if (auth.role !== "owner") return { status: 403, body: { error: "هذه العملية لصاحب الشركة أو مدير النظام فقط" } };
   const path = url.pathname, m = req.method;
@@ -1831,6 +1892,7 @@ export default {
           else if (url.pathname === "/api/whoami" && req.method === "GET") {
             r = { status: 200, body: { role: auth.userRole || auth.role, sessionRole: auth.role, userRole: auth.userRole || (auth.role === "owner" ? "owner" : "branch"), branchCode: auth.code ?? auth.assignedBranch ?? null, companyCode: auth.companyCode } };
           }
+          else if (auth.role === "branch" && url.pathname.startsWith("/api/admin/backup/archive")) r = await handleBranchDesktopArchive(req, url, env, auth);
           else if (url.pathname.startsWith("/api/admin/")) r = await handleAdmin(req, url, env, auth);
           else r = { status: 404, body: { error: "مسار غير معروف" } };
           res = json(r.body, r.status);
