@@ -117,11 +117,15 @@ async function verifyToken(env, token) {
   return payload;
 }
 
-async function backupAesKey(env) {
-  const secret = String(env.BACKUP_KEY || env.JWT_SECRET || "");
-  if (secret.length < 32) throw new Error("BACKUP_KEY/JWT_SECRET غير مضبوط لتشفير النسخة");
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("cg-backup-aes:" + secret));
+async function backupAesKeyFromSecret(secret) {
+  const value = String(secret || "");
+  if (value.length < 32) throw new Error("مفتاح النسخ الاحتياطي يجب أن يحتوي على 32 حرفًا على الأقل");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("cg-backup-aes:" + value));
   return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+async function backupAesKey(env) {
+  return backupAesKeyFromSecret(env.BACKUP_KEY || env.JWT_SECRET || "");
 }
 
 async function encryptCloudPayload(env, plaintext) {
@@ -137,6 +141,7 @@ async function encryptCloudPayload(env, plaintext) {
   return JSON.stringify({
     format: "cashier-gold-aes-256-gcm",
     alg: "AES-256-GCM",
+    keyId: env.BACKUP_KEY ? "backup-key" : "jwt-fallback",
     iv: b64(iv),
     ciphertext: b64(cipher),
     sha256: await sha256(plaintext)
@@ -150,14 +155,21 @@ async function decryptCloudPayload(env, storedText) {
     const bin = atob(obj.ciphertext);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const key = await backupAesKey(env);
-    const plainBytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, bytes));
-    const plain = new TextDecoder().decode(plainBytes);
-    if (obj.sha256) {
-      const check = await sha256(plain);
-      if (check !== obj.sha256) throw new Error("تلف في بصمة النسخة الاحتياطية");
+    const preferred = obj.keyId === "jwt-fallback"
+      ? [env.JWT_SECRET, env.BACKUP_KEY, env.BACKUP_KEY_OLD]
+      : [env.BACKUP_KEY, env.BACKUP_KEY_OLD, env.JWT_SECRET];
+    const candidates = [...new Set(preferred.map(x => String(x || "")).filter(x => x.length >= 32))];
+    let lastError = null;
+    for (const secret of candidates) {
+      try {
+        const key = await backupAesKeyFromSecret(secret);
+        const plainBytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, bytes));
+        const plain = new TextDecoder().decode(plainBytes);
+        if (obj.sha256 && await sha256(plain) !== obj.sha256) throw new Error("تلف في بصمة النسخة الاحتياطية");
+        return JSON.parse(plain);
+      } catch (err) { lastError = err; }
     }
-    return JSON.parse(plain);
+    throw new Error("تعذر فك تشفير النسخة: تحقق من BACKUP_KEY وBACKUP_KEY_OLD وJWT_SECRET" + (lastError?.message ? " (" + lastError.message + ")" : ""));
   }
   return obj;
 }
