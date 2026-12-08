@@ -68,6 +68,7 @@ public partial class BackupPage : Page
         CreateButton.Content = Icons.Label("db", ar ? "إنشاء نسخة الآن" : "Back up now", 20);
         RestoreButton.Content = Icons.Label("refresh", ar ? "استعادة نسخة محلية" : "Restore local backup", 20);
         RestoreCloudButton.Content = Icons.Label("cloud", ar ? "استعادة أحدث نسخة سحابية" : "Restore latest cloud backup", 20);
+        RestorePreviousCloudButton.Content = Icons.Label("history", ar ? "استعادة النسخة السحابية السابقة" : "Restore previous cloud backup", 20);
         OpenFolderButton.Content = Icons.Label("store", ar ? "فتح مجلد النسخ" : "Open backup folder", 20);
         SafetyTitle.Text = ar ? "ملاحظات الأمان" : "Security notes";
         SafetyText.Text = ar ? "قبل الاستعادة سيُطلب التأكيد وتُنشأ نسخة أمان من قاعدة البيانات الحالية. النسخ السحابية مشفرة قبل الرفع." : "Restore requires confirmation and creates a safety copy first. Cloud archives are encrypted before upload.";
