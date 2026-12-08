@@ -392,22 +392,45 @@ public partial class BranchesPage : Page
         if (string.IsNullOrWhiteSpace(c) || string.IsNullOrWhiteSpace(n)) { LanguageManager.Box(T("الكود واسم الفرع مطلوبان.")); return; }
         try
         {
-            using (var db = new AppDbContext())
+            using (var checkDb = new AppDbContext())
+                if (checkDb.Branches.Any(x => x.Code == c)) { LanguageManager.Box(T("كود الفرع موجود مسبقًا.")); return; }
+
+            // لا ننشئ سجلًا محليًا قبل تأكيد إنشاء الفرع على الخادم؛ حتى لا تظهر فروع محلية يتيمة عند فشل الطلب.
+            await RefreshServerAsync(true);
+            if (!AdminCanAddBranch)
             {
-                if (db.Branches.Any(x => x.Code == c)) { LanguageManager.Box(T("كود الفرع موجود مسبقًا.")); return; }
+                LanguageManager.Box(T("تعذر إضافة الفرع. الإضافة متاحة لمدير النظام فقط، ويجب أن يكون الاتصال بمفتاح الإدارة المركزي ناجحًا."));
+                return;
+            }
+
+            var remote = await CentralClient.SendAsync(HttpMethod.Post, "/api/admin/branches", new { code = c, name = n });
+            if (remote.status != 200)
+            {
+                string error = remote.body;
+                try { error = Str(JsonDocument.Parse(remote.body).RootElement, "error"); } catch { }
+                LanguageManager.Box(T("لم يتم إنشاء الفرع على الخادم: ") + (string.IsNullOrWhiteSpace(error) ? remote.body : error) + $" (status={remote.status})");
+                return;
+            }
+
+            var response = JsonDocument.Parse(remote.body).RootElement;
+            var branchKey = Str(response, "key");
+            try
+            {
+                using var db = new AppDbContext();
                 var b = new Branch { Code = c, Name = n, Address = addr.Text.Trim(), IsActive = true };
                 db.Branches.Add(b); db.SaveChanges();
                 db.Warehouses.Add(new Warehouse { BranchId = b.Id, Name = T("مخزن ") + n, IsActive = true }); db.SaveChanges();
                 db.SyncQueue.Add(new SyncQueue { EntityType = "Branch", EntityId = b.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(b) }); db.SaveChanges();
             }
-            await RefreshServerAsync(true); // تأكيد أن حالة الاتصال/الصلاحية محدّثة قبل الحكم عليها (قد تكون قديمة لو جه المستخدم من صفحة الإعدادات مباشرة)
-            if (AdminCanAddBranch)
+            catch (Exception localError)
             {
-                var r = await CentralClient.SendAsync(HttpMethod.Post, "/api/admin/branches", new { code = c, name = n });
-                if (r.status == 200) { var d = JsonDocument.Parse(r.body).RootElement; ShowKeyDialog(c, n, Str(d, "key"), "تم تسجيل الفرع على الخادم. انسخ كود الربط وضعه في جهاز الفرع:"); }
-                else LanguageManager.Box(T("تم إنشاء الفرع محليًا لكن لم يُسجَّل على الخادم: ") + Str(JsonDocument.Parse(r.status == 0 ? "{}" : r.body).RootElement, "error") + (r.status == 0 ? r.body : "") + $" (status={r.status})");
+                // المفتاح يظهر للمستخدم حتى لو تعذر حفظ النسخة المحلية بعد نجاح الإنشاء المركزي.
+                ShowKeyDialog(c, n, branchKey, "تم إنشاء الفرع على الخادم. احتفظ بكود الربط التالي:");
+                LanguageManager.Box(T("تم إنشاء الفرع على الخادم، لكن تعذر حفظه محليًا: ") + localError.Message);
+                return;
             }
-            else LanguageManager.Box(T("تم إنشاء الفرع محليًا فقط، ولم يُسجَّل على الخادم. السبب: البرنامج الحالي غير متصل بمفتاح صاحب الشركة (Owner Key) — ") + $"الحالة الحالية: اتصال={( _online ? "نعم" : "لا")}, نوع المفتاح={( string.IsNullOrEmpty(_role) ? "غير معروف" : _role)}. " + T("روح لصفحة الإعدادات وتأكد إن (مفتاح المزامنة) هو نفسه مفتاح المالك اللي ظهر من سكريبت الإعداد بالظبط بدون مسافات زيادة، واحفظ، وارجع هنا واضغط (تحديث الاتصال) قبل ما تضيف الفرع تاني."));
+
+            ShowKeyDialog(c, n, branchKey, "تم تسجيل الفرع على الخادم. انسخ كود الربط وضعه في جهاز الفرع:");
         }
         catch (Exception ex) { LanguageManager.Box(ex.Message); }
         await RefreshServerAsync(true);
