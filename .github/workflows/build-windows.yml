@@ -20,11 +20,14 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Verify web and Worker code
         run: |
-          npm install
-          npm run lint
-          npm test
+          bun install --frozen-lockfile
+          bun run lint
+          bun run test
 
       - name: Setup .NET 8 SDK
         uses: actions/setup-dotnet@v4

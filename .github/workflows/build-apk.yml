@@ -20,6 +20,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
@@ -78,10 +81,10 @@ jobs:
 
       - name: Install dependencies, verify lint/tests, and sync Capacitor
         run: |
-          npm install
-          npm run lint
-          npm test
-          npm run android:sync
+          bun install --frozen-lockfile
+          bun run lint
+          bun run test
+          bun run android:sync
 
       - name: Build and verify signed Release APK
         run: |

@@ -1,4 +1,5 @@
 import fs from "node:fs"; import assert from "node:assert/strict"; import { DatabaseSync } from "node:sqlite";
+import "./migrations.test.mjs";
 import worker from "../../../server/worker.mjs"; import { makeD1 } from "./d1shim.js";
 const cloudflareSchema = fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const nodeSchema = fs.readFileSync(new URL("../../../server/schema.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");

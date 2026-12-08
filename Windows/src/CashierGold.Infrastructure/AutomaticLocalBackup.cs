@@ -9,7 +9,7 @@ using System.Text;
 namespace CashierGold.Infrastructure;
 
 /// <summary>
-/// Creates a validated rolling local snapshot after every successful database write.
+/// Creates a validated rolling snapshot promptly after successful database writes. Bursts are coalesced to avoid excessive disk I/O.
 /// Backup errors are logged and never cancel a completed business transaction.
 /// </summary>
 internal static class AutomaticLocalBackup
@@ -18,7 +18,8 @@ internal static class AutomaticLocalBackup
     private static int _queued;
     private static int _pendingWrite;
     private static DateTime _lastSnapshotUtc = DateTime.MinValue;
-    private static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(45);
+    // Bound the normal post-write backup delay to five seconds while coalescing rapid multi-table saves.
+    private static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(5);
     private static readonly Timer SnapshotTimer = new(_ => SchedulePendingSnapshot(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     private static string Root => AppDataPaths.Root;
     private static string DatabasePath => Path.Combine(Root, "cashier.db");
