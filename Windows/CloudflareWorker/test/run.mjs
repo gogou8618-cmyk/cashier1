@@ -3,7 +3,9 @@ import worker from "../src/index.js"; import { makeD1 } from "./d1shim.js";
 const r2Objects = new Map();
 const fakeR2 = {
   async put(key, value) {
-    const bytes = value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
+    const bytes = typeof value === "string"
+      ? new TextEncoder().encode(value)
+      : value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
     r2Objects.set(key, bytes);
   },
   async get(key) {
