@@ -170,7 +170,15 @@ internal static class CloudBackupUploader
                 if (encrypted.Length < 32 || Encoding.ASCII.GetString(encrypted, 0, 4) != "CGBA")
                     throw new InvalidDataException("R2 object is not a valid encrypted Cashier Gold archive.");
                 await File.WriteAllBytesAsync(encryptedPath, encrypted, cts.Token);
-                var plain = DecryptPayload(encrypted, key);
+                byte[] plain;
+                try { plain = DecryptPayload(encrypted, key); }
+                catch (CryptographicException)
+                {
+                    var oldKey = GetOldKey();
+                    if (oldKey is null) throw;
+                    try { plain = DecryptPayload(encrypted, oldKey); }
+                    finally { CryptographicOperations.ZeroMemory(oldKey); }
+                }
                 try
                 {
                     await File.WriteAllBytesAsync(tempZip, plain, cts.Token);
@@ -310,6 +318,24 @@ internal static class CloudBackupUploader
         {
             CryptographicOperations.ZeroMemory(key);
             throw new InvalidOperationException("CASHIERGOLD_BACKUP_KEY must decode to exactly 32 bytes.");
+        }
+        return key;
+    }
+
+    private static byte[]? GetOldKey()
+    {
+        var encoded = Environment.GetEnvironmentVariable("CASHIERGOLD_BACKUP_KEY_OLD");
+        if (string.IsNullOrWhiteSpace(encoded))
+        {
+            try { encoded = Environment.GetEnvironmentVariable("CASHIERGOLD_BACKUP_KEY_OLD", EnvironmentVariableTarget.User); }
+            catch { }
+        }
+        if (string.IsNullOrWhiteSpace(encoded)) return null;
+        var key = Convert.FromBase64String(encoded);
+        if (key.Length != 32)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw new InvalidOperationException("CASHIERGOLD_BACKUP_KEY_OLD must decode to exactly 32 bytes.");
         }
         return key;
     }
