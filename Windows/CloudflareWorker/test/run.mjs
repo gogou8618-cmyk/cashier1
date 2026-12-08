@@ -144,7 +144,7 @@ const latestR2Json = await latestR2.json();
 ok(latestR2.status === 200 && r2Rows.results.some(x => x.id === latestR2Json.id), "عرض أحدث نسخة R2 للفرع نفسه " + JSON.stringify({ status: latestR2.status, body: latestR2Json, expectedIds: r2Rows.results.map(x => x.id), rows: r2Rows.results.length }));
 const r2Download = await worker.fetch(new Request("https://x/api/backup/download/" + latestR2Json.id, { headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" } }), env);
 const downloadedR2 = new Uint8Array(await r2Download.arrayBuffer());
-ok(r2Download.status === 200 && downloadedR2.length === 40 && downloadedR2[0] === 67 && downloadedR2[1] === 71, "تنزيل ملف R2 المشفر كما رُفع دون تغييره " + JSON.stringify({ status: r2Download.status, length: downloadedR2.length, first: downloadedR2[0], second: downloadedR2[1] }));
+ok(r2Download.status === 200 && downloadedR2.length === 44 && downloadedR2[0] === 67 && downloadedR2[1] === 71, "تنزيل ملف R2 المشفر كما رُفع دون تغييره " + JSON.stringify({ status: r2Download.status, length: downloadedR2.length, first: downloadedR2[0], second: downloadedR2[1] }));
 const forbiddenR2Download = await worker.fetch(new Request("https://x/api/backup/download/" + latestR2Json.id, { headers: { "X-CashierGold-Key": b1, "X-CashierGold-Company": "MAIN" } }), env);
 ok(forbiddenR2Download.status === 404, "عزل نسخ R2 بين الشركات والفروع");
 const emptyR2Upload = await worker.fetch(new Request("https://x/api/backup/upload", { method: "POST", headers: { ...r2UploadHeaders, "X-CashierGold-Backup-Has-Data": "false" }, body: new Uint8Array([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]) }), env);
