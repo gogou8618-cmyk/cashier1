@@ -206,11 +206,15 @@ const branchCannotUploadOther = await worker.fetch(new Request("https://x/api/ad
 const branchCannotReadOther = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${ownerSecondArchiveJson.id}`, {
   headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
 }), env);
+const branchOwnDownload = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${branchArchiveJson.id}`, {
+  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
+}), env);
+const branchOwnDownloadJson = await branchOwnDownload.json();
 const branchLatest = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC2", {
   headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
 }), env);
 const branchLatestJson = await branchLatest.json();
-ok(ownerSecondArchive.status === 201 && branchCannotUploadOther.status === 403 && branchCannotReadOther.status === 404 && branchLatest.status === 200 && branchLatestJson.branchCode === "AC1", "عزل نسخ R2 بين الفروع حتى عند تغيير branchCode في الطلب");
+ok(ownerSecondArchive.status === 201 && branchCannotUploadOther.status === 403 && branchCannotReadOther.status === 404 && branchOwnDownload.status === 200 && branchOwnDownloadJson.payloadBase64 === encryptedArchive && branchLatest.status === 200 && branchLatestJson.branchCode === "AC1", "عزل نسخ R2 بين الفروع مع السماح للفرع بتنزيل نسخته فقط");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
 ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 2 && acmeStatus.branches.some(b => b.code === "AC1") && acmeStatus.branches.some(b => b.code === "AC2"), "حصر لوحة إدارة الفروع في الشركة المصادق عليها مع عرض فروعها فقط");
