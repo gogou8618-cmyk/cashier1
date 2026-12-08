@@ -119,7 +119,7 @@ async function assertSafeRemoteUrl(target: URL): Promise<string | null> {
   if (target.username || target.password) {
     return 'بيانات الاعتماد داخل الرابط غير مسموحة';
   }
-  const host = target.hostname.toLowerCase().replace(/\\.$/, '');
+  const host = target.hostname.toLowerCase().replace(/\.$/, '');
   if (
     host === 'localhost' ||
     host === '0.0.0.0' ||
@@ -139,10 +139,6 @@ async function assertSafeRemoteUrl(target: URL): Promise<string | null> {
   }
   if (target.pathname !== '/health' && !target.pathname.startsWith('/api/')) {
     return 'المسار غير مسموح';
-  }
-  if (net.isIP(host)) {
-    if (isPrivateIpAddress(host)) return 'العنوان الداخلي غير مسموح عبر البروكسي';
-    return null;
   }
   try {
     const records = await dns.lookup(host, { all: true });
