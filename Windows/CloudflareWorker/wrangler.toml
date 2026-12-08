@@ -2,13 +2,17 @@ name = "cashier-gold-sync"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
 
+[triggers]
+crons = ["*/15 * * * *"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "cashier-gold-sync"
 database_id = "a9bf3dae-e14f-4af8-99dd-a2bc3e9699cb"
 
-# اختياري: لربط تخزين النسخ الاحتياطي السحابي على Cloudflare R2 بدل D1، أنشئ Bucket باسم
-# cashier-gold-backups ثم أزل التعليق عن السطور التالية قبل النشر:
+# مطلوب لتفعيل نسخ ملفات Windows المشفرة على Cloudflare R2 (بدون الربط يرجع endpoint 503).
+# أنشئ Bucket باسم cashier-gold-backups ثم أزل التعليق عن السطور التالية قبل النشر.
+# نسخ JSON السحابية الحالية يمكنها الاستمرار في D1 عند عدم وجود R2:
 # [[r2_buckets]]
 # binding = "BACKUP_BUCKET"
 # bucket_name = "cashier-gold-backups"
@@ -17,3 +21,6 @@ database_id = "a9bf3dae-e14f-4af8-99dd-a2bc3e9699cb"
 #   npx wrangler secret put OWNER_KEY
 #   npx wrangler secret put JWT_SECRET
 #   npx wrangler secret put BACKUP_KEY
+#   npx wrangler secret put BACKUP_LEGACY_KEY
+# BACKUP_KEY: مفتاح مخصص جديد للنسخ. BACKUP_LEGACY_KEY: ضع فيه قيمة JWT_SECRET القديمة
+# قبل تدوير JWT_SECRET إذا كانت هناك نسخ قديمة مشفرة بالمفتاح القديم.

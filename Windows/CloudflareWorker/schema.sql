@@ -8,11 +8,12 @@ CREATE TABLE IF NOT EXISTS branches (
   last_seen TEXT, last_sync_ok TEXT, last_error TEXT,
   PRIMARY KEY(code, company_code));
 CREATE TABLE IF NOT EXISTS events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL,
   company TEXT NOT NULL DEFAULT 'MAIN', branch_code TEXT NOT NULL, device_id TEXT,
   entity_type TEXT NOT NULL, operation TEXT NOT NULL, payload TEXT NOT NULL,
   created_at TEXT, received_at TEXT NOT NULL,
-  held INTEGER NOT NULL DEFAULT 0);  -- 0 = يُوزَّع, 1 = بانتظار اعتماد المالك, 2 = مرفوض
+  held INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(company, event_id));  -- 0 = يُوزَّع, 1 = بانتظار اعتماد المالك, 2 = مرفوض
 CREATE INDEX IF NOT EXISTS ix_events_pull ON events(id, held, entity_type);
 CREATE INDEX IF NOT EXISTS ix_events_company_branch_type ON events(company, branch_code, entity_type, operation, held, id);
 CREATE TABLE IF NOT EXISTS mobile_return_balances (

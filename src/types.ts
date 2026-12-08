@@ -151,6 +151,7 @@ export interface BackupSnapshotPayload {
   branches: unknown[];
   users?: unknown[];
   productPrices?: unknown[];
+  priceChanges: unknown[];
   eventsCount: number;
   events: unknown[];
 }
@@ -171,8 +172,11 @@ export interface BackupRestoreResponse {
   ok: boolean;
   safetyBackupId: string;
   restoredBranches: number;
+  restoredUsers?: number;
   restoredPrices: number;
+  restoredPriceChanges?: number;
   restoredEvents: number;
+  branchPairing?: Array<{ code: string; key: string }>;
 }
 
 export interface UserSummary {

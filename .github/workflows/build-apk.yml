@@ -3,7 +3,7 @@ name: Build Cashier Gold APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, 'fix/**']
 
 permissions:
   contents: read
@@ -96,12 +96,25 @@ jobs:
             echo "CASHIERGOLD_KEY_PASSWORD=$KEY_PASS"
           } >> "$GITHUB_ENV"
 
-      - name: Install dependencies, verify lint/tests, and sync Capacitor
+      - name: Install dependencies, audit, verify lint/tests, and sync Capacitor
         run: |
           npm install
+          npm audit fix || true
+          npm audit --json > npm-audit.json || true
+          node -e "const a=require('./npm-audit.json'); for (const [name,v] of Object.entries(a.vulnerabilities || {})) console.log(name + ': ' + v.severity + '; fix=' + JSON.stringify(v.fixAvailable) + '; via=' + v.via.map(x => typeof x === 'string' ? x : x.title).join(' | '))"
           npm run lint
           npm test
           npm run android:sync
+
+      - name: Upload dependency lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cashier Gold Dependency Lockfile
+          path: |
+            package.json
+            package-lock.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build and verify signed Release APK
         run: |

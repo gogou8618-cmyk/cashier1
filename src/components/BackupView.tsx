@@ -19,6 +19,7 @@ import { tr } from '../i18n';
 import type { BackupActivityItem, BackupSnapshotPayload, CloudBackupMeta, SessionData } from '../types';
 import { formatDateTime12 } from '../utils/events';
 import { canAccessBackup } from '../utils/permissions';
+import { loadLatestLocalBackupSnapshot } from '../utils/localBackupStore';
 
 interface Props {
   session: SessionData;
@@ -58,16 +59,19 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   const [busy, setBusy] = useState(false);
   const [r2Enabled, setR2Enabled] = useState(false);
   const [latestCloud, setLatestCloud] = useState<CloudBackupMeta | null>(null);
+  const [previousCloud, setPreviousCloud] = useState<CloudBackupMeta | null>(null);
   const [lastBackupTime, setLastBackupTime] = useState<string>(
     savedLocalMeta.time || tr(english, 'لم يتم إنشاء نسخة يدوية بعد', 'No manual snapshot yet')
   );
   const [lastBackupSize, setLastBackupSize] = useState<string>(savedLocalMeta.size || '—');
   const [lastUploadTime, setLastUploadTime] = useState<string>(tr(english, 'لم يُسجل رفع سحابي بعد', 'No cloud upload yet'));
   const [showMegaModal, setShowMegaModal] = useState(false);
+  const [localAutoAvailable, setLocalAutoAvailable] = useState(false);
   const [restoreConfirm, setRestoreConfirm] = useState<{
     mode: 'local' | 'cloud';
     fileName?: string;
     summaryText?: string;
+    backupId?: string;
     snapshot?: BackupSnapshotPayload;
   } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>(
@@ -99,6 +103,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
       const ov = await client.backupOverview();
       setR2Enabled(!!ov.r2Enabled);
       setLatestCloud(ov.latestCloud || null);
+      const cloudRows = (Array.isArray(ov.cloudBackups) ? ov.cloudBackups : []).filter((item) => item.kind === 'cloud');
+      setPreviousCloud(cloudRows.find((item) => item.id !== ov.latestCloud?.id) || null);
       if (ov.latestCloud?.createdAt) {
         setLastUploadTime(formatDateTime12(ov.latestCloud.createdAt, english));
       }
@@ -117,6 +123,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
 
   useEffect(() => {
     loadOverview();
+    loadLatestLocalBackupSnapshot(session.companyCode).then((saved) => setLocalAutoAvailable(!!saved)).catch(() => setLocalAutoAvailable(false));
   }, [loadOverview]);
 
   const pushActivity = useCallback(
@@ -236,10 +243,38 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         // ignore
       }
       loadOverview();
+      loadLatestLocalBackupSnapshot(session.companyCode).then((saved) => setLocalAutoAvailable(!!saved)).catch(() => setLocalAutoAvailable(false));
     };
     window.addEventListener('cg-backup-updated', onBackupUpdated);
     return () => window.removeEventListener('cg-backup-updated', onBackupUpdated);
   }, [loadOverview]);
+
+  const handleRestoreLatestLocalSnapshot = async () => {
+    setBusy(true);
+    try {
+      const saved = await loadLatestLocalBackupSnapshot(session.companyCode);
+      if (!saved) throw new Error(tr(english, 'لا توجد نسخة محلية تلقائية محفوظة', 'No automatic local snapshot is available'));
+      const parsed = JSON.parse(saved.payload) as BackupSnapshotPayload;
+      if (parsed.app !== 'Cashier Gold' || !Array.isArray(parsed.events) || !Array.isArray(parsed.branches) || parsed.companyCode !== session.companyCode) {
+        throw new Error(tr(english, 'النسخة المحلية غير صالحة أو تخص شركة أخرى', 'Local snapshot is invalid or belongs to another company'));
+      }
+      if (!Array.isArray(parsed.priceChanges)) {
+        throw new Error(tr(english, 'هذه نسخة قديمة لا تحفظ طلبات اعتماد الأسعار، ولا يمكن استعادتها بأمان. أنشئ نسخة حديثة أولاً.', 'This older backup does not include price approval records and cannot be safely restored. Create a new backup first.'));
+      }
+      const summaryText = tr(
+        english,
+        `الشركة: ${parsed.companyCode} · الفروع: ${parsed.branches.length} · العمليات: ${parsed.events.length}`,
+        `Company: ${parsed.companyCode} · Branches: ${parsed.branches.length} · Events: ${parsed.events.length}`
+      );
+      setRestoreConfirm({ mode: 'local', fileName: tr(english, 'النسخة المحلية التلقائية', 'Automatic local snapshot'), summaryText, snapshot: parsed });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : tr(english, 'تعذر قراءة النسخة المحلية', 'Unable to read local snapshot');
+      setStatusMsg(msg);
+      pushActivity(tr(english, 'فحص النسخة المحلية التلقائية', 'Inspect automatic local snapshot'), tr(english, 'فشل', 'Failed'), msg);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleRestoreFileSelected = async (file: File) => {
     try {
@@ -247,6 +282,9 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
       const parsed = JSON.parse(txt) as BackupSnapshotPayload;
       if (parsed.app !== 'Cashier Gold' || !Array.isArray(parsed.events) || !Array.isArray(parsed.branches)) {
         throw new Error('Invalid snapshot structure');
+      }
+      if (!Array.isArray(parsed.priceChanges)) {
+        throw new Error(tr(english, 'هذه نسخة قديمة لا تحفظ طلبات اعتماد الأسعار، ولا يمكن استعادتها بأمان. أنشئ نسخة حديثة أولاً.', 'This older backup does not include price approval records and cannot be safely restored. Create a new backup first.'));
       }
       const branchesCount = parsed.branches.length;
       const eventsCount = parsed.events.length;
@@ -271,15 +309,23 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
       const res =
         current.mode === 'local'
           ? await client.backupRestore({ source: 'local', snapshot: current.snapshot })
-          : await client.backupRestore({ source: 'cloud', backupId: latestCloud?.id });
+          : await client.backupRestore({ source: 'cloud', backupId: current.backupId || latestCloud?.id });
 
       await loadOverview();
+      const pairing = (res.branchPairing || []).filter((x) => x && x.code && x.key);
+      const pairingText = pairing.length
+        ? tr(
+            english,
+            `\n\nمفاتيح ربط الفروع التي أُعيد إنشاؤها — احفظها الآن في مكان آمن؛ لن تظهر مرة أخرى:\n${pairing.map((x) => `${x.code}: ${x.key}`).join('\n')}`,
+            `\n\nNew branch pairing keys — save them securely now; they will not be shown again:\n${pairing.map((x) => `${x.code}: ${x.key}`).join('\n')}`
+          )
+        : '';
       setStatusMsg(
         tr(
           english,
-          `تمت الاستعادة الفعلية بنجاح (نسخة الأمان: ${res.safetyBackupId} · فروع: ${res.restoredBranches} · أحداث مستعادة: ${res.restoredEvents}).`,
-          `Restore applied successfully (Safety snapshot: ${res.safetyBackupId} · Branches: ${res.restoredBranches} · Events restored: ${res.restoredEvents}).`
-        )
+          `تمت الاستعادة الفعلية بنجاح (نسخة الأمان: ${res.safetyBackupId} · فروع: ${res.restoredBranches} · مستخدمون: ${res.restoredUsers ?? 0} · طلبات أسعار: ${res.restoredPriceChanges ?? 0} · أحداث مستعادة: ${res.restoredEvents}).`,
+          `Restore applied successfully (Safety snapshot: ${res.safetyBackupId} · Branches: ${res.restoredBranches} · Users: ${res.restoredUsers ?? 0} · Price approvals: ${res.restoredPriceChanges ?? 0} · Events restored: ${res.restoredEvents}).`
+        ) + pairingText
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : tr(english, 'فشلت عملية الاستعادة', 'Restore failed');
@@ -421,10 +467,10 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           </button>
         </div>
 
-        {/* Cloud Backup (R2 / D1 / Windows MEGA Sync) */}
+        {/* Cloud Backup (R2 / D1 / Windows Cloudflare R2 Sync) */}
         <div className="rounded-2xl p-5 border glass-card space-y-3">
           <h3 className="text-sm font-extrabold" style={{ color: 'var(--cyan)' }}>
-            {tr(english, 'النسخ السحابي المشفر (R2 / MEGA)', 'Encrypted Cloud Backup')}
+            {tr(english, 'النسخ السحابي المشفر (R2 / Cloudflare R2)', 'Encrypted Cloud Backup')}
           </h3>
           <div className="p-3.5 rounded-xl glass-inset space-y-1.5 text-xs">
             <div>{tr(english, 'المسار السحابي:', 'Cloud storage:')} <strong>{r2Enabled ? 'Cloudflare R2 (CashierGold)' : 'CashierGold-Backups'}</strong></div>
@@ -438,7 +484,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             style={{ color: 'var(--cyan)' }}
           >
             <Info className="w-4 h-4" />
-            <span>{tr(english, 'تفاصيل الربط السحابي (R2 / MEGA)', 'View Cloud Storage Setup')}</span>
+            <span>{tr(english, 'تفاصيل الربط السحابي (R2 / Cloudflare R2)', 'View Cloud Storage Setup')}</span>
           </button>
           <button
             type="button"
@@ -480,6 +526,16 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           />
           <button
             type="button"
+            disabled={busy || !localAutoAvailable}
+            onClick={handleRestoreLatestLocalSnapshot}
+            className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
+            style={{ color: 'var(--status-online)' }}
+          >
+            <Database className="w-4 h-4" />
+            <span>{tr(english, 'استعادة آخر نسخة محلية تلقائية', 'Restore latest automatic local snapshot')}</span>
+          </button>
+          <button
+            type="button"
             disabled={busy}
             onClick={() => restoreInputRef.current?.click()}
             className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
@@ -492,14 +548,23 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           <button
             type="button"
             disabled={busy || !latestCloud}
-            onClick={() => setRestoreConfirm({ mode: 'cloud' })}
+            onClick={() => setRestoreConfirm({ mode: 'cloud', backupId: latestCloud?.id })}
             className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
           >
             <FolderOpen className="w-4 h-4" style={{ color: 'var(--gold)' }} />
             <span>{tr(english, 'استعادة أحدث نسخة سحابية', 'Restore latest cloud backup')}</span>
           </button>
+          <button
+            type="button"
+            disabled={busy || !previousCloud}
+            onClick={() => setRestoreConfirm({ mode: 'cloud', backupId: previousCloud?.id })}
+            className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
+          >
+            <RotateCcw className="w-4 h-4" style={{ color: 'var(--gold)' }} />
+            <span>{tr(english, 'استعادة النسخة السحابية السابقة', 'Restore previous cloud backup')}</span>
+          </button>
 
-          <div className="p-3 rounded-xl glass-inset text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+          <div className="p-3 rounded-xl glass-inset text-[11px] leading-relaxed whitespace-pre-wrap break-all" style={{ color: 'var(--text-muted)' }}>
             {statusMsg}
           </div>
         </div>
@@ -562,8 +627,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <div className="text-xs leading-relaxed whitespace-pre-line p-3.5 rounded-2xl glass-inset">
               {tr(
                 english,
-                '• يتم تشفير النسخ السحابية فعليًا بخوارزمية AES-256-GCM مع التحقق ببصمة SHA-256 والاحتفاظ بآخر نسختين تلقائيًا.\n• لربط Cloudflare R2 على الـ Worker: فعّل [[r2_buckets]] (BACKUP_BUCKET) في wrangler.toml.\n• لنسخ قاعدة SQLite من جهاز Windows إلى MEGA: اضبط المتغيرات CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
-                '• Cloud snapshots use real AES-256-GCM encryption + SHA-256 verification and retain the latest 2 snapshots automatically.\n• For Cloudflare R2 on Worker: enable [[r2_buckets]] (BACKUP_BUCKET) in wrangler.toml.\n• For Windows SQLite MEGA backups: configure CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD, and CASHIERGOLD_BACKUP_KEY.'
+                '• يتم تشفير النسخ السحابية بخوارزمية AES-256-GCM والتحقق ببصمة SHA-256، مع الاحتفاظ بآخر نسختين.\n• النسخ المجدولة كل 15 دقيقة تعمل من Cloudflare Worker دون جهاز محل دائم التشغيل؛ يلزم ربط BACKUP_BUCKET وضبط Worker secret باسم BACKUP_KEY.\n• قبل تدوير JWT_SECRET للنسخ القديمة، احفظ قيمته السابقة في BACKUP_LEGACY_KEY.\n• نسخ Windows تُشفّر محليًا قبل الرفع؛ اضبط رابط Worker ومفتاح المزامنة وCASHIERGOLD_BACKUP_KEY.',
+                '• Cloud snapshots use AES-256-GCM encryption + SHA-256 verification and retain the latest two copies.\n• Scheduled 15-minute backups run on Cloudflare Worker without an always-on shop PC; bind BACKUP_BUCKET and set the Worker secret BACKUP_KEY.\n• Before rotating JWT_SECRET, preserve its previous value in BACKUP_LEGACY_KEY for older backups.\n• Windows SQLite archives are encrypted locally before upload; configure the Worker URL, branch/company sync key, and CASHIERGOLD_BACKUP_KEY.'
               )}
             </div>
             <div className="flex justify-end">
@@ -594,8 +659,9 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
                   )
                 : tr(
                     english,
-                    'سيتم فك تشفير أحدث نسخة سحابية والتحقق منها وحفظ نسخة أمان تلقائية قبل تطبيق الاستعادة. هل تريد المتابعة؟',
-                    'Will decrypt & verify the latest cloud snapshot and create an automatic safety backup before restoring. Proceed?'
+                    restoreConfirm.backupId && previousCloud?.id === restoreConfirm.backupId
+                      ? tr(english, 'سيتم فك تشفير النسخة السحابية السابقة والتحقق منها وحفظ نسخة أمان تلقائية قبل تطبيق الاستعادة. هل تريد المتابعة؟', 'Will decrypt & verify the previous cloud snapshot and create an automatic safety backup before restoring. Proceed?')
+                      : tr(english, 'سيتم فك تشفير أحدث نسخة سحابية والتحقق منها وحفظ نسخة أمان تلقائية قبل تطبيق الاستعادة. هل تريد المتابعة؟', 'Will decrypt & verify the latest cloud snapshot and create an automatic safety backup before restoring. Proceed?')
                   )}
             </p>
             <div className="flex justify-end gap-2">

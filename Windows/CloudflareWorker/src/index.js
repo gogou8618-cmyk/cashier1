@@ -117,16 +117,17 @@ async function verifyToken(env, token) {
   return payload;
 }
 
-async function backupAesKey(env) {
-  const secret = String(env.BACKUP_KEY || env.JWT_SECRET || "");
-  if (secret.length < 32) throw new Error("BACKUP_KEY/JWT_SECRET غير مضبوط لتشفير النسخة");
+async function backupAesKey(env, source = "current") {
+  const secret = String(source === "backup" ? env.BACKUP_KEY : source === "jwt" ? (env.BACKUP_LEGACY_KEY || env.JWT_SECRET) : (env.BACKUP_KEY || env.JWT_SECRET) || "");
+  if (secret.length < 32) throw new Error(source === "backup" ? "BACKUP_KEY غير مضبوط أو أقصر من 32 حرفًا" : "BACKUP_LEGACY_KEY/JWT_SECRET غير مضبوط لفك تشفير النسخة القديمة");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("cg-backup-aes:" + secret));
   return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
 async function encryptCloudPayload(env, plaintext) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await backupAesKey(env);
+  const keySource = env.BACKUP_KEY ? "backup-key" : "jwt-secret-legacy";
+  const key = await backupAesKey(env, keySource === "backup-key" ? "backup" : "jwt");
   const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext)));
   const b64 = (arr) => {
     let bin = "";
@@ -137,6 +138,7 @@ async function encryptCloudPayload(env, plaintext) {
   return JSON.stringify({
     format: "cashier-gold-aes-256-gcm",
     alg: "AES-256-GCM",
+    keySource,
     iv: b64(iv),
     ciphertext: b64(cipher),
     sha256: await sha256(plaintext)
@@ -150,14 +152,27 @@ async function decryptCloudPayload(env, storedText) {
     const bin = atob(obj.ciphertext);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const key = await backupAesKey(env);
-    const plainBytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, bytes));
-    const plain = new TextDecoder().decode(plainBytes);
-    if (obj.sha256) {
-      const check = await sha256(plain);
-      if (check !== obj.sha256) throw new Error("تلف في بصمة النسخة الاحتياطية");
+    // Explicit keySource keeps new BACKUP_KEY backups independent from JWT rotation.
+    // Older records without keySource are tried against both legacy sources.
+    const candidates = obj.keySource === "backup-key" ? ["backup"]
+      : obj.keySource === "jwt-secret-legacy" ? ["jwt"]
+      : ["backup", "jwt"];
+    let lastError = null;
+    for (const source of candidates) {
+      if (source === "backup" && !env.BACKUP_KEY) continue;
+      if (source === "jwt" && !env.JWT_SECRET) continue;
+      try {
+        const key = await backupAesKey(env, source);
+        const plainBytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, bytes));
+        const plain = new TextDecoder().decode(plainBytes);
+        if (obj.sha256) {
+          const check = await sha256(plain);
+          if (check !== obj.sha256) throw new Error("تلف في بصمة النسخة الاحتياطية");
+        }
+        return JSON.parse(plain);
+      } catch (err) { lastError = err; }
     }
-    return JSON.parse(plain);
+    throw lastError || new Error("مفتاح تشفير النسخة الاحتياطية غير متاح");
   }
   return obj;
 }
@@ -377,6 +392,11 @@ async function handlePush(req, env, auth) {
     const eventId = e.eventId ?? e.EventId, branch = e.branchCode ?? e.BranchCode, type = e.entityType ?? e.EntityType,
       op = e.operation ?? e.Operation, payload = e.payload ?? e.Payload ?? "", device = e.deviceId ?? e.DeviceId, company = e.companyCode ?? e.CompanyCode, created = e.createdAt ?? e.CreatedAt;
     if (!eventId || !branch || !type || !op) { rejected.push({ eventId, reason: "حقول ناقصة" }); continue; }
+    if (auth.viaUserToken && auth.userRole === "cashier" && !CASHIER_WRITE_TYPES.has(String(type))) {
+      rejected.push({ eventId, reason: "هذه العملية غير متاحة لصلاحية الكاشير" });
+      await log(env, auth.assignedBranch || String(branch), "push", type, 1, "blocked", "محاولة كاشير لإرسال نوع عملية غير مسموح", auth.companyCode);
+      continue;
+    }
     const upperBranch = String(branch).trim().toUpperCase();
     if (auth.role === "branch" && auth.code.toUpperCase() !== upperBranch) {
       rejected.push({ eventId, reason: "فرع آخر" });
@@ -398,7 +418,7 @@ async function handlePush(req, env, auth) {
       await log(env, upperBranch, "push", type, 1, "blocked", `رفض فرع غير مسجل ${branch}`, auth.companyCode);
       continue;
     }
-    if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=?").bind(eventId).first()) {
+    if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first()) {
       accepted.push(eventId);
       continue;
     }
@@ -432,7 +452,7 @@ async function handlePush(req, env, auth) {
       .bind(eventId, auth.companyCode, upperBranch, device ?? null, type, op, payloadToStore, created ?? null, now(), held).run();
     const fresh = (ins.meta?.changes ?? 0) > 0;
     if (fresh && priceChange) {
-      const row = await env.DB.prepare("SELECT id FROM events WHERE event_id=?").bind(eventId).first();
+      const row = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
       await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES(?,?,?,?,?,?,'pending',?,?)").bind(auth.companyCode, priceChange.barcode, priceChange.name ?? null, priceChange.old, priceChange.nu, upperBranch, row.id, now()).run();
     }
     if (fresh && priceChange && priceChange.old != null) {
@@ -461,7 +481,7 @@ async function handlePull(url, env, auth) {
     await log(env, auth.assignedBranch || branch, "pull", null, 0, "blocked", `طلب بيانات الفرع ${branch}`, auth.companyCode);
     return { status: 403, body: { error: "غير مسموح بقراءة بيانات فرع آخر غير فرعك المعيّن" } };
   }
-  const target = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(branch, auth.companyCode).first();
+  const target = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(branch, auth.companyCode).first();
   if (!target && !(branch.toUpperCase() === "MAIN" && auth.companyCode === "MAIN")) {
     return { status: 403, body: { error: "الفرع غير مسجل ضمن الشركة الحالية" } };
   }
@@ -831,7 +851,7 @@ async function handleMobileOperations(req, url, env, auth) {
   }
   const clientRequestId = String(b.requestId || "").trim();
   const eventId = clientRequestId ? (auth.companyCode + ":MOBILE:" + clientRequestId) : (auth.companyCode + ":MOBILE:" + crypto.randomUUID());
-  if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=?").bind(eventId).first()) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
+  if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first()) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
   const targetPushBranch = type === "Product" && isOwnerOrAdminActor(auth) ? "CENTRAL" : branch;
   const envelope = { eventId, companyCode: auth.companyCode, deviceId: "android:" + auth.username, branchCode: targetPushBranch, entityType: type, operation, payload: JSON.stringify(b.payload), createdAt: now() };
   const result = await handlePush(new Request("https://worker.local/api/sync/push", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([envelope]) }), env, auth);
@@ -980,6 +1000,11 @@ async function buildCompanyBackupSnapshot(env, companyCode) {
   const branchesRes = await env.DB.prepare("SELECT code,company_code,name,active,created_at,last_seen,last_sync_ok,last_error FROM branches WHERE company_code=? ORDER BY code").bind(companyCode).all();
   const usersRes = await env.DB.prepare("SELECT username,company_code,role,display_name,branch_code,active,updated_at FROM owner_users WHERE company_code=? ORDER BY username").bind(companyCode).all();
   const pricesRes = await env.DB.prepare("SELECT barcode,price,updated_at,decided_by FROM product_prices_by_company WHERE company_code=? ORDER BY barcode").bind(companyCode).all();
+  const priceChangesRes = await env.DB.prepare(
+    "SELECT pc.barcode,pc.name,pc.old_price,pc.new_price,pc.branch_code,pc.status,pc.created_at,pc.decided_at,pc.decided_by,e.event_id " +
+    "FROM price_changes pc LEFT JOIN events e ON e.id=pc.event_row AND e.company=pc.company_code " +
+    "WHERE pc.company_code=? ORDER BY pc.id"
+  ).bind(companyCode).all();
   const events = [];
   let afterId = 0;
   while (true) {
@@ -994,13 +1019,14 @@ async function buildCompanyBackupSnapshot(env, companyCode) {
   }
   return {
     app: "Cashier Gold",
-    schemaVersion: 2,
+    schemaVersion: 3,
     exportedAt: now(),
     companyCode,
     companyName: company?.name || companyCode,
     branches: (branchesRes.results || []).map(b => ({ ...b, active: !!b.active })),
     users: (usersRes.results || []).map(u => ({ ...u, active: !!u.active })),
     productPrices: pricesRes.results || [],
+    priceChanges: priceChangesRes.results || [],
     eventsCount: events.length,
     events
   };
@@ -1050,14 +1076,133 @@ async function pruneOldCloudBackups(env, companyCode, branchKey, keep = 2) {
   }
 }
 
+
+async function pruneR2ArchiveBackups(env, companyCode, branchCode, keep = 2) {
+  const rs = await env.DB.prepare("SELECT id,payload FROM cloud_backups WHERE company_code=? AND kind='r2-archive' AND branch_code=? ORDER BY created_at DESC,id DESC").bind(companyCode, branchCode).all();
+  const rows = rs.results || [];
+  for (const victim of rows.slice(keep)) {
+    const key = typeof victim.payload === "string" && victim.payload.startsWith("r2:") ? victim.payload.slice(3) : null;
+    if (key) {
+      try { await env.BACKUP_BUCKET.delete(key); }
+      catch { continue; } // Keep metadata when the object could not be removed.
+    }
+    await env.DB.prepare("DELETE FROM cloud_backups WHERE id=? AND company_code=? AND kind='r2-archive'").bind(victim.id, companyCode).run();
+  }
+}
+
+function r2BackupAccess(auth) {
+  return auth.role === "branch" || isOwnerOrAdminActor(auth);
+}
+
+async function resolveR2BackupBranch(req, env, auth) {
+  if (auth.role === "branch") return String(auth.code || "").trim().toUpperCase();
+  if (!isOwnerOrAdminActor(auth)) return null;
+  const requested = String(req.headers.get("X-CashierGold-Branch") || "ALL").trim().toUpperCase();
+  if (requested === "ALL") return "ALL";
+  if (!/^[A-Z0-9_-]{2,20}$/.test(requested)) return null;
+  if (requested === "MAIN" && auth.companyCode === "MAIN") return requested;
+  const row = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(requested, auth.companyCode).first();
+  return row?.code || null;
+}
+
+async function handleR2BackupUpload(req, env, auth) {
+  if (!env.BACKUP_BUCKET) return { status: 503, body: { error: "تخزين Cloudflare R2 غير مربوط على الخادم" } };
+  if (!r2BackupAccess(auth)) return { status: 403, body: { error: "رفع النسخ السحابية متاح لصاحب الشركة أو مفتاح الفرع فقط" } };
+  if (req.headers.get("X-CashierGold-Backup-Has-Data") !== "true") {
+    return { status: 422, body: { error: "تم رفض نسخة فارغة أو غير متحققة؛ النسخ السحابية السابقة محفوظة" } };
+  }
+  const contentLength = Number(req.headers.get("content-length") || 0);
+  const maxBytes = 50 * 1024 * 1024;
+  if (contentLength > maxBytes) return { status: 413, body: { error: "حجم النسخة أكبر من الحد المسموح (50 MB)" } };
+  if (!String(req.headers.get("content-type") || "").toLowerCase().startsWith("application/octet-stream")) {
+    return { status: 415, body: { error: "صيغة رفع النسخة غير مدعومة" } };
+  }
+  const branchCode = await resolveR2BackupBranch(req, env, auth);
+  if (!branchCode) return { status: 403, body: { error: "الفرع المحدد غير نشط أو لا يتبع هذه الشركة" } };
+  if (auth.role === "branch" && branchCode !== String(auth.code || "").toUpperCase()) {
+    return { status: 403, body: { error: "مفتاح الفرع لا يرفع نسخة لفرع آخر" } };
+  }
+  const bytes = new Uint8Array(await req.arrayBuffer());
+  if (bytes.byteLength < 32 || bytes.byteLength > maxBytes) return { status: 400, body: { error: "ملف النسخة غير صالح أو حجمه خارج الحدود" } };
+  if (bytes[0] !== 0x43 || bytes[1] !== 0x47 || bytes[2] !== 0x42 || bytes[3] !== 0x41) {
+    return { status: 400, body: { error: "الملف ليس بتنسيق النسخة المشفرة CGBA؛ تم رفض رفع بيانات غير مشفرة" } };
+  }
+  const id = "r2_" + Date.now() + "_" + crypto.randomUUID().slice(0, 10);
+  const key = `${auth.companyCode}/archives/${branchCode}/${id}.cgba`;
+  const label = String(req.headers.get("X-CashierGold-Backup-Label") || `CashierGold_${branchCode}_${now().slice(0, 10)}`).slice(0, 120);
+  await env.BACKUP_BUCKET.put(key, bytes, {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: { companyCode: auth.companyCode, branchCode, encrypted: "true", format: "CGBA" }
+  });
+  try {
+    await env.DB.prepare("INSERT INTO cloud_backups(id,company_code,branch_code,kind,label,encrypted,size_bytes,payload,created_by,created_at) VALUES(?,?,?,'r2-archive',?,1,?,?,?,?)")
+      .bind(id, auth.companyCode, branchCode, label, bytes.byteLength, "r2:" + key, auth.username || (auth.role === "branch" ? auth.code : "owner"), now()).run();
+  } catch (err) {
+    try { await env.BACKUP_BUCKET.delete(key); } catch { }
+    throw err;
+  }
+  await pruneR2ArchiveBackups(env, auth.companyCode, branchCode, 2);
+  await recordBackupActivity(env, auth.companyCode, "رفع نسخة قاعدة بيانات مشفرة إلى R2", "نجاح", auth.username || auth.code || "owner", `${branchCode} · ${bytes.byteLength} bytes`);
+  return { status: 201, body: { ok: true, id, branchCode, encrypted: true, storage: "r2", sizeBytes: bytes.byteLength, createdAt: now() } };
+}
+
+
+async function handleR2BackupList(req, env, auth) {
+  if (!env.BACKUP_BUCKET) return { status: 503, body: { error: "تخزين Cloudflare R2 غير مربوط على الخادم" } };
+  if (!r2BackupAccess(auth)) return { status: 403, body: { error: "عرض النسخ السحابية غير متاح لهذه الصلاحية" } };
+  const branchCode = await resolveR2BackupBranch(req, env, auth);
+  if (!branchCode) return { status: 403, body: { error: "الفرع المحدد غير نشط أو لا يتبع هذه الشركة" } };
+  const rs = await env.DB.prepare("SELECT id,branch_code,label,size_bytes,created_at FROM cloud_backups WHERE company_code=? AND kind='r2-archive' AND branch_code=?").bind(auth.companyCode, branchCode).all();
+  const backups = (rs.results || [])
+    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(b.id || "").localeCompare(String(a.id || "")))
+    .slice(0, 2)
+    .map(row => ({ id: row.id, branchCode: row.branch_code, label: row.label, sizeBytes: Number(row.size_bytes || 0), createdAt: row.created_at, encrypted: true }));
+  return { status: 200, body: { backups } };
+}
+
+async function handleR2BackupLatest(req, env, auth) {
+  if (!env.BACKUP_BUCKET) return { status: 503, body: { error: "تخزين Cloudflare R2 غير مربوط على الخادم" } };
+  if (!r2BackupAccess(auth)) return { status: 403, body: { error: "عرض النسخ السحابية غير متاح لهذه الصلاحية" } };
+  const branchCode = await resolveR2BackupBranch(req, env, auth);
+  if (!branchCode) return { status: 403, body: { error: "الفرع المحدد غير نشط أو لا يتبع هذه الشركة" } };
+  const rs = await env.DB.prepare("SELECT id,branch_code,label,size_bytes,created_at FROM cloud_backups WHERE company_code=? AND kind='r2-archive' AND branch_code=?").bind(auth.companyCode, branchCode).all();
+  const row = (rs.results || []).sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(b.id || "").localeCompare(String(a.id || "")))[0];
+  if (!row) return { status: 404, body: { error: "لا توجد نسخة R2 محفوظة لهذا الفرع", companyCode: auth.companyCode, branchCode } };
+  return { status: 200, body: { id: row.id, branchCode: row.branch_code, label: row.label, sizeBytes: Number(row.size_bytes || 0), createdAt: row.created_at, encrypted: true } };
+}
+
+async function handleR2BackupDownload(req, env, auth, id) {
+  if (!env.BACKUP_BUCKET) return json({ error: "تخزين Cloudflare R2 غير مربوط على الخادم" }, 503);
+  if (!r2BackupAccess(auth)) return json({ error: "تنزيل النسخ السحابية غير متاح لهذه الصلاحية" }, 403);
+  const row = await env.DB.prepare("SELECT id,branch_code,payload,size_bytes FROM cloud_backups WHERE id=? AND company_code=? AND kind='r2-archive'").bind(id, auth.companyCode).first();
+  if (!row) return json({ error: "النسخة غير موجودة داخل الشركة" }, 404);
+  if (auth.role === "branch" && String(row.branch_code).toUpperCase() !== String(auth.code || "").toUpperCase()) {
+    return json({ error: "لا يمكن لفرع تنزيل نسخة فرع آخر" }, 403);
+  }
+  const key = String(row.payload || "").startsWith("r2:") ? String(row.payload).slice(3) : "";
+  if (!key) return json({ error: "مسار النسخة غير صالح" }, 500);
+  const object = await env.BACKUP_BUCKET.get(key);
+  if (!object) return json({ error: "ملف النسخة غير موجود في R2" }, 404);
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(row.size_bytes || object.size || 0),
+      "Content-Disposition": `attachment; filename="${id}.cgba"`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff"
+    }
+  });
+}
+
 async function handleAdmin(req, url, env, auth) {
   if (auth.role !== "owner") return { status: 403, body: { error: "هذه العملية لصاحب الشركة أو مدير النظام فقط" } };
   const path = url.pathname, m = req.method;
   const isAdminActor = auth.viaMasterKey || auth.userRole === "admin";
   const isOwnerActor = isAdminActor || auth.userRole === "owner";
   const isBranchAdminPath = path === "/api/admin/branches" || /^\/api\/admin\/branches\//.test(path);
-  if (isBranchAdminPath && !isAdminActor) {
-    return { status: 403, body: { error: "إدارة الفروع متاحة لمدير النظام فقط" } };
+  if (isBranchAdminPath && !isOwnerActor) {
+    return { status: 403, body: { error: "إدارة الفروع متاحة لصاحب الشركة أو مدير النظام فقط" } };
   }
   const isPriceAdminPath = path === "/api/admin/prices" || /^\/api\/admin\/prices\//.test(path);
   if (isPriceAdminPath && !isOwnerActor) {
@@ -1135,6 +1280,23 @@ async function handleAdmin(req, url, env, auth) {
         invoiceCount: Number(brSales?.invoiceCount || 0)
       });
     }
+    // Managers are restricted to one branch. Do not return company-wide usage or event totals.
+    if (restricted) {
+      const lastBranchSync = list.map(b => b.last_sync_ok).filter(Boolean).sort().pop() || null;
+      return {
+        status: 200,
+        body: {
+          service: "ok",
+          time: now(),
+          companyCode: auth.companyCode,
+          companyName: comp?.name || auth.companyCode,
+          branches: list,
+          connected: list.filter(b => b.online).length,
+          disconnected: list.filter(b => !b.online).length,
+          lastGeneralSync: lastBranchSync
+        }
+      };
+    }
     const u = await env.DB.prepare("SELECT requests,bytes_in,bytes_out,errors FROM usage_daily_by_company WHERE company_code=? AND day=?").bind(auth.companyCode, today).first() || { requests: 0, bytes_in: 0, bytes_out: 0, errors: 0 };
     const um = await env.DB.prepare("SELECT COALESCE(SUM(requests),0) r,COALESCE(SUM(bytes_in),0) i,COALESCE(SUM(bytes_out),0) o FROM usage_daily_by_company WHERE company_code=? AND day LIKE ?").bind(auth.companyCode, month + "%").first();
     const tot = await env.DB.prepare("SELECT COUNT(*) c FROM events WHERE company=?").bind(auth.companyCode).first();
@@ -1196,8 +1358,8 @@ async function handleAdmin(req, url, env, auth) {
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { status: 404, body: { error: "الشركة غير موجودة أو موقوفة" } };
     if (rawBranch && !(rawBranch === "MAIN" && companyCode === "MAIN")) {
-      const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(rawBranch, companyCode).first();
-      if (!br) return { status: 400, body: { error: "الفرع المحدد غير مسجل داخل الشركة" } };
+      const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(rawBranch, companyCode).first();
+      if (!br) return { status: 400, body: { error: "الفرع المحدد غير مسجل أو موقوف داخل الشركة" } };
     }
     if (await env.DB.prepare("SELECT 1 x FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, companyCode).first()) {
       return { status: 409, body: { error: "اسم المستخدم موجود بالفعل في الشركة" } };
@@ -1220,6 +1382,9 @@ async function handleAdmin(req, url, env, auth) {
     const roleRaw = normalizeUserRole(b.role);
     const roleMap = { owner: "Owner", admin: "Admin", manager: "Manager", cashier: "Cashier" };
     const storedRole = roleMap[roleRaw];
+    if (roleRaw === "admin" && !auth.viaMasterKey) {
+      return { status: 403, body: { error: "ترقية الحساب إلى مدير النظام متاحة لمفتاح الإدارة المركزي فقط" } };
+    }
     const hasBranch = Object.prototype.hasOwnProperty.call(b, "branchCode");
     const branchCode = b.branchCode ? String(b.branchCode).trim().toUpperCase() : null;
     const displayName = String(b.displayName || "").trim() || username, active = (b.active === false) ? 0 : 1;
@@ -1246,6 +1411,10 @@ async function handleAdmin(req, url, env, auth) {
     const nextBranch = hasBranch ? branchCode : (existingInCompany?.branch_code ?? null);
     if ((roleRaw === "manager" || roleRaw === "cashier") && !nextBranch) {
       return { status: 400, body: { error: "يجب تحديد الفرع المعيّن لحساب المدير أو الكاشير" } };
+    }
+    if (nextBranch && !(nextBranch === "MAIN" && companyCode === "MAIN")) {
+      const branchRow = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(nextBranch, companyCode).first();
+      if (!branchRow) return { status: 400, body: { error: "الفرع المحدد غير مسجل أو موقوف داخل الشركة" } };
     }
     if (existingInCompany) {
       await env.DB.prepare("UPDATE owner_users SET password_hash=?,role=?,display_name=?,branch_code=?,active=?,updated_at=? WHERE username=? AND company_code=?")
@@ -1291,7 +1460,7 @@ async function handleAdmin(req, url, env, auth) {
       } else if (typeof b.branchCode === "string") {
         const bcUpper = b.branchCode.trim().toUpperCase();
         if (bcUpper && !(bcUpper === "MAIN" && auth.companyCode === "MAIN")) {
-          const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(bcUpper, auth.companyCode).first();
+          const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(bcUpper, auth.companyCode).first();
           if (!br) return { status: 400, body: { error: "الفرع المحدد غير مسجل داخل الشركة" } };
         }
         nextBranchCode = bcUpper || null;
@@ -1441,6 +1610,12 @@ async function handleAdmin(req, url, env, auth) {
       return { status: 400, body: { error: "الملف لا يحتوي على بيانات الفروع والأحداث" } };
     }
 
+    // A complete restore must include the price approval queue. Older snapshots cannot
+    // safely restore pending product approvals or reconnect them to their event rows.
+    if (!Array.isArray(snapshot.priceChanges)) {
+      return { status: 409, body: { error: "هذه نسخة قديمة لا تحتوي على سجل طلبات اعتماد الأسعار؛ تم إيقاف الاستعادة لحماية البيانات. أنشئ نسخة حديثة أولاً." } };
+    }
+
     // Create mandatory safety backup before applying restore
     const preRestore = await buildCompanyBackupSnapshot(env, auth.companyCode);
     const safetyId = `safety_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
@@ -1450,13 +1625,18 @@ async function handleAdmin(req, url, env, auth) {
       snapshotText: JSON.stringify(preRestore), encrypted: true, createdBy: auth.username || "owner"
     });
 
-    let restoredBranches = 0, restoredPrices = 0, restoredEvents = 0;
+    let restoredBranches = 0, restoredPrices = 0, restoredEvents = 0, restoredUsers = 0;
+    const branchPairing = [];
     const restoreStmts = [
       env.DB.prepare("DELETE FROM price_changes WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM mobile_return_balances WHERE company_code=?").bind(auth.companyCode),
       env.DB.prepare("DELETE FROM product_prices_by_company WHERE company_code=?").bind(auth.companyCode),
-      env.DB.prepare("DELETE FROM events WHERE company=?").bind(auth.companyCode)
+      env.DB.prepare("DELETE FROM events WHERE company=?").bind(auth.companyCode),
+      env.DB.prepare("UPDATE branches SET active=0 WHERE company_code=?").bind(auth.companyCode)
     ];
+    if (typeof snapshot.companyName === "string" && snapshot.companyName.trim()) {
+      restoreStmts.push(env.DB.prepare("UPDATE companies SET name=? WHERE code=?").bind(snapshot.companyName.trim().slice(0, 120), auth.companyCode));
+    }
 
     for (const br of snapshot.branches) {
       const code = String(br?.code || "").trim().toUpperCase();
@@ -1465,16 +1645,55 @@ async function handleAdmin(req, url, env, auth) {
       const existingBr = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(code, auth.companyCode).first();
       if (existingBr) {
         restoreStmts.push(
-          env.DB.prepare("UPDATE branches SET name=?,active=?,last_seen=COALESCE(?,last_seen),last_sync_ok=COALESCE(?,last_sync_ok) WHERE code=? AND company_code=?")
-            .bind(name, br.active === false ? 0 : 1, br.last_seen || null, br.last_sync_ok || null, existingBr.code, auth.companyCode)
+          env.DB.prepare("UPDATE branches SET name=?,active=?,last_seen=?,last_sync_ok=?,last_error=? WHERE code=? AND company_code=?")
+            .bind(name, br.active === false ? 0 : 1, br.last_seen || null, br.last_sync_ok || null, br.last_error || null, existingBr.code, auth.companyCode)
         );
       } else {
+        const pairingKey = newKey();
         restoreStmts.push(
           env.DB.prepare("INSERT OR IGNORE INTO branches(code,company_code,name,key_hash,active,created_at,last_seen,last_sync_ok,last_error) VALUES(?,?,?,?,?,?,?,?,?)")
-            .bind(code, auth.companyCode, name, await sha256(newKey()), br.active === false ? 0 : 1, br.created_at || now(), br.last_seen || null, br.last_sync_ok || null, br.last_error || null)
+            .bind(code, auth.companyCode, name, await sha256(pairingKey), br.active === false ? 0 : 1, br.created_at || now(), br.last_seen || null, br.last_sync_ok || null, br.last_error || null)
         );
+        branchPairing.push({ code, key: pairingKey });
       }
       restoredBranches++;
+    }
+
+    // Restore account metadata without exporting or replacing password hashes.
+    // Existing users keep their current credentials; newly restored users stay disabled
+    // until an owner assigns a new password. The protected gold/Admin accounts are untouched.
+    if (Array.isArray(snapshot.users)) {
+      restoreStmts.push(
+        env.DB.prepare("UPDATE owner_users SET active=0 WHERE company_code=? AND lower(username)<>'gold' AND lower(role)<>'admin'").bind(auth.companyCode),
+        env.DB.prepare("UPDATE refresh_tokens SET revoked=1 WHERE company_code=?").bind(auth.companyCode)
+      );
+      for (const savedUser of snapshot.users) {
+        const username = String(savedUser?.username || "").trim();
+        const role = normalizeUserRole(savedUser?.role);
+        if (!username || username.length > 64 || username.toLowerCase() === "gold" || !["owner", "manager", "cashier"].includes(role)) continue;
+        const savedBranch = savedUser?.branch_code ?? savedUser?.branchCode ?? null;
+        const branchCode = savedBranch ? String(savedBranch).trim().toUpperCase() : null;
+        const branchIsActive = !branchCode ||
+          (branchCode === "MAIN" && auth.companyCode === "MAIN") ||
+          snapshot.branches.some(x => String(x?.code || "").toUpperCase() === branchCode && x?.active !== false);
+        const requestedActive = savedUser?.active === true || savedUser?.active === 1;
+        const active = requestedActive && branchIsActive ? 1 : 0;
+        const existingUser = await env.DB.prepare("SELECT username,role FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, auth.companyCode).first();
+        if (existingUser && String(existingUser.role).toLowerCase() === "admin") continue;
+        const displayName = String(savedUser?.display_name || savedUser?.displayName || username).trim().slice(0, 120) || username;
+        if (existingUser) {
+          restoreStmts.push(
+            env.DB.prepare("UPDATE owner_users SET role=?,display_name=?,branch_code=?,active=?,updated_at=? WHERE username=? AND company_code=?")
+              .bind(role === "owner" ? "Owner" : role === "manager" ? "Manager" : "Cashier", displayName, branchCode, active, now(), existingUser.username, auth.companyCode)
+          );
+        } else {
+          restoreStmts.push(
+            env.DB.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,?,0,?)")
+              .bind(username, auth.companyCode, "RESTORE_DISABLED$" + crypto.randomUUID(), role === "owner" ? "Owner" : role === "manager" ? "Manager" : "Cashier", displayName, branchCode, now())
+          );
+        }
+        restoredUsers++;
+      }
     }
 
     if (Array.isArray(snapshot.productPrices)) {
@@ -1509,16 +1728,76 @@ async function handleAdmin(req, url, env, auth) {
       restoredEvents += Number(batchResults[i]?.meta?.changes || 0);
     }
 
-    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · أحداث مستعادة: ${restoredEvents}`;
+    let restoredPriceChanges = 0;
+    if (Array.isArray(snapshot.priceChanges)) {
+      const priceChangeStmts = [];
+      for (const pc of snapshot.priceChanges) {
+        const barcode = String(pc?.barcode || "").trim();
+        const branchCode = String(pc?.branch_code || "").trim().toUpperCase();
+        const status = String(pc?.status || "").trim().toLowerCase();
+        const newPrice = Number(pc?.new_price);
+        if (!barcode || barcode.length > 128 || !branchCode || !["pending", "approved", "rejected"].includes(status) || !Number.isFinite(newPrice)) continue;
+        const eventId = String(pc?.event_id || "").trim();
+        const eventRow = eventId
+          ? await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first()
+          : null;
+        const oldPrice = pc?.old_price == null ? null : Number(pc.old_price);
+        priceChangeStmts.push(
+          env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(auth.companyCode, barcode, pc.name == null ? null : String(pc.name).slice(0, 160), Number.isFinite(oldPrice) ? oldPrice : null, newPrice, branchCode, status, eventRow?.id ?? null, pc.created_at || now(), pc.decided_at || null, pc.decided_by || null)
+        );
+      }
+      if (priceChangeStmts.length) {
+        const priceChangeResults = await env.DB.batch(priceChangeStmts);
+        restoredPriceChanges = priceChangeResults.reduce((sum, result) => sum + Number(result?.meta?.changes || 0), 0);
+      }
+    }
+
+    const detailMsg = `${b.source === "cloud" ? "سحابي" : "محلي"} · أمان: ${safetyId} · فروع: ${restoredBranches} · مستخدمون: ${restoredUsers} · طلبات أسعار: ${restoredPriceChanges} · أحداث مستعادة: ${restoredEvents}`;
     await recordBackupActivity(env, auth.companyCode, b.source === "cloud" ? "استعادة سحابية" : "استعادة محلية", "نجاح", auth.username || "owner", detailMsg);
     await log(env, null, "admin", "BackupRestore", restoredEvents, "ok", detailMsg, auth.companyCode);
-    return { status: 200, body: { ok: true, safetyBackupId: safetyId, restoredBranches, restoredPrices, restoredEvents } };
+    return { status: 200, body: { ok: true, safetyBackupId: safetyId, restoredBranches, restoredUsers, restoredPrices, restoredPriceChanges, restoredEvents, branchPairing } };
   }
 
   return { status: 404, body: { error: "مسار غير معروف" } };
 }
 
+
+async function runScheduledCloudBackups(env) {
+  // Cron never applies schema migrations. Apply the reviewed D1 migrations before deployment.
+  const companies = await env.DB.prepare("SELECT code FROM companies WHERE active=1 ORDER BY code").all();
+  const results = [];
+  for (const company of companies.results || []) {
+    const companyCode = String(company.code || "").trim().toUpperCase();
+    if (!companyCode) continue;
+    try {
+      if (!env.BACKUP_BUCKET || !env.BACKUP_KEY) throw new Error("يلزم ربط BACKUP_BUCKET وضبط BACKUP_KEY قبل تشغيل النسخ المجدول");
+      const snapshot = await buildCompanyBackupSnapshot(env, companyCode);
+      const id = "cron_" + Date.now() + "_" + crypto.randomUUID().slice(0, 10);
+      const stored = await storeBackupArtifact(env, {
+        id, companyCode, branchCode: "ALL", kind: "cloud",
+        label: "Scheduled every 15 minutes",
+        snapshotText: JSON.stringify(snapshot),
+        encrypted: true,
+        createdBy: "Cloudflare Worker"
+      });
+      await pruneOldCloudBackups(env, companyCode, "ALL", 2);
+      await recordBackupActivity(env, companyCode, "نسخ سحابي مجدول كل 15 دقيقة", "نجاح", "Cloudflare Worker", `${snapshot.eventsCount} events · ${stored.storage || "R2"}`);
+      results.push({ companyCode, ok: true, id });
+    } catch (err) {
+      await recordBackupActivity(env, companyCode, "نسخ سحابي مجدول كل 15 دقيقة", "فشل", "Cloudflare Worker", String(err?.message || err).slice(0, 300));
+      results.push({ companyCode, ok: false, error: String(err?.message || err) });
+    }
+  }
+  return results;
+}
+
 export default {
+  async scheduled(controller, env, ctx) {
+    const task = runScheduledCloudBackups(env);
+    if (ctx?.waitUntil) ctx.waitUntil(task);
+    else await task;
+  },
   async fetch(req, env) {
     const url = new URL(req.url);
     const bytesIn = Number(req.headers.get("content-length") || 0);
@@ -1534,6 +1813,19 @@ export default {
         if (auth.error) { await log(env, null, "auth", null, 0, "blocked", auth.error); res = json({ error: auth.error }, auth.status); }
         else {
           requestCompany = auth.companyCode || "MAIN";
+          if (url.pathname === "/api/backup/upload" && req.method === "POST") {
+            const r = await handleR2BackupUpload(req, env, auth);
+            res = json(r.body, r.status);
+          } else if (url.pathname === "/api/backup/list" && req.method === "GET") {
+            const r = await handleR2BackupList(req, env, auth);
+            res = json(r.body, r.status);
+          } else if (url.pathname === "/api/backup/latest" && req.method === "GET") {
+            const r = await handleR2BackupLatest(req, env, auth);
+            res = json(r.body, r.status);
+          } else if (url.pathname.startsWith("/api/backup/download/") && req.method === "GET") {
+            const id = decodeURIComponent(url.pathname.slice("/api/backup/download/".length));
+            res = await handleR2BackupDownload(req, env, auth, id);
+          } else {
           let r;
           if (url.pathname === "/api/mobile/summary" && req.method === "GET") r = await handleMobileSummary(url, env, auth);
           else if (url.pathname === "/api/mobile/operations") r = await handleMobileOperations(req, url, env, auth);
@@ -1546,6 +1838,7 @@ export default {
           else if (url.pathname.startsWith("/api/admin/")) r = await handleAdmin(req, url, env, auth);
           else r = { status: 404, body: { error: "مسار غير معروف" } };
           res = json(r.body, r.status);
+          }
         }
       }
     } catch (e) { await log(env, null, "server", null, 0, "error", e.message); res = json({ error: "خطأ في الخدمة" }, 500); }

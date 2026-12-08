@@ -40,7 +40,7 @@ public partial class BranchesPage : Page
     JsonElement? _status;                    // آخر استجابة /api/admin/status
     List<BranchRow> _rows = new();
     static string T(string s) => LanguageManager.T(s);
-    bool OwnerCanManage => Session.IsAdmin && _role == "owner";
+    bool OwnerCanManage => Session.IsOwner && _role == "owner";
 
     public BranchesPage()
     {
@@ -107,10 +107,14 @@ public partial class BranchesPage : Page
         Pick(TimeoutCombo, s.TimeoutSeconds, 1); Pick(RetryCombo, s.RetryCount, 2); Pick(IntervalCombo, s.SyncIntervalMinutes, 0);
         AutoCheck.IsChecked = true; AutoCheck.IsEnabled = false; IntervalCombo.SelectedIndex = 0; IntervalCombo.IsEnabled = false; StartupCheck.IsChecked = s.SyncOnStartup; CloseCheck.IsChecked = s.SyncOnClose; NotifyCheck.IsChecked = s.NotifySyncStatus;
         LastOkText.Text = string.IsNullOrWhiteSpace(s.LastSuccessfulSync) ? T("آخر اتصال/مزامنة ناجحة: لم يحدث بعد") : T("آخر اتصال/مزامنة ناجحة: ") + s.LastSuccessfulSync;
-        var can = Session.IsAdmin;
-        SaveBtn.IsEnabled = can; AddBranchBtn.IsEnabled = can;
-        BranchNote.Text = can ? "" : T("إدارة الفروع واعتماد الأسعار وتغيير إعدادات الاتصال لمدير النظام (Admin) فقط.");
-        foreach (var c in new Control[] { ServerUrlBox, KeyBox, KeyPlain, TimeoutCombo, RetryCombo, IntervalCombo, AutoCheck, StartupCheck, CloseCheck, NotifyCheck }) c.IsEnabled = can;
+        var canManageConnection = Session.IsAdmin;
+        var canManageBranches = Session.IsOwner;
+        SaveBtn.IsEnabled = canManageConnection;
+        AddBranchBtn.IsEnabled = canManageBranches;
+        BranchNote.Text = canManageBranches
+            ? (canManageConnection ? "" : T("يمكن لصاحب الشركة إدارة الفروع واعتماد الأسعار؛ إعدادات الاتصال لمدير النظام فقط."))
+            : T("إدارة الفروع واعتماد الأسعار لصاحب الشركة أو مدير النظام فقط.");
+        foreach (var c in new Control[] { ServerUrlBox, KeyBox, KeyPlain, TimeoutCombo, RetryCombo, IntervalCombo, AutoCheck, StartupCheck, CloseCheck, NotifyCheck }) c.IsEnabled = canManageConnection;
     }
 
     void ShowKey_Changed(object s, RoutedEventArgs e)
@@ -339,7 +343,7 @@ public partial class BranchesPage : Page
 
     async void AddBranch_Click(object s, RoutedEventArgs e)
     {
-        if (!Session.IsAdmin) { LanguageManager.Box(T("إضافة الفروع لمدير النظام (Admin) فقط.")); return; }
+        if (!Session.IsOwner) { LanguageManager.Box(T("إضافة الفروع لصاحب الشركة أو مدير النظام فقط.")); return; }
 
         var body = new StackPanel { Margin = new Thickness(26, 16, 26, 0), FlowDirection = LanguageManager.Direction };
         body.Children.Add(new TextBlock { Text = T("كود الفرع (اتولد تلقائي ويمكنك تعديله)"), FontWeight = FontWeights.SemiBold });
@@ -400,7 +404,7 @@ public partial class BranchesPage : Page
 
     async void RowEdit_Click(object s, RoutedEventArgs e)
     {
-        if (!OwnerCanManage || s is not Button btn || btn.Tag is not string code) { LanguageManager.Box(T("إدارة الفروع تحتاج مدير النظام (Admin) ومفتاح مالك متصل بالخادم.")); return; }
+        if (!OwnerCanManage || s is not Button btn || btn.Tag is not string code) { LanguageManager.Box(T("إدارة الفروع تحتاج حساب صاحب الشركة أو مدير النظام واتصالًا بمفتاح الشركة.")); return; }
         Branch? local;
         using (var db = new AppDbContext()) local = db.Branches.AsNoTracking().FirstOrDefault(x => x.Code == code);
         var w = MakeDialog("إعدادات الفرع " + code, 500, out var p);

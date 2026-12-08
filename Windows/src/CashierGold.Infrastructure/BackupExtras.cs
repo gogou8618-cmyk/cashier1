@@ -64,9 +64,9 @@ public static class BackupExtras
         }
         catch
         {
-            // في حالة فشل التحليل، انسخ الملف كما هو حتى لا تفشل النسخة الاحتياطية كاملة
-            if (!archive.Entries.Any(e => e.FullName == "settings.json"))
-                archive.CreateEntryFromFile(path, "settings.json", CompressionLevel.Optimal);
+            // Never place the original settings file in an unencrypted archive:
+            // it may contain the branch synchronization key. If redaction cannot be
+            // verified, omit this optional entry rather than leak a credential.
         }
     }
 

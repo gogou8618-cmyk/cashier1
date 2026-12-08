@@ -5,6 +5,7 @@ import { createClient, loadSession, logout, saveSession } from './api';
 import { tr } from './i18n';
 import type { SessionData } from './types';
 import { formatDateTime12 } from './utils/events';
+import { saveLocalBackupSnapshot } from './utils/localBackupStore';
 import { DesktopIcon } from './components/DesktopIcon';
 import { LoginView } from './components/LoginView';
 import { WindowsPreviewShell } from './components/WindowsPreviewShell';
@@ -139,16 +140,11 @@ export function App() {
           const snapshot = await client.backupExport();
           const jsonStr = JSON.stringify(snapshot);
           const sizeLabel = `${(new Blob([jsonStr]).size / 1024).toFixed(1)} KB`;
-          const stamp = formatDateTime12(new Date().toISOString(), english);
-          localStorage.setItem('cg_backup_last_local_auto_v1', String(Date.now()));
+          const savedAt = Date.now();
+          await saveLocalBackupSnapshot(jsonStr, savedAt);
+          const stamp = formatDateTime12(new Date(savedAt).toISOString(), english);
+          localStorage.setItem('cg_backup_last_local_auto_v1', String(savedAt));
           localStorage.setItem('cg_backup_last_local_v1', JSON.stringify({ time: stamp, size: sizeLabel }));
-          if (jsonStr.length <= 1_500_000) {
-            try {
-              localStorage.setItem('cg_backup_latest_local_snapshot_v1', jsonStr);
-            } catch {
-              // ignore storage quota
-            }
-          }
           await client.backupRecordActivity({
             op: english ? 'Auto local snapshot' : 'نسخ محلي تلقائي',
             status: english ? 'Success' : 'نجاح',
