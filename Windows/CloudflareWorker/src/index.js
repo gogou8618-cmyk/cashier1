@@ -1061,7 +1061,10 @@ async function pruneR2ArchiveBackups(env, companyCode, branchCode, keep = 2) {
   const rows = rs.results || [];
   for (const victim of rows.slice(keep)) {
     const key = typeof victim.payload === "string" && victim.payload.startsWith("r2:") ? victim.payload.slice(3) : null;
-    if (key) await env.BACKUP_BUCKET.delete(key);
+    if (key) {
+      try { await env.BACKUP_BUCKET.delete(key); }
+      catch { continue; } // Keep metadata when the object could not be removed.
+    }
     await env.DB.prepare("DELETE FROM cloud_backups WHERE id=? AND company_code=? AND kind='r2-archive'").bind(victim.id, companyCode).run();
   }
 }
@@ -1124,8 +1127,9 @@ async function handleR2BackupLatest(req, env, auth) {
   if (!r2BackupAccess(auth)) return { status: 403, body: { error: "عرض النسخ السحابية غير متاح لهذه الصلاحية" } };
   const branchCode = await resolveR2BackupBranch(req, env, auth);
   if (!branchCode) return { status: 403, body: { error: "الفرع المحدد غير نشط أو لا يتبع هذه الشركة" } };
-  const row = await env.DB.prepare("SELECT id,branch_code,label,size_bytes,created_at FROM cloud_backups WHERE company_code=? AND kind='r2-archive' AND branch_code=? ORDER BY created_at DESC,id DESC LIMIT 1").bind(auth.companyCode, branchCode).first();
-  if (!row) return { status: 404, body: { error: "لا توجد نسخة R2 محفوظة لهذا الفرع" } };
+  const rs = await env.DB.prepare("SELECT id,branch_code,label,size_bytes,created_at FROM cloud_backups WHERE company_code=? AND kind='r2-archive' AND branch_code=?").bind(auth.companyCode, branchCode).all();
+  const row = (rs.results || []).sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(b.id || "").localeCompare(String(a.id || "")))[0];
+  if (!row) return { status: 404, body: { error: "لا توجد نسخة R2 محفوظة لهذا الفرع", companyCode: auth.companyCode, branchCode } };
   return { status: 200, body: { id: row.id, branchCode: row.branch_code, label: row.label, sizeBytes: Number(row.size_bytes || 0), createdAt: row.created_at, encrypted: true } };
 }
 
