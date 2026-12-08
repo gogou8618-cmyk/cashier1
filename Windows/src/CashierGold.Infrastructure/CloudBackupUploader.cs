@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using CashierGold.Core;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
