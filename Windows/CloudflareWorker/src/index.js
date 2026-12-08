@@ -377,6 +377,11 @@ async function handlePush(req, env, auth) {
     const eventId = e.eventId ?? e.EventId, branch = e.branchCode ?? e.BranchCode, type = e.entityType ?? e.EntityType,
       op = e.operation ?? e.Operation, payload = e.payload ?? e.Payload ?? "", device = e.deviceId ?? e.DeviceId, company = e.companyCode ?? e.CompanyCode, created = e.createdAt ?? e.CreatedAt;
     if (!eventId || !branch || !type || !op) { rejected.push({ eventId, reason: "حقول ناقصة" }); continue; }
+    if (auth.viaUserToken && auth.userRole === "cashier" && !CASHIER_WRITE_TYPES.has(String(type))) {
+      rejected.push({ eventId, reason: "هذه العملية غير متاحة لصلاحية الكاشير" });
+      await log(env, auth.assignedBranch || String(branch), "push", type, 1, "blocked", "محاولة كاشير لإرسال نوع عملية غير مسموح", auth.companyCode);
+      continue;
+    }
     const upperBranch = String(branch).trim().toUpperCase();
     if (auth.role === "branch" && auth.code.toUpperCase() !== upperBranch) {
       rejected.push({ eventId, reason: "فرع آخر" });
@@ -461,7 +466,7 @@ async function handlePull(url, env, auth) {
     await log(env, auth.assignedBranch || branch, "pull", null, 0, "blocked", `طلب بيانات الفرع ${branch}`, auth.companyCode);
     return { status: 403, body: { error: "غير مسموح بقراءة بيانات فرع آخر غير فرعك المعيّن" } };
   }
-  const target = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(branch, auth.companyCode).first();
+  const target = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(branch, auth.companyCode).first();
   if (!target && !(branch.toUpperCase() === "MAIN" && auth.companyCode === "MAIN")) {
     return { status: 403, body: { error: "الفرع غير مسجل ضمن الشركة الحالية" } };
   }
@@ -1056,8 +1061,8 @@ async function handleAdmin(req, url, env, auth) {
   const isAdminActor = auth.viaMasterKey || auth.userRole === "admin";
   const isOwnerActor = isAdminActor || auth.userRole === "owner";
   const isBranchAdminPath = path === "/api/admin/branches" || /^\/api\/admin\/branches\//.test(path);
-  if (isBranchAdminPath && !isAdminActor) {
-    return { status: 403, body: { error: "إدارة الفروع متاحة لمدير النظام فقط" } };
+  if (isBranchAdminPath && !isOwnerActor) {
+    return { status: 403, body: { error: "إدارة الفروع متاحة لصاحب الشركة أو مدير النظام فقط" } };
   }
   const isPriceAdminPath = path === "/api/admin/prices" || /^\/api\/admin\/prices\//.test(path);
   if (isPriceAdminPath && !isOwnerActor) {
@@ -1196,8 +1201,8 @@ async function handleAdmin(req, url, env, auth) {
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { status: 404, body: { error: "الشركة غير موجودة أو موقوفة" } };
     if (rawBranch && !(rawBranch === "MAIN" && companyCode === "MAIN")) {
-      const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(rawBranch, companyCode).first();
-      if (!br) return { status: 400, body: { error: "الفرع المحدد غير مسجل داخل الشركة" } };
+      const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(rawBranch, companyCode).first();
+      if (!br) return { status: 400, body: { error: "الفرع المحدد غير مسجل أو موقوف داخل الشركة" } };
     }
     if (await env.DB.prepare("SELECT 1 x FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, companyCode).first()) {
       return { status: 409, body: { error: "اسم المستخدم موجود بالفعل في الشركة" } };
@@ -1220,6 +1225,9 @@ async function handleAdmin(req, url, env, auth) {
     const roleRaw = normalizeUserRole(b.role);
     const roleMap = { owner: "Owner", admin: "Admin", manager: "Manager", cashier: "Cashier" };
     const storedRole = roleMap[roleRaw];
+    if (roleRaw === "admin" && !isAdminActor) {
+      return { status: 403, body: { error: "ترقية الحساب إلى مدير النظام متاحة لمفتاح الإدارة المركزي أو مدير النظام فقط" } };
+    }
     const hasBranch = Object.prototype.hasOwnProperty.call(b, "branchCode");
     const branchCode = b.branchCode ? String(b.branchCode).trim().toUpperCase() : null;
     const displayName = String(b.displayName || "").trim() || username, active = (b.active === false) ? 0 : 1;
@@ -1246,6 +1254,10 @@ async function handleAdmin(req, url, env, auth) {
     const nextBranch = hasBranch ? branchCode : (existingInCompany?.branch_code ?? null);
     if ((roleRaw === "manager" || roleRaw === "cashier") && !nextBranch) {
       return { status: 400, body: { error: "يجب تحديد الفرع المعيّن لحساب المدير أو الكاشير" } };
+    }
+    if (nextBranch && !(nextBranch === "MAIN" && companyCode === "MAIN")) {
+      const branchRow = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(nextBranch, companyCode).first();
+      if (!branchRow) return { status: 400, body: { error: "الفرع المحدد غير مسجل أو موقوف داخل الشركة" } };
     }
     if (existingInCompany) {
       await env.DB.prepare("UPDATE owner_users SET password_hash=?,role=?,display_name=?,branch_code=?,active=?,updated_at=? WHERE username=? AND company_code=?")
@@ -1291,7 +1303,7 @@ async function handleAdmin(req, url, env, auth) {
       } else if (typeof b.branchCode === "string") {
         const bcUpper = b.branchCode.trim().toUpperCase();
         if (bcUpper && !(bcUpper === "MAIN" && auth.companyCode === "MAIN")) {
-          const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(bcUpper, auth.companyCode).first();
+          const br = await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(bcUpper, auth.companyCode).first();
           if (!br) return { status: 400, body: { error: "الفرع المحدد غير مسجل داخل الشركة" } };
         }
         nextBranchCode = bcUpper || null;

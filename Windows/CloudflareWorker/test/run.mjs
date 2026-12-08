@@ -1,4 +1,4 @@
-import fs from "node:fs"; import assert from "node:assert/strict";
+import fs from "node:fs"; import assert from "node:assert/strict"; import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js"; import { makeD1 } from "./d1shim.js";
 const env = { DB: makeD1(fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8")), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
 const call = async (method, path, key, body) => { const r = await worker.fetch(new Request("https://x" + path, { method, headers: { "X-CashierGold-Key": key ?? "", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env); return { s: r.status, j: await r.json() }; };
@@ -108,14 +108,16 @@ ok((await call("POST", "/api/admin/users/upsert", "owner-secret", { companyCode:
 const acmeLogin = await call("POST", "/api/auth/login", "", { username: "acme-owner", password, companyCode: "ACME" });
 ok(acmeLogin.s === 200 && acmeLogin.j.companyCode === "ACME", "تسجيل الدخول مع نطاق الشركة وإصدار توكن محدود بها");
 const acmeAccess = acmeLogin.j.accessToken;
-const ownerBranchForbidden = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
-ok(ownerBranchForbidden.status === 403, "إدارة الفروع تقتصر على مدير النظام (Admin) ولا تتاح لصاحب الشركة (Owner)");
+const ownerBranchCreate = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ code: "AC2", name: "فرع المالك" }) }), env);
+ok(ownerBranchCreate.status === 200, "صاحب الشركة يدير فروع شركته فقط");
+const ownerAdminEscalation = await worker.fetch(new Request("https://x/api/admin/users/upsert", { method: "POST", headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" }, body: JSON.stringify({ username: "forbidden-admin", passwordHash, role: "Admin", displayName: "Forbidden Admin", active: true }) }), env);
+ok(ownerAdminEscalation.status === 403, "منع Owner من ترقية حساب إلى Admin دون مفتاح الإدارة المركزي");
 const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
 const acmeBranch = await acmeBranchResponse.json();
 ok(acmeBranchResponse.status === 200, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
-ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 1 && acmeStatus.branches[0].code === "AC1", "حصر لوحة إدارة الفروع في الشركة المصادق عليها");
+ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 2 && acmeStatus.branches.some(b => b.code === "AC1") && acmeStatus.branches.some(b => b.code === "AC2"), "حصر لوحة إدارة الفروع في الشركة المصادق عليها");
 const acmeUsersResponse = await worker.fetch(new Request("https://x/api/admin/users", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeUsers = await acmeUsersResponse.json();
 ok(acmeUsersResponse.status === 200 && acmeUsers.users.length === 1 && acmeUsers.users[0].username === "acme-owner", "حصر إدارة المستخدمين في الشركة المصادق عليها");
@@ -222,6 +224,12 @@ const mgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopm
 ok(mgrLogin.s === 200 && mgrLogin.j.role === "Manager" && mgrLogin.j.branchCode === "BR1", "دخول Manager يعيد الدور والفرع المعيّن");
 const mgrWhoami = await (await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env)).json();
 ok(mgrWhoami.role === "manager" && mgrWhoami.userRole === "manager" && mgrWhoami.branchCode === "BR1", "/api/whoami يعيد الدور الفعلي والفرع المعيّن");
+await call("PATCH", "/api/admin/branches/BR1", "owner-secret", { active: false });
+const inactiveStaffPull = await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=BR1", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env);
+ok(inactiveStaffPull.status === 403, "رفض sync pull لموظف فرعه موقوف حتى مع توكن صالح");
+const inactiveStaffUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "inactive-branch-manager", passwordHash: hash100k, role: "Manager", displayName: "Inactive", branchCode: "BR1", active: true });
+ok(inactiveStaffUpsert.s === 400, "رفض ربط مستخدم جديد بفرع موقوف");
+await call("PATCH", "/api/admin/branches/BR1", "owner-secret", { active: true });
 
 // Manager/Cashier cannot directly overwrite unified company price in push, and cannot access/push another branch
 const mgrPriceHack = await worker.fetch(new Request("https://x/api/sync/push", {
@@ -286,6 +294,13 @@ ok((await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode
 // Cashier assigned to BR1 gets ONLY minimal branch directory from /api/admin/status (no sales/usage/pendingPriceApprovals)
 ok((await call("POST", "/api/admin/users", "owner-secret", { username: "cashier-br1", password: "Cashier-Pass-123!", role: "Cashier", branchCode: "BR1" })).s === 201, "إنشاء كاشير معيّن لفرع BR1");
 const br1CashierLogin = await call("POST", "/api/auth/login", "", { username: "cashier-br1", password: "Cashier-Pass-123!" });
+const cashierForbiddenPush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("CASHIER-FORBIDDEN-EXPENSE", "BR1", "Expense", "Create", { Expense: { Amount: 1 } })])
+}), env);
+const cashierForbiddenPushJson = await cashierForbiddenPush.json();
+ok(cashierForbiddenPush.status === 200 && cashierForbiddenPushJson.accepted === 0 && cashierForbiddenPushJson.rejected.length === 1, "منع الكاشير من إرسال نوع Expense عبر sync push");
 const br1CashierStatusRes = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}` } }), env);
 const br1CashierStatus = await br1CashierStatusRes.json();
 ok(
@@ -353,5 +368,38 @@ ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyB
 
 // Multi-tenant same username and branch code isolation across companies
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");
+
+// Verify migration 0003 preserves legacy rows and restores secondary indexes.
+const migrationDb = new DatabaseSync(":memory:");
+migrationDb.exec(`
+  CREATE TABLE branches (
+    code TEXT PRIMARY KEY, company_code TEXT NOT NULL DEFAULT 'MAIN', name TEXT NOT NULL,
+    key_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+    last_seen TEXT, last_sync_ok TEXT, last_error TEXT
+  );
+  CREATE UNIQUE INDEX ux_branches_key_hash ON branches(key_hash);
+  CREATE INDEX ix_branches_company ON branches(company_code, code);
+  CREATE TABLE owner_users (
+    username TEXT PRIMARY KEY, company_code TEXT NOT NULL DEFAULT 'MAIN', password_hash TEXT NOT NULL,
+    role TEXT NOT NULL, display_name TEXT, branch_code TEXT, active INTEGER NOT NULL DEFAULT 1, updated_at TEXT
+  );
+  CREATE INDEX ix_users_company ON owner_users(company_code, username);
+  INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES('BR1','MAIN','Branch 1','hash-main','2026-01-01');
+  INSERT INTO owner_users(username,company_code,password_hash,role,display_name) VALUES('same-user','MAIN','hash','Owner','Main User');
+`);
+migrationDb.exec(fs.readFileSync(new URL("../migrations/0003_fix_composite_primary_keys.sql", import.meta.url), "utf8"));
+ok(migrationDb.prepare("SELECT name FROM branches WHERE code='BR1' AND company_code='MAIN'").get()?.name === "Branch 1", "Migration 0003 preserves existing branch rows");
+ok(migrationDb.prepare("SELECT display_name FROM owner_users WHERE username='same-user' AND company_code='MAIN'").get()?.display_name === "Main User", "Migration 0003 preserves existing user rows");
+const branchIndexes = migrationDb.prepare("PRAGMA index_list('branches')").all().map(x => x.name);
+const userIndexes = migrationDb.prepare("PRAGMA index_list('owner_users')").all().map(x => x.name);
+ok(branchIndexes.includes("ux_branches_key_hash") && branchIndexes.includes("ix_branches_company"), "Migration 0003 restores required branch indexes");
+ok(userIndexes.includes("ix_users_company"), "Migration 0003 restores required user index");
+migrationDb.prepare("INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES('BR1','ACME','ACME Branch','hash-acme','2026-01-02')").run();
+migrationDb.prepare("INSERT INTO owner_users(username,company_code,password_hash,role) VALUES('same-user','ACME','hash','Owner')").run();
+ok(migrationDb.prepare("SELECT COUNT(*) AS n FROM branches WHERE code='BR1'").get().n === 2, "Migration 0003 permits same branch code across companies");
+ok(migrationDb.prepare("SELECT COUNT(*) AS n FROM owner_users WHERE username='same-user'").get().n === 2, "Migration 0003 permits same username across companies");
+assert.throws(() => migrationDb.prepare("INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES('BR2','MAIN','Dup','hash-main','2026-01-03')").run(), /UNIQUE/);
+ok(true, "Migration 0003 still enforces unique branch API key hashes");
+migrationDb.close();
 
 console.log(`\n${pass} checks passed`);
