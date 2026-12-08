@@ -1616,8 +1616,8 @@ async function handleAdmin(req, url, env, auth) {
       const existingBr = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(code, auth.companyCode).first();
       if (existingBr) {
         restoreStmts.push(
-          env.DB.prepare("UPDATE branches SET name=?,active=?,last_seen=COALESCE(?,last_seen),last_sync_ok=COALESCE(?,last_sync_ok) WHERE code=? AND company_code=?")
-            .bind(name, br.active === false ? 0 : 1, br.last_seen || null, br.last_sync_ok || null, existingBr.code, auth.companyCode)
+          env.DB.prepare("UPDATE branches SET name=?,active=?,last_seen=COALESCE(?,last_seen),last_sync_ok=COALESCE(?,last_sync_ok),last_error=COALESCE(?,last_error) WHERE code=? AND company_code=?")
+            .bind(name, br.active === false ? 0 : 1, br.last_seen || null, br.last_sync_ok || null, br.last_error || null, existingBr.code, auth.companyCode)
         );
       } else {
         const pairingKey = newKey();
