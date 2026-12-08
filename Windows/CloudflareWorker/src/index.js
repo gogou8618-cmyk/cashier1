@@ -1751,7 +1751,7 @@ async function handleAdmin(req, url, env, auth) {
         const branchCode = String(pc?.branch_code || pc?.branchCode || "").trim().toUpperCase();
         const newPrice = Number(pc?.new_price ?? pc?.newPrice);
         const status = String(pc?.status || "pending").toLowerCase();
-        if (!barcode || !branchCode || !Number.isFinite(newPrice) || !["pending", "approved", "rejected"].includes(status)) continue;
+        if (!barcode || !snapshotBranchCodes.has(branchCode) || !Number.isFinite(newPrice) || !["pending", "approved", "rejected"].includes(status)) continue;
         const createdAt = pc.created_at || pc.createdAt || now();
         const inserted = await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?,?,NULL,?,?,?) RETURNING id")
           .bind(auth.companyCode, barcode, pc.name || null, pc.old_price ?? pc.oldPrice ?? null, newPrice, branchCode, status, createdAt, pc.decided_at || pc.decidedAt || null, pc.decided_by || pc.decidedBy || null).first();
