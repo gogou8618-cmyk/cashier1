@@ -113,9 +113,7 @@ public partial class BranchesPage : Page
         var canConfigure = Session.IsAdmin;
         SaveBtn.IsEnabled = canConfigure;
         AddBranchBtn.IsEnabled = AdminCanAddBranch;
-        BranchNote.Text = OwnerCanManage ? "" : (Session.IsOwner
-            ? T("إدارة الفروع تحتاج اتصالًا بمفتاح مالك الشركة.")
-            : T("إدارة الفروع متاحة لصاحب الشركة أو مدير النظام فقط."));
+        UpdateBranchAccessNote();
         foreach (var c in new Control[] { ServerUrlBox, KeyBox, KeyPlain, TimeoutCombo, RetryCombo, IntervalCombo, AutoCheck, StartupCheck, CloseCheck, NotifyCheck }) c.IsEnabled = canConfigure;
     }
 
@@ -155,6 +153,14 @@ public partial class BranchesPage : Page
         return x;
     }
 
+    void UpdateBranchAccessNote()
+    {
+        if (AdminCanAddBranch) BranchNote.Text = "";
+        else if (!Session.IsAdmin) BranchNote.Text = T("إضافة الفروع متاحة لحساب مدير النظام فقط.");
+        else if (!_online) BranchNote.Text = T("لإضافة فرع، اتصل بالخادم أولًا بمفتاح الإدارة المركزي.");
+        else BranchNote.Text = T("مفتاح الإدارة الحالي لا يملك صلاحية إنشاء الفروع.");
+    }
+
     void SetBadge(bool? ok, string text)
     {
         ConnBadgeText.Text = T(text);
@@ -180,8 +186,7 @@ public partial class BranchesPage : Page
             _role = role; _online = ok;
             SaveBtn.IsEnabled = Session.IsAdmin;
             AddBranchBtn.IsEnabled = AdminCanAddBranch;
-            if (OwnerCanManage) BranchNote.Text = "";
-            else if (Session.IsOwner) BranchNote.Text = T("إدارة الفروع تحتاج اتصالًا بمفتاح مالك الشركة.");
+            UpdateBranchAccessNote();
             SetBadge(ok, ok ? "متصل" : "غير متصل");
             ConnMessage.Text = T(msg);
             if (ok) { var st = AppSettingsStore.Load(); st.LastSuccessfulSync = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"); AppSettingsStore.Save(st); LastOkText.Text = T("آخر اتصال/مزامنة ناجحة: ") + st.LastSuccessfulSync; }
