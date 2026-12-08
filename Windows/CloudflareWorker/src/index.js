@@ -403,7 +403,7 @@ async function handlePush(req, env, auth) {
       await log(env, upperBranch, "push", type, 1, "blocked", `رفض فرع غير مسجل ${branch}`, auth.companyCode);
       continue;
     }
-    if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=?").bind(eventId).first()) {
+    if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first()) {
       accepted.push(eventId);
       continue;
     }
@@ -437,7 +437,7 @@ async function handlePush(req, env, auth) {
       .bind(eventId, auth.companyCode, upperBranch, device ?? null, type, op, payloadToStore, created ?? null, now(), held).run();
     const fresh = (ins.meta?.changes ?? 0) > 0;
     if (fresh && priceChange) {
-      const row = await env.DB.prepare("SELECT id FROM events WHERE event_id=?").bind(eventId).first();
+      const row = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
       await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES(?,?,?,?,?,?,'pending',?,?)").bind(auth.companyCode, priceChange.barcode, priceChange.name ?? null, priceChange.old, priceChange.nu, upperBranch, row.id, now()).run();
     }
     if (fresh && priceChange && priceChange.old != null) {
@@ -836,7 +836,7 @@ async function handleMobileOperations(req, url, env, auth) {
   }
   const clientRequestId = String(b.requestId || "").trim();
   const eventId = clientRequestId ? (auth.companyCode + ":MOBILE:" + clientRequestId) : (auth.companyCode + ":MOBILE:" + crypto.randomUUID());
-  if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=?").bind(eventId).first()) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
+  if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first()) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
   const targetPushBranch = type === "Product" && isOwnerOrAdminActor(auth) ? "CENTRAL" : branch;
   const envelope = { eventId, companyCode: auth.companyCode, deviceId: "android:" + auth.username, branchCode: targetPushBranch, entityType: type, operation, payload: JSON.stringify(b.payload), createdAt: now() };
   const result = await handlePush(new Request("https://worker.local/api/sync/push", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([envelope]) }), env, auth);

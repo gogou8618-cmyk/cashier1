@@ -115,6 +115,8 @@ ok(ownerAdminEscalation.status === 403, "منع Owner من ترقية حساب �
 const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC1", name: "فرع الشركة" }) }), env);
 const acmeBranch = await acmeBranchResponse.json();
 ok(acmeBranchResponse.status === 200, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
+const crossCompanySameEventId = await call("POST", "/api/sync/push", acmeBranch.key, [env2("E1", "AC1", "Sale", "Create", { Sale: { InvoiceNo: "ACME-E1", Total: 12 } }, "ACME")]);
+ok(crossCompanySameEventId.j.acceptedEventIds.includes("E1") && env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE event_id='E1'").get().c === 2, "السماح بنفس EventId في شركتين دون تصادم أو إسقاط العملية");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
 ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 2 && acmeStatus.branches.some(b => b.code === "AC1") && acmeStatus.branches.some(b => b.code === "AC2"), "حصر لوحة إدارة الفروع في الشركة المصادق عليها");
@@ -405,5 +407,29 @@ ok(migrationDb.prepare("SELECT COUNT(*) AS n FROM owner_users WHERE username='sa
 assert.throws(() => migrationDb.prepare("INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES('BR2','MAIN','Dup','hash-main','2026-01-03')").run(), /UNIQUE/);
 ok(true, "Migration 0003 still enforces unique branch API key hashes");
 migrationDb.close();
+
+// Verify migration 0004 converts legacy global event IDs into company-scoped uniqueness.
+const migrationEventsDb = new DatabaseSync(":memory:");
+migrationEventsDb.exec(`
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE,
+    company TEXT NOT NULL DEFAULT 'MAIN', branch_code TEXT NOT NULL, device_id TEXT,
+    entity_type TEXT NOT NULL, operation TEXT NOT NULL, payload TEXT NOT NULL,
+    created_at TEXT, received_at TEXT NOT NULL, held INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX ix_events_pull ON events(id, held, entity_type);
+  CREATE INDEX ix_events_company_branch_type ON events(company, branch_code, entity_type, operation, held, id);
+  INSERT INTO events(event_id,company,branch_code,entity_type,operation,payload,received_at)
+    VALUES('shared-id','MAIN','MAIN','Sale','Create','{}','2026-01-01');
+`);
+migrationEventsDb.exec(fs.readFileSync(new URL("../migrations/0004_company_scoped_event_ids.sql", import.meta.url), "utf8"));
+ok(migrationEventsDb.prepare("SELECT company FROM events WHERE event_id='shared-id'").get()?.company === "MAIN", "Migration 0004 preserves existing event rows");
+migrationEventsDb.prepare("INSERT INTO events(event_id,company,branch_code,entity_type,operation,payload,received_at) VALUES('shared-id','ACME','AC1','Sale','Create','{}','2026-01-02')").run();
+ok(migrationEventsDb.prepare("SELECT COUNT(*) AS n FROM events WHERE event_id='shared-id'").get().n === 2, "Migration 0004 permits identical event IDs across companies");
+assert.throws(() => migrationEventsDb.prepare("INSERT INTO events(event_id,company,branch_code,entity_type,operation,payload,received_at) VALUES('shared-id','MAIN','MAIN','Sale','Create','{}','2026-01-03')").run(), /UNIQUE/);
+ok(true, "Migration 0004 still enforces idempotency inside each company");
+const eventIndexes = migrationEventsDb.prepare("PRAGMA index_list('events')").all().map(x => x.name);
+ok(eventIndexes.includes("ix_events_pull") && eventIndexes.includes("ix_events_company_branch_type"), "Migration 0004 restores event query indexes");
+migrationEventsDb.close();
 
 console.log(`\n${pass} checks passed`);
