@@ -59,7 +59,7 @@ public partial class BackupPage : Page
         PageTitle.Text = ar ? "النسخة الاحتياطية" : "Backup & Restore";
         PageDescription.Text = ar ? "نسخ محلية آمنة ورفع مشفر إلى Cloudflare R2 عند إعداد الاتصال." : "Secure local backups and encrypted uploads to Cloudflare R2 once configured.";
         CloudTitle.Text = ar ? "حالة Cloudflare R2" : "Cloudflare R2 status";
-        CloudDescription.Text = ar ? "لا تُحفظ الأسرار داخل البرنامج. تُقرأ بيانات حساب Cloudflare R2 ومفتاح التشفير من متغيرات بيئة Windows." : "Secrets are not embedded in the app. Cloudflare R2 account credentials and the encryption key are read from Windows environment variables.";
+        CloudDescription.Text = ar ? "لا تُحفظ الأسرار داخل البرنامج. يستخدم البرنامج رابط Worker ومفتاح المالك من إعدادات المزامنة ومفتاح التشفير من متغير Windows." : "Secrets are not embedded in the app. The Worker URL and owner key come from Sync Settings; the archive encryption key comes from a Windows environment variable.";
         MegaSetupButton.Content = Icons.Label("info", ar ? "عرض متطلبات الربط" : "View connection requirements", 20);
         UploadCloudButton.Content = Icons.Label("upload", ar ? "رفع نسخة إلى Cloudflare R2 الآن" : "Upload backup to Cloudflare R2 now", 20);
         CloudStatusText.Text = CloudBackupUploader.IsConfigured ? (ar ? "Cloudflare R2: الإعدادات موجودة؛ لم يُختبر الاتصال بعد" : "Cloudflare R2: configured; connectivity not yet tested") : (ar ? "Cloudflare R2: يحتاج إعداد الاتصال" : "Cloudflare R2: setup required");
@@ -592,7 +592,12 @@ public partial class BackupPage : Page
                 : (ar ? "لم يُسجل رفع ناجح تم التحقق منه بعد؛ اضغط رفع الآن لاختبار الاتصال" : "No verified successful upload recorded yet; upload now to test connectivity");
         var profile = Environment.GetEnvironmentVariable("CASHIERGOLD_PROFILE");
         if (string.IsNullOrWhiteSpace(profile)) profile = "MAIN";
-        MegaAccountText.Text = ar ? $"مجلد Cloudflare R2: CashierGold-Backups | الملف: {profile}" : $"Cloudflare R2 folder: CashierGold-Backups | Profile: {profile}";
+        var syncSettings = AppSettingsStore.Load();
+        var companyCode = string.IsNullOrWhiteSpace(syncSettings.CompanyCode) ? "MAIN" : syncSettings.CompanyCode;
+        var branchCode = string.IsNullOrWhiteSpace(syncSettings.BranchCode) ? "MAIN" : syncSettings.BranchCode;
+        MegaAccountText.Text = ar
+            ? $"Bucket: cashier-gold-backups | الشركة: {companyCode} | الفرع: {branchCode}"
+            : $"Bucket: cashier-gold-backups | Company: {companyCode} | Branch: {branchCode}";
         MegaEncryptionText.Text = ar ? "التشفير: AES-256-GCM قبل الرفع" : "Encryption: AES-256-GCM before upload";
         LocalStateText.Text = File.Exists(current) ? (ar ? "نسخة محلية موجودة" : "Local backup available") : (ar ? "لا توجد نسخة" : "No backup yet");
         LocalDetailText.Text = (ar ? "الحالية: " : "Current: ") + currentStamp;
@@ -604,7 +609,7 @@ public partial class BackupPage : Page
         var total = Directory.Exists(backupDir) ? new DirectoryInfo(backupDir).EnumerateFiles().Sum(f => f.Length) : 0L;
         StorageText.Text = (ar ? "حجم ملفات النسخ المحلية: " : "Local backup files: ") + (total / 1024d / 1024d).ToString("#,##0.##") + " MB";
         StorageProgress.Value = Math.Min(100, total / (1024d * 1024d * 1024d) * 100);
-        CloudCountText.Text = ar ? "النسخ السحابية: يحتفظ Cloudflare R2 بآخر نسختين مشفرتين لكل ملف تعريف بعد نجاح التحقق" : "Cloud copies: Cloudflare R2 retains the latest two verified encrypted backups per profile";
+        CloudCountText.Text = ar ? "النسخ السحابية: يحتفظ Cloudflare R2 بآخر نسختين مشفرتين لكل فرع بعد نجاح التحقق" : "Cloud copies: Cloudflare R2 retains the latest two verified encrypted backups per branch";
         SettingsUpdatedText.Text = (ar ? "آخر تحديث للإعدادات: " : "Settings last updated: ") + (File.Exists(SettingsStampPath) ? File.ReadAllText(SettingsStampPath).Trim() : "—");
     }
 
