@@ -1,4 +1,4 @@
-import fs from "node:fs"; import assert from "node:assert/strict";
+import fs from "node:fs"; import assert from "node:assert/strict"; import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js"; import { makeD1 } from "./d1shim.js";
 const env = { DB: makeD1(fs.readFileSync(new URL("../schema.sql", import.meta.url), "utf8")), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
 const r2Objects = new Map();
@@ -16,6 +16,41 @@ const testR2 = {
 };
 const call = async (method, path, key, body) => { const r = await worker.fetch(new Request("https://x" + path, { method, headers: { "X-CashierGold-Key": key ?? "", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env); return { s: r.status, j: await r.json() }; };
 let pass = 0; const ok = (c, m) => { assert.ok(c, m); pass++; console.log("PASS", m); };
+
+// Exercise migration 0003 against a legacy single-key schema and verify all dropped indexes return.
+{
+  const migrationDb = new DatabaseSync(":memory:");
+  migrationDb.exec(`
+    CREATE TABLE branches (
+      code TEXT PRIMARY KEY, company_code TEXT NOT NULL DEFAULT 'MAIN', name TEXT NOT NULL,
+      key_hash TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+      last_seen TEXT, last_sync_ok TEXT, last_error TEXT
+    );
+    CREATE TABLE owner_users (
+      username TEXT PRIMARY KEY, company_code TEXT NOT NULL DEFAULT 'MAIN', password_hash TEXT NOT NULL,
+      role TEXT NOT NULL, display_name TEXT, branch_code TEXT, active INTEGER NOT NULL DEFAULT 1, updated_at TEXT
+    );
+    CREATE UNIQUE INDEX ux_branches_key_hash ON branches(key_hash);
+    CREATE INDEX ix_branches_company ON branches(company_code,code);
+    CREATE INDEX ix_users_company ON owner_users(company_code,username);
+    INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES('BR1','MAIN','Main branch','hash-main','2026-01-01');
+    INSERT INTO owner_users(username,company_code,password_hash,role,updated_at) VALUES('shared-user','MAIN','hash','Owner','2026-01-01');
+  `);
+  migrationDb.exec(fs.readFileSync(new URL("../migrations/0003_fix_composite_primary_keys.sql", import.meta.url), "utf8"));
+  migrationDb.prepare("INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES(?,?,?,?,?)").run("BR1","ACME","ACME branch","hash-acme","2026-01-01");
+  migrationDb.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,updated_at) VALUES(?,?,?,?,?)").run("shared-user","ACME","hash2","Owner","2026-01-01");
+  const branchIndexes = migrationDb.prepare("PRAGMA index_list('branches')").all();
+  const userIndexes = migrationDb.prepare("PRAGMA index_list('owner_users')").all();
+  ok(migrationDb.prepare("SELECT COUNT(*) c FROM branches WHERE code='BR1'").get().c === 2, "Migration 0003 permits the same branch code in separate companies");
+  ok(migrationDb.prepare("SELECT COUNT(*) c FROM owner_users WHERE username='shared-user'").get().c === 2, "Migration 0003 permits the same username in separate companies");
+  ok(branchIndexes.some(x => x.name === "ux_branches_key_hash" && x.unique === 1) && branchIndexes.some(x => x.name === "ix_branches_company"), "Migration 0003 restores branch key uniqueness and company lookup indexes");
+  ok(userIndexes.some(x => x.name === "ix_users_company"), "Migration 0003 restores the owner user company lookup index");
+  let duplicateKeyHashRejected = false;
+  try { migrationDb.prepare("INSERT INTO branches(code,company_code,name,key_hash,created_at) VALUES(?,?,?,?,?)").run("BR2","ACME","Duplicate key hash","hash-main","2026-01-01"); }
+  catch { duplicateKeyHashRejected = true; }
+  ok(duplicateKeyHashRejected, "Migration 0003 retains globally unique branch key hashes");
+  migrationDb.close();
+}
 const env2 = (id, br, type, op, payload, companyCode = "MAIN") => ({ EventId: id, CompanyCode: companyCode, DeviceId: "d", BranchCode: br, EntityType: type, Operation: op, Payload: JSON.stringify(payload), CreatedAt: new Date().toISOString() });
 
 ok((await call("GET", "/health")).j.status === "ok", "health بدون مفتاح");
