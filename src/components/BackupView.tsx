@@ -627,8 +627,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <div className="text-xs leading-relaxed whitespace-pre-line p-3.5 rounded-2xl glass-inset">
               {tr(
                 english,
-                '• يتم تشفير النسخ السحابية فعليًا بخوارزمية AES-256-GCM مع التحقق ببصمة SHA-256 والاحتفاظ بآخر نسختين تلقائيًا.\n• لربط Cloudflare R2 على الـ Worker: فعّل [[r2_buckets]] (BACKUP_BUCKET) في wrangler.toml.\n• لنسخ قاعدة SQLite من جهاز Windows إلى Cloudflare R2: اضبط المتغيرات رابط Worker ومفتاح المزامنة وCASHIERGOLD_BACKUP_KEY.',
-                '• Cloud snapshots use real AES-256-GCM encryption + SHA-256 verification and retain the latest 2 snapshots automatically.\n• For Cloudflare R2 on Worker: enable [[r2_buckets]] (BACKUP_BUCKET) in wrangler.toml.\n• For Windows SQLite Cloudflare R2 backups: configure the Worker URL, branch/company sync key, and CASHIERGOLD_BACKUP_KEY.'
+                '• يتم تشفير النسخ السحابية بخوارزمية AES-256-GCM والتحقق ببصمة SHA-256، مع الاحتفاظ بآخر نسختين.\n• النسخ المجدولة كل 15 دقيقة تعمل من Cloudflare Worker دون جهاز محل دائم التشغيل؛ يلزم ربط BACKUP_BUCKET وضبط Worker secret باسم BACKUP_KEY.\n• قبل تدوير JWT_SECRET للنسخ القديمة، احفظ قيمته السابقة في BACKUP_LEGACY_KEY.\n• نسخ Windows تُشفّر محليًا قبل الرفع؛ اضبط رابط Worker ومفتاح المزامنة وCASHIERGOLD_BACKUP_KEY.',
+                '• Cloud snapshots use AES-256-GCM encryption + SHA-256 verification and retain the latest two copies.\n• Scheduled 15-minute backups run on Cloudflare Worker without an always-on shop PC; bind BACKUP_BUCKET and set the Worker secret BACKUP_KEY.\n• Before rotating JWT_SECRET, preserve its previous value in BACKUP_LEGACY_KEY for older backups.\n• Windows SQLite archives are encrypted locally before upload; configure the Worker URL, branch/company sync key, and CASHIERGOLD_BACKUP_KEY.'
               )}
             </div>
             <div className="flex justify-end">
