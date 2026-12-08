@@ -229,6 +229,9 @@ const inactivePull = await worker.fetch(new Request("https://x/api/sync/pull?aft
 ok(inactivePull.status === 403, "منع سحب البيانات من فرع موقوف حتى باستخدام جلسة Owner");
 await env.DB.prepare("UPDATE branches SET active=1 WHERE code='BR1' AND company_code='MAIN'").run();
 const mgrWhoami = await (await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env)).json();
+const mgrStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env);
+const mgrStatus = await mgrStatusResponse.json();
+ok(mgrStatusResponse.status === 200 && mgrStatus.branches.length === 1 && mgrStatus.branches[0].code === "BR1" && !Object.hasOwn(mgrStatus, "usage") && !Object.hasOwn(mgrStatus, "limits"), "قصر حالة المدير وإحصاءاته على فرعه دون كشف استخدام الشركة بالكامل");
 ok(mgrWhoami.role === "manager" && mgrWhoami.userRole === "manager" && mgrWhoami.branchCode === "BR1", "/api/whoami يعيد الدور الفعلي والفرع المعيّن");
 
 // Manager/Cashier cannot directly overwrite unified company price in push, and cannot access/push another branch
@@ -280,6 +283,12 @@ const badMgrUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret
 ok(badMgrUpsert.s === 400, "رفض مزامنة Manager بدون تعيين فرع");
 const clearMgrBranch = await call("PATCH", "/api/admin/users/desktopmgr", "owner-secret", { branchCode: "" });
 ok(clearMgrBranch.s === 400, "رفض إزالة الفرع المعيّن لحساب Manager");
+const inactiveUserBranch = await env.DB.prepare("UPDATE branches SET active=0 WHERE code='BR2' AND company_code='MAIN'").run();
+const createOnInactiveBranch = await call("POST", "/api/admin/users", "owner-secret", { username: "inactive-branch-user", password: "Strong-Pass-123!", role: "Manager", branchCode: "BR2" });
+ok(createOnInactiveBranch.s === 400, "رفض إنشاء مستخدم على فرع موقوف");
+const patchToInactiveBranch = await call("PATCH", "/api/admin/users/desktopmgr", "owner-secret", { branchCode: "BR2" });
+ok(patchToInactiveBranch.s === 400, "رفض نقل مستخدم إلى فرع موقوف");
+await env.DB.prepare("UPDATE branches SET active=1 WHERE code='BR2' AND company_code='MAIN'").run();
 
 await env.DB.prepare("INSERT INTO owner_users(company_code,username,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,?,1,?)")
   .bind("MAIN", "legacy-unassigned-cashier", hash100k, "Cashier", "Legacy Cashier", "", new Date().toISOString()).run();
