@@ -117,16 +117,17 @@ async function verifyToken(env, token) {
   return payload;
 }
 
-async function backupAesKey(env) {
-  const secret = String(env.BACKUP_KEY || env.JWT_SECRET || "");
-  if (secret.length < 32) throw new Error("BACKUP_KEY/JWT_SECRET غير مضبوط لتشفير النسخة");
+async function backupAesKey(env, source = "current") {
+  const secret = String(source === "backup" ? env.BACKUP_KEY : source === "jwt" ? env.JWT_SECRET : (env.BACKUP_KEY || env.JWT_SECRET) || "");
+  if (secret.length < 32) throw new Error(source === "backup" ? "BACKUP_KEY غير مضبوط أو أقصر من 32 حرفًا" : "JWT_SECRET غير مضبوط لتشفير النسخة القديمة");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("cg-backup-aes:" + secret));
   return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
 async function encryptCloudPayload(env, plaintext) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await backupAesKey(env);
+  const keySource = env.BACKUP_KEY ? "backup-key" : "jwt-secret-legacy";
+  const key = await backupAesKey(env, keySource === "backup-key" ? "backup" : "jwt");
   const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plaintext)));
   const b64 = (arr) => {
     let bin = "";
@@ -137,6 +138,7 @@ async function encryptCloudPayload(env, plaintext) {
   return JSON.stringify({
     format: "cashier-gold-aes-256-gcm",
     alg: "AES-256-GCM",
+    keySource,
     iv: b64(iv),
     ciphertext: b64(cipher),
     sha256: await sha256(plaintext)
@@ -150,14 +152,27 @@ async function decryptCloudPayload(env, storedText) {
     const bin = atob(obj.ciphertext);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const key = await backupAesKey(env);
-    const plainBytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, bytes));
-    const plain = new TextDecoder().decode(plainBytes);
-    if (obj.sha256) {
-      const check = await sha256(plain);
-      if (check !== obj.sha256) throw new Error("تلف في بصمة النسخة الاحتياطية");
+    // Explicit keySource keeps new BACKUP_KEY backups independent from JWT rotation.
+    // Older records without keySource are tried against both legacy sources.
+    const candidates = obj.keySource === "backup-key" ? ["backup"]
+      : obj.keySource === "jwt-secret-legacy" ? ["jwt"]
+      : ["backup", "jwt"];
+    let lastError = null;
+    for (const source of candidates) {
+      if (source === "backup" && !env.BACKUP_KEY) continue;
+      if (source === "jwt" && !env.JWT_SECRET) continue;
+      try {
+        const key = await backupAesKey(env, source);
+        const plainBytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, bytes));
+        const plain = new TextDecoder().decode(plainBytes);
+        if (obj.sha256) {
+          const check = await sha256(plain);
+          if (check !== obj.sha256) throw new Error("تلف في بصمة النسخة الاحتياطية");
+        }
+        return JSON.parse(plain);
+      } catch (err) { lastError = err; }
     }
-    return JSON.parse(plain);
+    throw lastError || new Error("مفتاح تشفير النسخة الاحتياطية غير متاح");
   }
   return obj;
 }

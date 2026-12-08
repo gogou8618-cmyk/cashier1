@@ -393,6 +393,7 @@ for (let k = 1; k <= 3; k++) {
 const bkOverview = await (await worker.fetch(new Request("https://x/api/admin/backup", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
 const cloudCount = bkOverview.cloudBackups.filter(b => b.kind === "cloud").length;
 ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين فقط تلقائيًا");
+env.BACKUP_KEY = "test-dedicated-backup-key-that-is-over-32-characters";
 const latestCloudRow = bkOverview.cloudBackups.find(x => x.kind === "cloud");
 const legacyBackupGet = await worker.fetch(new Request(`https://x/api/admin/backup/cloud/${latestCloudRow.id}`, { headers: { Authorization: `Bearer ${ownerBearer}` } }), env);
 const legacySnapshot = { ...(await legacyBackupGet.json()).snapshot };
