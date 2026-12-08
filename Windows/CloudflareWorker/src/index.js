@@ -1773,10 +1773,17 @@ async function runScheduledCloudBackups(env) {
     try {
       if (!env.BACKUP_BUCKET || !env.BACKUP_KEY) throw new Error("يلزم ربط BACKUP_BUCKET وضبط BACKUP_KEY قبل تشغيل النسخ المجدول");
       const snapshot = await buildCompanyBackupSnapshot(env, companyCode);
-      const stored = await storeBackupArtifact(env, companyCode, "ALL", "Scheduled every 15 minutes", snapshot);
+      const id = "cron_" + Date.now() + "_" + crypto.randomUUID().slice(0, 10);
+      const stored = await storeBackupArtifact(env, {
+        id, companyCode, branchCode: "ALL", kind: "cloud",
+        label: "Scheduled every 15 minutes",
+        snapshotText: JSON.stringify(snapshot),
+        encrypted: true,
+        createdBy: "Cloudflare Worker"
+      });
       await pruneOldCloudBackups(env, companyCode, "ALL", 2);
       await recordBackupActivity(env, companyCode, "نسخ سحابي مجدول كل 15 دقيقة", "نجاح", "Cloudflare Worker", `${snapshot.eventsCount} events · ${stored.storage || "R2"}`);
-      results.push({ companyCode, ok: true, id: stored.id });
+      results.push({ companyCode, ok: true, id });
     } catch (err) {
       await recordBackupActivity(env, companyCode, "نسخ سحابي مجدول كل 15 دقيقة", "فشل", "Cloudflare Worker", String(err?.message || err).slice(0, 300));
       results.push({ companyCode, ok: false, error: String(err?.message || err) });
