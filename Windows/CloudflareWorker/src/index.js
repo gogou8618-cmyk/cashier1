@@ -156,8 +156,8 @@ async function decryptCloudPayload(env, storedText) {
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const preferred = obj.keyId === "jwt-fallback"
-      ? [env.JWT_SECRET, env.BACKUP_KEY, env.BACKUP_KEY_OLD]
-      : [env.BACKUP_KEY, env.BACKUP_KEY_OLD, env.JWT_SECRET];
+      ? [env.JWT_SECRET, env.JWT_SECRET_OLD, env.BACKUP_KEY, env.BACKUP_KEY_OLD]
+      : [env.BACKUP_KEY, env.BACKUP_KEY_OLD, env.JWT_SECRET, env.JWT_SECRET_OLD];
     const candidates = [...new Set(preferred.map(x => String(x || "")).filter(x => x.length >= 32))];
     let lastError = null;
     for (const secret of candidates) {
