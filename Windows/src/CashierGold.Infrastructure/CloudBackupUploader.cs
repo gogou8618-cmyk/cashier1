@@ -1,85 +1,71 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
-using CG.Web.MegaApiClient;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace CashierGold.Infrastructure;
 
 /// <summary>
-/// MEGA backup provider for the isolated Cashier Gold test build.
-/// Credentials and the AES key are supplied through Windows environment variables;
-/// no credentials are embedded in the source or executable.
+/// Encrypted Windows backup transport to the company's Cloudflare Worker/R2 bucket.
+/// The local ZIP is encrypted before it leaves this device; the Worker stores opaque bytes
+/// and enforces company/branch isolation and two-copy retention.
 /// </summary>
 internal static class CloudBackupUploader
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private static readonly string PendingPath = Path.Combine(AppDataPaths.Root, "backup-cloud-pending.txt");
     private static string Root => AppDataPaths.Root;
-    private static string LastSuccessPath => Path.Combine(Root, "mega-last-upload.txt");
+    private static string LastSuccessPath => Path.Combine(Root, "r2-last-upload.txt");
     private static DateTime _lastUploadUtc = LoadLastUploadUtc();
     private static readonly Timer RetryTimer = new(_ => _ = RetryPendingAsync(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     private static string LogPath => Path.Combine(Root, "backup-activity.log");
-    private const string RemoteFolderName = "CashierGold-Backups";
-    private const string BackupPrefix = "CashierGold_";
 
-    private static string ProfileTag
+    private static SyncSettings Settings => AppSettingsStore.Load();
+
+    public static bool IsConfigured
     {
         get
         {
-            var raw = Environment.GetEnvironmentVariable("CASHIERGOLD_PROFILE");
-            if (string.IsNullOrWhiteSpace(raw)) raw = "MAIN";
-            var safe = new string(raw.Trim().Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_').ToArray());
-            return string.IsNullOrWhiteSpace(safe) ? "MAIN" : safe;
-        }
-    }
-
-    /// <summary>
-    /// كود الشركة (من صفحة الإعدادات) يُضاف لاسم ملف النسخة الاحتياطية لتمييز بيانات كل محل/عميل
-    /// عن غيره عند استخدام نفس حساب MEGA لأكثر من عميل. فارغ إذا لم يُدخل العميل كود شركة.
-    /// </summary>
-    private static string ShopTag
-    {
-        get
-        {
-            try
-            {
-                var raw = AppSettingsStore.Load().CompanyCode;
-                if (string.IsNullOrWhiteSpace(raw)) return "";
-                var safe = new string(raw.Trim().Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_').ToArray());
-                return string.IsNullOrWhiteSpace(safe) ? "" : safe + "_";
-            }
-            catch { return ""; }
+            var settings = Settings;
+            return !string.IsNullOrWhiteSpace(settings.ServerUrl)
+                && !string.IsNullOrWhiteSpace(settings.SyncKey)
+                && !string.IsNullOrWhiteSpace(GetSetting("CASHIERGOLD_BACKUP_KEY"));
         }
     }
 
     public static void RequestThrottledUpload(string archivePath)
     {
-        var preferences = BackupPreferences.Load();
-        if (!preferences.UploadOnChange || !File.Exists(archivePath)) return;
-        try { Directory.CreateDirectory(Root); File.WriteAllText(PendingPath, archivePath, Encoding.UTF8); } catch { }
+        if (!BackupPreferences.Load().UploadOnChange || !File.Exists(archivePath)) return;
+        try { Directory.CreateDirectory(Root); File.WriteAllText(PendingPath, archivePath, Encoding.UTF8); }
+        catch (Exception ex) { Log("تعذر وضع نسخة R2 في قائمة الانتظار: " + ex.Message); return; }
         _ = RetryPendingAsync();
     }
 
     public static void RequestImmediateUpload(string archivePath)
     {
         if (!BackupPreferences.Load().CloudAuto || !File.Exists(archivePath)) return;
-        try { Directory.CreateDirectory(Root); File.WriteAllText(PendingPath, archivePath, Encoding.UTF8); } catch { }
+        try { Directory.CreateDirectory(Root); File.WriteAllText(PendingPath, archivePath, Encoding.UTF8); }
+        catch (Exception ex) { Log("تعذر وضع نسخة R2 في قائمة الانتظار: " + ex.Message); return; }
         _ = Task.Run(async () =>
         {
-            if (!IsConfigured) { Log("MEGA backup pending: configuration missing"); return; }
+            if (!IsConfigured) { Log("نسخة R2 معلقة: إعداد الخادم أو مفتاح التشفير غير مكتمل"); return; }
             if (!await Gate.WaitAsync(0)) return;
             try
             {
                 await UploadAsync(archivePath, CancellationToken.None);
                 RecordSuccessfulUpload();
                 TryClearPending(archivePath);
-                Log("Immediate MEGA backup upload succeeded");
+                Log("تم رفع النسخة المشفرة والتحقق من R2");
             }
-            catch (Exception ex) { Log("Immediate MEGA backup upload failed; queued for retry: " + ex.Message); }
+            catch (Exception ex) { Log("فشل رفع R2؛ النسخة المحلية محفوظة وستتم إعادة المحاولة: " + ex.Message); }
             finally { Gate.Release(); }
         });
     }
@@ -88,87 +74,161 @@ internal static class CloudBackupUploader
     {
         try
         {
-            if (!BackupPreferences.Load().CloudAuto || !IsConfigured || !File.Exists(PendingPath)) return;
+            var preferences = BackupPreferences.Load();
+            if (!preferences.CloudAuto || !IsConfigured || !File.Exists(PendingPath)) return;
             var path = File.ReadAllText(PendingPath, Encoding.UTF8).Trim();
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-            if (DateTime.UtcNow - _lastUploadUtc < BackupPreferences.Load().CloudInterval) return;
+            if (DateTime.UtcNow - _lastUploadUtc < preferences.CloudInterval) return;
             if (!await Gate.WaitAsync(0)) return;
             try
             {
                 await UploadAsync(path, CancellationToken.None);
                 RecordSuccessfulUpload();
                 TryClearPending(path);
-                Log("Queued MEGA backup upload succeeded");
+                Log("نجح رفع النسخة المعلقة إلى Cloudflare R2");
             }
-            catch (Exception ex) { Log("Queued MEGA backup upload failed; will retry: " + ex.Message); }
+            catch (Exception ex) { Log("فشل رفع النسخة المعلقة إلى R2؛ ستتم إعادة المحاولة: " + ex.Message); }
             finally { Gate.Release(); }
         }
-        catch { /* retry loop must never crash the app */ }
+        catch { /* retry loop must never crash the cashier */ }
     }
 
     public static async Task UploadNowAsync(string archivePath, CancellationToken cancellationToken = default)
     {
         if (!File.Exists(archivePath)) throw new FileNotFoundException("Local backup archive was not found.", archivePath);
-        // Keep the request queued even if configuration/network is currently unavailable.
-        try { Directory.CreateDirectory(Root); File.WriteAllText(PendingPath, archivePath, Encoding.UTF8); } catch { }
-        if (!IsConfigured) throw new InvalidOperationException("MEGA backup is not configured. Set CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD, and CASHIERGOLD_BACKUP_KEY.");
+        try { Directory.CreateDirectory(Root); File.WriteAllText(PendingPath, archivePath, Encoding.UTF8); }
+        catch (Exception ex) { throw new IOException("تعذر حفظ طلب الرفع لإعادة المحاولة.", ex); }
+        if (!IsConfigured) throw new InvalidOperationException("يلزم ضبط رابط Worker ومفتاح المزامنة وCASHIERGOLD_BACKUP_KEY قبل استخدام R2.");
         await Gate.WaitAsync(cancellationToken);
         try
         {
             await UploadAsync(archivePath, cancellationToken);
             RecordSuccessfulUpload();
             TryClearPending(archivePath);
-            Log("MEGA cloud backup upload and remote verification succeeded");
+            Log("تم رفع النسخة المشفرة إلى Cloudflare R2 بنجاح");
         }
-        catch (Exception ex) { Log("MEGA cloud backup upload failed; local backup retained: " + ex.Message); throw; }
+        catch (Exception ex)
+        {
+            Log("فشل رفع R2؛ النسخة المحلية لم تُحذف: " + ex.Message);
+            throw;
+        }
         finally { Gate.Release(); }
     }
 
     public static async Task<string> DownloadLatestAsync(CancellationToken cancellationToken = default)
     {
-        if (!IsConfigured) throw new InvalidOperationException("MEGA backup is not configured.");
-        var output = Path.Combine(AppDataPaths.Root, "Backups", "CashierGold_MEGA_Latest.zip");
-        var encryptedPath = output + ".cgba.tmp";
-        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-        var key = GetKey();
+        if (!IsConfigured) throw new InvalidOperationException("يلزم ضبط رابط Worker ومفتاح المزامنة وCASHIERGOLD_BACKUP_KEY قبل تنزيل نسخة R2.");
+        await Gate.WaitAsync(cancellationToken);
         try
         {
-            var client = await CreateClientAsync(cancellationToken);
+            var settings = Settings;
+            using var latestRequest = CreateRequest(HttpMethod.Get, "/api/backup/latest", settings);
+            using var latestResponse = await Http.SendAsync(latestRequest, cancellationToken);
+            var latestBody = await latestResponse.Content.ReadAsStringAsync(cancellationToken);
+            if (!latestResponse.IsSuccessStatusCode)
+                throw new InvalidOperationException(ReadServerError(latestBody, "لا توجد نسخة R2 متاحة لهذا الفرع."));
+            using var latestDoc = JsonDocument.Parse(latestBody);
+            var id = latestDoc.RootElement.TryGetProperty("id", out var idNode) ? idNode.GetString() : null;
+            if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException("استجابة R2 لا تحتوي على معرف النسخة.");
+
+            using var downloadRequest = CreateRequest(HttpMethod.Get, "/api/backup/download/" + Uri.EscapeDataString(id), settings);
+            using var downloadResponse = await Http.SendAsync(downloadRequest, cancellationToken);
+            if (!downloadResponse.IsSuccessStatusCode)
+            {
+                var errorBody = await downloadResponse.Content.ReadAsStringAsync(cancellationToken);
+                throw new InvalidOperationException(ReadServerError(errorBody, "تعذر تنزيل النسخة من R2."));
+            }
+
+            var encrypted = await downloadResponse.Content.ReadAsByteArrayAsync(cancellationToken);
+            var key = GetKey();
+            byte[] plain;
+            try { plain = DecryptPayload(encrypted, key); }
+            finally { CryptographicOperations.ZeroMemory(key); }
+
+            var output = Path.Combine(Root, "Backups", "CashierGold_R2_Latest.zip");
+            var temp = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
             try
             {
-                var folder = await GetOrCreateFolderAsync(client, cancellationToken);
-                var candidates = (await client.GetNodesAsync(folder))
-                    .Where(n => n.Type == NodeType.File && n.Name.StartsWith(GetBackupPrefix(), StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-                if (candidates.Count == 0) throw new FileNotFoundException("No MEGA backup was found for this test profile.");
-                await client.DownloadFileAsync(candidates[0], encryptedPath, null, cancellationToken);
-                var encrypted = await File.ReadAllBytesAsync(encryptedPath, cancellationToken);
-                var plain = DecryptPayload(encrypted, key);
-                var tempZip = output + ".tmp";
-                try
-                {
-                    await File.WriteAllBytesAsync(tempZip, plain, cancellationToken);
-                    using (var archive = System.IO.Compression.ZipFile.OpenRead(tempZip))
-                        if (archive.GetEntry("cashier.db") is null) throw new InvalidDataException("Decrypted MEGA archive is not a Cashier Gold backup.");
-                    File.Move(tempZip, output, true);
-                }
-                finally { CryptographicOperations.ZeroMemory(plain); try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { } }
-                Log("Latest MEGA backup downloaded, decrypted, and archive-validated");
-                return output;
+                await File.WriteAllBytesAsync(temp, plain, cancellationToken);
+                using (var archive = ZipFile.OpenRead(temp))
+                    if (archive.GetEntry("cashier.db") is null)
+                        throw new InvalidDataException("الملف الذي تم فك تشفيره ليس نسخة Cashier Gold صالحة.");
+                var counts = BackupContent.CountsFromZip(temp);
+                if (!counts.HasBusinessData)
+                    throw new InvalidDataException("نسخة R2 لا تحتوي على بيانات محل فعلية؛ لم يتم اعتمادها للاستعادة.");
+                File.Move(temp, output, true);
             }
-            finally { await SafeLogoutAsync(client); }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
+            Log("تم تنزيل نسخة R2 وفك تشفيرها والتحقق من ملف SQLite");
+            return output;
         }
+        finally { Gate.Release(); }
+    }
+
+    private static async Task UploadAsync(string archivePath, CancellationToken cancellationToken)
+    {
+        var counts = BackupContent.CountsFromZip(archivePath);
+        if (!counts.HasBusinessData)
+            throw new InvalidDataException("تم منع رفع نسخة فارغة حتى لا تستبدل النسخ السحابية السليمة.");
+        var key = GetKey();
+        var plain = await File.ReadAllBytesAsync(archivePath, cancellationToken);
+        byte[] encrypted;
+        try { encrypted = EncryptPayload(plain, key); }
         finally
         {
             CryptographicOperations.ZeroMemory(key);
-            try { if (File.Exists(encryptedPath)) File.Delete(encryptedPath); } catch { }
+            CryptographicOperations.ZeroMemory(plain);
         }
+
+        try
+        {
+            var settings = Settings;
+            using var request = CreateRequest(HttpMethod.Post, "/api/backup/upload", settings);
+            request.Headers.TryAddWithoutValidation("X-CashierGold-Backup-Has-Data", "true");
+            request.Headers.TryAddWithoutValidation("X-CashierGold-Backup-Label", Path.GetFileName(archivePath));
+            request.Content = new ByteArrayContent(encrypted);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using var response = await Http.SendAsync(request, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException(ReadServerError(body, "رفض خادم Cashier Gold رفع النسخة إلى R2."));
+            using var result = JsonDocument.Parse(body);
+            if (!result.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
+                throw new InvalidDataException("لم يؤكد الخادم حفظ النسخة في R2.");
+        }
+        finally { CryptographicOperations.ZeroMemory(encrypted); }
     }
 
-    // Read process variables first, then the current Windows user's persistent environment.
-    // This covers launches from an already-running Explorer/shell that has not refreshed its
-    // inherited environment after the user-level variables were configured.
+    private static HttpRequestMessage CreateRequest(HttpMethod method, string path, SyncSettings settings)
+    {
+        var server = (settings.ServerUrl ?? string.Empty).Trim().TrimEnd('/');
+        if (!Uri.TryCreate(server, UriKind.Absolute, out var baseUri) ||
+            (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp))
+            throw new InvalidOperationException("رابط Worker غير مضبوط أو غير صالح.");
+        var request = new HttpRequestMessage(method, server + path);
+        request.Headers.TryAddWithoutValidation("X-CashierGold-Key", (settings.SyncKey ?? string.Empty).Trim());
+        request.Headers.TryAddWithoutValidation("X-CashierGold-Company", string.IsNullOrWhiteSpace(settings.CompanyCode) ? "MAIN" : settings.CompanyCode.Trim().ToUpperInvariant());
+        request.Headers.TryAddWithoutValidation("X-CashierGold-Branch", string.IsNullOrWhiteSpace(settings.BranchCode) ? "MAIN" : settings.BranchCode.Trim().ToUpperInvariant());
+        return request;
+    }
+
+    private static string ReadServerError(string body, string fallback)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String)
+                return error.GetString() ?? fallback;
+        }
+        catch { }
+        return fallback;
+    }
+
     private static string? GetSetting(string name)
     {
         var value = Environment.GetEnvironmentVariable(name);
@@ -178,108 +238,20 @@ internal static class CloudBackupUploader
             value = Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User);
             if (!string.IsNullOrWhiteSpace(value)) return value;
         }
-        catch { /* User environment lookup can be unavailable in restricted contexts. */ }
+        catch { }
         return null;
     }
-
-    public static bool IsConfigured =>
-        !string.IsNullOrWhiteSpace(GetSetting("CASHIERGOLD_MEGA_EMAIL")) &&
-        !string.IsNullOrWhiteSpace(GetSetting("CASHIERGOLD_MEGA_PASSWORD")) &&
-        !string.IsNullOrWhiteSpace(GetSetting("CASHIERGOLD_BACKUP_KEY"));
-
-    private static async Task UploadAsync(string archivePath, CancellationToken ct)
-    {
-        // An empty database must never cause older (possibly good) cloud backups to be deleted.
-        bool safeToPrune;
-        try { safeToPrune = BackupContent.CountsFromZip(archivePath).HasBusinessData; }
-        catch { safeToPrune = false; }
-        if (!safeToPrune) Log("Backup has no products/invoices (or could not be read): uploading it, but older MEGA backups will NOT be deleted");
-        var key = GetKey();
-        var plain = await File.ReadAllBytesAsync(archivePath, ct);
-        var payload = EncryptPayload(plain, key);
-        CryptographicOperations.ZeroMemory(key);
-        CryptographicOperations.ZeroMemory(plain);
-        // MegaApiClient uploads using the local file name. Keep the local staging file's
-        // extension and name identical to the intended remote object so list/restore/retention
-        // (which intentionally accept only *.cgba) can find the verified upload.
-        var tempEncrypted = Path.Combine(Root, "Backups", $"{GetBackupPrefix()}{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.cgba");
-        Directory.CreateDirectory(Path.GetDirectoryName(tempEncrypted)!);
-        var remoteName = Path.GetFileName(tempEncrypted);
-        try
-        {
-            await File.WriteAllBytesAsync(tempEncrypted, payload, ct);
-            CryptographicOperations.ZeroMemory(payload);
-            var client = await CreateClientAsync(ct);
-            try
-            {
-                var folder = await GetOrCreateFolderAsync(client, ct);
-                await client.UploadFileAsync(tempEncrypted, folder, null, ct);
-                // Verify by downloading the uploaded object and comparing its SHA-256 before pruning old copies.
-                var downloadedCheck = tempEncrypted + ".verify";
-                try
-                {
-                    var refreshed = (await client.GetNodesAsync(folder)).FirstOrDefault(n => n.Type == NodeType.File && n.Name == remoteName);
-                    if (refreshed is null || refreshed.Size != new FileInfo(tempEncrypted).Length)
-                        throw new InvalidDataException("MEGA upload verification failed: remote file or size does not match.");
-                    await client.DownloadFileAsync(refreshed, downloadedCheck, null, ct);
-                    var localHash = await HashFileAsync(tempEncrypted, ct);
-                    var remoteHash = await HashFileAsync(downloadedCheck, ct);
-                    if (!CryptographicOperations.FixedTimeEquals(localHash, remoteHash))
-                        throw new InvalidDataException("MEGA upload verification failed: downloaded content hash does not match.");
-                    if (safeToPrune) await KeepLatestTwoAsync(client, folder, remoteName, ct);
-                }
-                finally { try { if (File.Exists(downloadedCheck)) File.Delete(downloadedCheck); } catch { } }
-            }
-            finally { await SafeLogoutAsync(client); }
-        }
-        finally
-        {
-            try { if (File.Exists(tempEncrypted)) File.Delete(tempEncrypted); } catch { }
-            CryptographicOperations.ZeroMemory(payload);
-        }
-    }
-
-    private static async Task KeepLatestTwoAsync(MegaApiClient client, INode folder, string justUploadedName, CancellationToken ct)
-    {
-        var backups = (await client.GetNodesAsync(folder))
-            .Where(n => n.Type == NodeType.File && n.Name.StartsWith(GetBackupPrefix(), StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (!backups.Any(n => n.Name == justUploadedName)) throw new InvalidDataException("New MEGA backup was not present after upload verification; older backups were retained.");
-        foreach (var old in backups.Skip(2))
-        {
-            ct.ThrowIfCancellationRequested();
-            await client.DeleteAsync(old, true);
-        }
-    }
-
-    private static async Task<MegaApiClient> CreateClientAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        var client = new MegaApiClient();
-        await client.LoginAsync(GetSetting("CASHIERGOLD_MEGA_EMAIL")!.Trim(), GetSetting("CASHIERGOLD_MEGA_PASSWORD")!);
-        return client;
-    }
-
-    private static async Task<INode> GetOrCreateFolderAsync(MegaApiClient client, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        var nodes = await client.GetNodesAsync();
-        var root = nodes.FirstOrDefault(n => n.Type == NodeType.Root) ?? throw new InvalidOperationException("MEGA root folder was not found.");
-        var children = await client.GetNodesAsync(root);
-        var folder = children.FirstOrDefault(n => n.Type == NodeType.Directory && n.Name == RemoteFolderName);
-        if (folder is not null) return folder;
-        return await client.CreateFolderAsync(RemoteFolderName, root);
-    }
-
-    private static string GetBackupPrefix() => BackupPrefix + ShopTag + ProfileTag + "_";
 
     private static byte[] GetKey()
     {
         var encoded = GetSetting("CASHIERGOLD_BACKUP_KEY");
         if (string.IsNullOrWhiteSpace(encoded)) throw new InvalidOperationException("CASHIERGOLD_BACKUP_KEY is missing.");
         var key = Convert.FromBase64String(encoded);
-        if (key.Length != 32) { CryptographicOperations.ZeroMemory(key); throw new InvalidOperationException("CASHIERGOLD_BACKUP_KEY must decode to exactly 32 bytes."); }
+        if (key.Length != 32)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw new InvalidOperationException("CASHIERGOLD_BACKUP_KEY must decode to exactly 32 bytes.");
+        }
         return key;
     }
 
@@ -291,37 +263,37 @@ internal static class CloudBackupUploader
         using (var aes = new AesGcm(key, tag.Length)) aes.Encrypt(nonce, plain, cipher, tag);
         var payload = new byte[4 + nonce.Length + tag.Length + cipher.Length];
         Encoding.ASCII.GetBytes("CGBA").CopyTo(payload, 0);
-        nonce.CopyTo(payload, 4); tag.CopyTo(payload, 16); cipher.CopyTo(payload, 32);
+        nonce.CopyTo(payload, 4);
+        tag.CopyTo(payload, 16);
+        cipher.CopyTo(payload, 32);
         CryptographicOperations.ZeroMemory(cipher);
         return payload;
     }
 
     private static byte[] DecryptPayload(byte[] payload, byte[] key)
     {
-        if (payload.Length < 32 || Encoding.ASCII.GetString(payload, 0, 4) != "CGBA") throw new InvalidDataException("Invalid encrypted MEGA backup format.");
+        if (payload.Length < 32 || Encoding.ASCII.GetString(payload, 0, 4) != "CGBA")
+            throw new InvalidDataException("Invalid encrypted R2 backup format.");
         var plain = new byte[payload.Length - 32];
-        try { using var aes = new AesGcm(key, 16); aes.Decrypt(payload.AsSpan(4, 12), payload.AsSpan(32), payload.AsSpan(16, 16), plain); return plain; }
-        catch { CryptographicOperations.ZeroMemory(plain); throw; }
-    }
-
-    private static async Task<byte[]> HashFileAsync(string path, CancellationToken ct)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-        using var sha = SHA256.Create();
-        return await sha.ComputeHashAsync(stream, ct);
-    }
-
-    private static async Task SafeLogoutAsync(MegaApiClient client)
-    {
-        try { if (client.IsLoggedIn) await client.LogoutAsync(); } catch { }
+        try
+        {
+            using var aes = new AesGcm(key, 16);
+            aes.Decrypt(payload.AsSpan(4, 12), payload.AsSpan(32), payload.AsSpan(16, 16), plain);
+            return plain;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(plain);
+            throw;
+        }
     }
 
     private static DateTime LoadLastUploadUtc()
     {
         try
         {
-            if (File.Exists(LastSuccessPath) && DateTime.TryParse(File.ReadAllText(LastSuccessPath).Trim(), out var localTime))
-                return localTime.ToUniversalTime();
+            if (File.Exists(LastSuccessPath) && DateTime.TryParse(File.ReadAllText(LastSuccessPath).Trim(), out var stamp))
+                return stamp.ToUniversalTime();
         }
         catch { }
         return DateTime.MinValue;
@@ -333,14 +305,19 @@ internal static class CloudBackupUploader
         try
         {
             Directory.CreateDirectory(Root);
-            File.WriteAllText(LastSuccessPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), Encoding.UTF8);
+            File.WriteAllText(LastSuccessPath, DateTime.UtcNow.ToString("O"), Encoding.UTF8);
         }
         catch { }
     }
 
     private static void TryClearPending(string path)
     {
-        try { if (File.Exists(PendingPath) && string.Equals(File.ReadAllText(PendingPath).Trim(), path, StringComparison.OrdinalIgnoreCase)) File.Delete(PendingPath); } catch { }
+        try
+        {
+            if (File.Exists(PendingPath) && string.Equals(File.ReadAllText(PendingPath).Trim(), path, StringComparison.OrdinalIgnoreCase))
+                File.Delete(PendingPath);
+        }
+        catch { }
     }
 
     private static void Log(string message)
@@ -348,13 +325,13 @@ internal static class CloudBackupUploader
         try
         {
             Directory.CreateDirectory(Root);
-            var status = message.Contains("failed", StringComparison.OrdinalIgnoreCase) || message.Contains("failure", StringComparison.OrdinalIgnoreCase)
+            var status = message.Contains("فشل", StringComparison.OrdinalIgnoreCase) || message.Contains("failed", StringComparison.OrdinalIgnoreCase)
                 ? "فشل"
-                : message.Contains("succeeded", StringComparison.OrdinalIgnoreCase) || message.Contains("success", StringComparison.OrdinalIgnoreCase)
+                : message.Contains("نجح", StringComparison.OrdinalIgnoreCase) || message.Contains("success", StringComparison.OrdinalIgnoreCase)
                     ? "نجاح" : "معلومات";
             var user = Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "النظام";
             var details = message.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
-            File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tنسخ سحابي إلى MEGA\t{status}\t{user}\t{details}{Environment.NewLine}", Encoding.UTF8);
+            File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tنسخ سحابي إلى Cloudflare R2\t{status}\t{user}\t{details}{Environment.NewLine}", Encoding.UTF8);
         }
         catch { }
     }
