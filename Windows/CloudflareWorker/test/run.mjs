@@ -262,6 +262,9 @@ const mgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopm
 ok(mgrLogin.s === 200 && mgrLogin.j.role === "Manager" && mgrLogin.j.branchCode === "BR1", "دخول Manager يعيد الدور والفرع المعيّن");
 const mgrWhoami = await (await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env)).json();
 ok(mgrWhoami.role === "manager" && mgrWhoami.userRole === "manager" && mgrWhoami.branchCode === "BR1", "/api/whoami يعيد الدور الفعلي والفرع المعيّن");
+const mgrStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env);
+const mgrStatusJson = await mgrStatusResponse.json();
+ok(mgrStatusResponse.status === 200 && mgrStatusJson.branches.length === 1 && !Object.prototype.hasOwnProperty.call(mgrStatusJson, "usage"), "مدير الفرع لا يرى إحصائيات الاستخدام أو إجمالي أحداث الشركة");
 await call("PATCH", "/api/admin/branches/BR1", "owner-secret", { active: false });
 const inactiveStaffPull = await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=BR1", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env);
 ok(inactiveStaffPull.status === 403, "رفض sync pull لموظف فرعه موقوف حتى مع توكن صالح");

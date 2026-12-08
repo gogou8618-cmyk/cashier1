@@ -1245,6 +1245,23 @@ async function handleAdmin(req, url, env, auth) {
         invoiceCount: Number(brSales?.invoiceCount || 0)
       });
     }
+    // Managers are restricted to one branch. Do not return company-wide usage or event totals.
+    if (restricted) {
+      const lastBranchSync = list.map(b => b.last_sync_ok).filter(Boolean).sort().pop() || null;
+      return {
+        status: 200,
+        body: {
+          service: "ok",
+          time: now(),
+          companyCode: auth.companyCode,
+          companyName: comp?.name || auth.companyCode,
+          branches: list,
+          connected: list.filter(b => b.online).length,
+          disconnected: list.filter(b => !b.online).length,
+          lastGeneralSync: lastBranchSync
+        }
+      };
+    }
     const u = await env.DB.prepare("SELECT requests,bytes_in,bytes_out,errors FROM usage_daily_by_company WHERE company_code=? AND day=?").bind(auth.companyCode, today).first() || { requests: 0, bytes_in: 0, bytes_out: 0, errors: 0 };
     const um = await env.DB.prepare("SELECT COALESCE(SUM(requests),0) r,COALESCE(SUM(bytes_in),0) i,COALESCE(SUM(bytes_out),0) o FROM usage_daily_by_company WHERE company_code=? AND day LIKE ?").bind(auth.companyCode, month + "%").first();
     const tot = await env.DB.prepare("SELECT COUNT(*) c FROM events WHERE company=?").bind(auth.companyCode).first();
