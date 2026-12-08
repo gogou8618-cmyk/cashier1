@@ -151,6 +151,7 @@ export interface BackupSnapshotPayload {
   branches: unknown[];
   users?: unknown[];
   productPrices?: unknown[];
+  priceChanges: unknown[];
   eventsCount: number;
   events: unknown[];
 }

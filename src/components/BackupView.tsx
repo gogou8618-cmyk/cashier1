@@ -251,7 +251,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
       const saved = await loadLatestLocalBackupSnapshot();
       if (!saved) throw new Error(tr(english, 'لا توجد نسخة محلية تلقائية محفوظة', 'No automatic local snapshot is available'));
       const parsed = JSON.parse(saved.payload) as BackupSnapshotPayload;
-      if (parsed.app !== 'Cashier Gold' || !Array.isArray(parsed.events) || !Array.isArray(parsed.branches) || parsed.companyCode !== session.companyCode) {
+      if (parsed.app !== 'Cashier Gold' || !Array.isArray(parsed.events) || !Array.isArray(parsed.branches) || !Array.isArray(parsed.priceChanges) || parsed.companyCode !== session.companyCode) {
         throw new Error(tr(english, 'النسخة المحلية غير صالحة أو تخص شركة أخرى', 'Local snapshot is invalid or belongs to another company'));
       }
       const summaryText = tr(
@@ -273,7 +273,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     try {
       const txt = await file.text();
       const parsed = JSON.parse(txt) as BackupSnapshotPayload;
-      if (parsed.app !== 'Cashier Gold' || !Array.isArray(parsed.events) || !Array.isArray(parsed.branches)) {
+      if (parsed.app !== 'Cashier Gold' || !Array.isArray(parsed.events) || !Array.isArray(parsed.branches) || !Array.isArray(parsed.priceChanges)) {
         throw new Error('Invalid snapshot structure');
       }
       const branchesCount = parsed.branches.length;

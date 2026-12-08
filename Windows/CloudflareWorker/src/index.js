@@ -1004,7 +1004,7 @@ async function buildCompanyBackupSnapshot(env, companyCode) {
   }
   return {
     app: "Cashier Gold",
-    schemaVersion: 2,
+    schemaVersion: 3,
     exportedAt: now(),
     companyCode,
     companyName: company?.name || companyCode,
@@ -1581,14 +1581,10 @@ async function handleAdmin(req, url, env, auth) {
       return { status: 400, body: { error: "الملف لا يحتوي على بيانات الفروع والأحداث" } };
     }
 
-    // Older snapshots omit price approval metadata. Refuse an unsafe restore when
-    // either the snapshot contains held Product events or the current company has approvals.
+    // A complete restore must include the price approval queue. Older snapshots cannot
+    // safely restore pending product approvals or reconnect them to their event rows.
     if (!Array.isArray(snapshot.priceChanges)) {
-      const currentChanges = await env.DB.prepare("SELECT COUNT(*) c FROM price_changes WHERE company_code=?").bind(auth.companyCode).first();
-      const snapshotHasHeldProducts = snapshot.events.some(ev => String(ev?.entity_type || ev?.entityType || "").toLowerCase() === "product" && Number(ev?.held || 0) === 1);
-      if (Number(currentChanges?.c || 0) > 0 || snapshotHasHeldProducts) {
-        return { status: 409, body: { error: "هذه نسخة قديمة لا تحتوي على سجل طلبات اعتماد الأسعار؛ تم إيقاف الاستعادة لحماية الطلبات المعلقة. أنشئ نسخة حديثة أولاً." } };
-      }
+      return { status: 409, body: { error: "هذه نسخة قديمة لا تحتوي على سجل طلبات اعتماد الأسعار؛ تم إيقاف الاستعادة لحماية البيانات. أنشئ نسخة حديثة أولاً." } };
     }
 
     // Create mandatory safety backup before applying restore
