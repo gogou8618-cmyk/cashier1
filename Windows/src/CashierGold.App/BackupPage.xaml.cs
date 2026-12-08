@@ -359,17 +359,25 @@ public partial class BackupPage : Page
                 using (var output = new FileStream(settingsTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) input.CopyTo(output);
                 // النسخة الاحتياطية محلية غير مشفّرة، فمفتاح المزامنة SyncKey محذوف منها عمدًا؛
                 // نحافظ على مفتاح هذا الجهاز الحالي بدل استبداله بقيمة فارغة من النسخة.
+                var settingsReady = false;
                 try
                 {
                     var currentKey = (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsPath)) as System.Text.Json.Nodes.JsonObject)?["SyncKey"]?.GetValue<string>();
+                    var restoredSettings = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsTemp));
+                    if (restoredSettings is not System.Text.Json.Nodes.JsonObject restoredObject)
+                        throw new InvalidDataException("Backup settings JSON is invalid.");
                     if (!string.IsNullOrWhiteSpace(currentKey))
-                    {
-                        var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsTemp));
-                        if (node != null) { node["SyncKey"] = currentKey; File.WriteAllText(settingsTemp, node.ToJsonString()); }
-                    }
+                        restoredObject["SyncKey"] = currentKey;
+                    File.WriteAllText(settingsTemp, restoredObject.ToJsonString());
+                    settingsReady = true;
                 }
-                catch { /* لو فشل الدمج، تُستعاد الإعدادات كما هي ويُعاد ضبط مفتاح المزامنة يدويًا */ }
-                File.Move(settingsTemp, settingsPath, true);
+                catch
+                {
+                    // A failed settings merge must never replace the current file with a
+                    // redacted/empty key. The database safety copy remains available.
+                }
+                if (settingsReady) File.Move(settingsTemp, settingsPath, true);
+                else { try { if (File.Exists(settingsTemp)) File.Delete(settingsTemp); } catch { } }
             }
             try { BackupExtras.RestoreFrom(archive, dataDir); } catch { /* الملفات الإضافية لا تُفشل الاستعادة */ }
             // Prove the restore worked: the live database must now hold exactly what the backup held.
