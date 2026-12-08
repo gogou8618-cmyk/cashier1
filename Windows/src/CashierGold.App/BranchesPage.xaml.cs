@@ -179,7 +179,7 @@ public partial class BranchesPage : Page
             var (ok, msg, role) = await CentralClient.TestAsync(cfg);
             _role = role; _online = ok;
             SaveBtn.IsEnabled = Session.IsAdmin;
-            AddBranchBtn.IsEnabled = OwnerCanManage;
+            AddBranchBtn.IsEnabled = AdminCanAddBranch;
             if (OwnerCanManage) BranchNote.Text = "";
             else if (Session.IsOwner) BranchNote.Text = T("إدارة الفروع تحتاج اتصالًا بمفتاح مالك الشركة.");
             SetBadge(ok, ok ? "متصل" : "غير متصل");
