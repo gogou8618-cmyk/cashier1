@@ -388,7 +388,14 @@ async function handlePush(req, env, auth) {
   for (const e of list.slice(0, 500)) {
     const eventId = e.eventId ?? e.EventId, branch = e.branchCode ?? e.BranchCode, type = e.entityType ?? e.EntityType,
       op = e.operation ?? e.Operation, payload = e.payload ?? e.Payload ?? "", device = e.deviceId ?? e.DeviceId, company = e.companyCode ?? e.CompanyCode, created = e.createdAt ?? e.CreatedAt;
-    if (!eventId || !branch || !type || !op) { rejected.push({ eventId, reason: "حقول ناقصة" }); continue; }
+    const rawEventId = String(eventId || "").trim();
+    if (!rawEventId || rawEventId.length > 200 || !branch || !type || !op) { rejected.push({ eventId, reason: "حقول ناقصة أو رقم عملية غير صالح" }); continue; }
+    // event_id is globally unique in the legacy D1 schema. Namespace new IDs on the server
+    // so two companies cannot suppress one another by reusing a client-supplied event ID.
+    const companyPrefix = auth.companyCode + ":";
+    const storedEventId = rawEventId.toUpperCase().startsWith(companyPrefix.toUpperCase())
+      ? rawEventId
+      : companyPrefix + rawEventId;
     if (auth.viaUserToken) {
       const eventType = String(type).trim();
       const eventOperation = String(op).trim();
@@ -422,8 +429,10 @@ async function handlePush(req, env, auth) {
       await log(env, upperBranch, "push", type, 1, "blocked", `رفض فرع غير مسجل ${branch}`, auth.companyCode);
       continue;
     }
-    if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=?").bind(eventId).first()) {
-      accepted.push(eventId);
+    const duplicateEvent = await env.DB.prepare("SELECT event_id FROM events WHERE company=? AND (event_id=? OR event_id=?) LIMIT 1")
+      .bind(auth.companyCode, storedEventId, rawEventId).first();
+    if (duplicateEvent) {
+      accepted.push(rawEventId);
       continue;
     }
 
@@ -453,18 +462,18 @@ async function handlePush(req, env, auth) {
       }
     }
     const ins = await env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,?)")
-      .bind(eventId, auth.companyCode, upperBranch, device ?? null, type, op, payloadToStore, created ?? null, now(), held).run();
+      .bind(storedEventId, auth.companyCode, upperBranch, device ?? null, type, op, payloadToStore, created ?? null, now(), held).run();
     const fresh = (ins.meta?.changes ?? 0) > 0;
     if (fresh && priceChange) {
-      const row = await env.DB.prepare("SELECT id FROM events WHERE event_id=?").bind(eventId).first();
+      const row = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(storedEventId, auth.companyCode).first();
       await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES(?,?,?,?,?,?,'pending',?,?)").bind(auth.companyCode, priceChange.barcode, priceChange.name ?? null, priceChange.old, priceChange.nu, upperBranch, row.id, now()).run();
     }
     if (fresh && priceChange && priceChange.old != null) {
       await env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)")
-        .bind(auth.companyCode + ":CENTRAL:revert:" + eventId, auth.companyCode, "CENTRAL", "central", "Product", "Upsert", payloadToStore, now(), now()).run();
+        .bind(auth.companyCode + ":CENTRAL:revert:" + storedEventId, auth.companyCode, "CENTRAL", "central", "Product", "Upsert", payloadToStore, now(), now()).run();
     }
     if (fresh && held === 2) await log(env, upperBranch, "push", type, 1, "blocked", note, auth.companyCode);
-    accepted.push(eventId);
+    accepted.push(rawEventId);
   }
   const bc = auth.role === "branch" ? auth.code : (list[0]?.branchCode ?? list[0]?.BranchCode);
   await log(env, bc, "push", null, accepted.length, rejected.length ? "partial" : "ok", rejected.length ? JSON.stringify(rejected).slice(0, 400) : null, auth.companyCode);
