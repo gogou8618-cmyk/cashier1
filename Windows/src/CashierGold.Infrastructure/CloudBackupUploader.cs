@@ -58,7 +58,9 @@ internal static class CloudBackupUploader
         _ = Task.Run(async () =>
         {
             if (!IsConfigured) { Log("نسخة R2 معلقة: إعداد الخادم أو مفتاح التشفير غير مكتمل"); return; }
-            if (!await Gate.WaitAsync(0)) return;
+            // Shift open/close uploads are mandatory checkpoints: wait for an in-flight
+            // scheduled upload instead of silently deferring this checkpoint by 15 minutes.
+            await Gate.WaitAsync();
             try
             {
                 await UploadAsync(archivePath, CancellationToken.None);
