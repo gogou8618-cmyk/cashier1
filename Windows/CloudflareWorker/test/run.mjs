@@ -381,7 +381,10 @@ ok(ownerMobProd.status === 201, "صاحب الشركة يعدّل السعر ا�
 const mainPullMobPrice = await (await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=MAIN", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
 ok(mainPullMobPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 77), "تحديث سعر المالك من الموبايل يصل لكل الفروع عبر CENTRAL");
 
-// Real encrypted cloud backup (keeps latest 2), full export, and atomic point-in-time restore
+// Real encrypted cloud backup (keeps latest 2), full export, and point-in-time restore
+await call("POST", "/api/sync/push", b1, [
+  env2("RESTORE-PENDING-PRICE", "BR1", "Product", "Upsert", { Barcode: "RESTORE-PENDING", Name: "منتج استعادة", SalePrice: 33 })
+]);
 for (let k = 1; k <= 3; k++) {
   const upRes = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
     method: "POST",
@@ -400,7 +403,13 @@ const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE 
 ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
 
 const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
-ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير قاعدة البيانات كاملة بصيغة آمنة بدون بصمات كلمات المرور");
+ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && Array.isArray(exportedSnap.users) && Array.isArray(exportedSnap.priceChanges) && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير الشركة والفروع والمستخدمين والأسعار والأحداث دون بصمات كلمات المرور");
+
+const ownerBeforeRestore = await env.DB.prepare("SELECT display_name FROM owner_users WHERE lower(username)='ownermixed' AND company_code='MAIN'").first();
+await env.DB.prepare("UPDATE owner_users SET display_name='Changed After Snapshot' WHERE lower(username)='ownermixed' AND company_code='MAIN'").run();
+ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC3", name: "فرع بعد النسخة" })).s === 200, "إنشاء فرع بعد النسخة لاختبار تعطيله عند الاستعادة");
+ok((await call("POST", "/api/admin/users", "owner-secret", { username: "post-snapshot-user", password: "Strong-Pass-123!", role: "Owner", displayName: "مستخدم بعد النسخة" })).s === 201, "إنشاء مستخدم بعد النسخة لاختبار إيقافه عند الاستعادة");
+const goldBeforeRestore = await env.DB.prepare("SELECT password_hash,role,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN'").first();
 
 const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
   method: "POST",
@@ -409,7 +418,18 @@ const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/re
 }), env);
 const restoreJson = await restoreRes.json();
 const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='POST-SNAP-EV'").first();
-ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة الذرية الفعلية تحذف ما بعد النسخة وتنشئ نسخة أمان تلقائية");
+const restoredOwner = await env.DB.prepare("SELECT display_name FROM owner_users WHERE lower(username)='ownermixed' AND company_code='MAIN'").first();
+const disabledPostSnapshotUser = await env.DB.prepare("SELECT active FROM owner_users WHERE lower(username)='post-snapshot-user' AND company_code='MAIN'").first();
+const disabledPostSnapshotBranch = await env.DB.prepare("SELECT active FROM branches WHERE code='AC3' AND company_code='MAIN'").first();
+const goldAfterRestore = await env.DB.prepare("SELECT password_hash,role,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN'").first();
+const restoredPending = await env.DB.prepare("SELECT event_row FROM price_changes WHERE company_code='MAIN' AND barcode='RESTORE-PENDING' AND status='pending'").first();
+const rebuiltReturnBalances = await env.DB.prepare("SELECT COUNT(*) c FROM mobile_return_balances WHERE company_code='MAIN'").first();
+ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية");
+ok(restoredOwner?.display_name === ownerBeforeRestore?.display_name, "استعادة أسماء المستخدمين وأدوارهم من بيانات النسخة");
+ok(disabledPostSnapshotUser?.active === 0 && disabledPostSnapshotBranch?.active === 0, "تعطيل المستخدمين والفروع التي أُنشئت بعد تاريخ النسخة دون حذفها");
+ok(goldAfterRestore?.password_hash === goldBeforeRestore?.password_hash && goldAfterRestore?.role === goldBeforeRestore?.role && goldAfterRestore?.active === goldBeforeRestore?.active, "الاستعادة لا تغيّر حساب gold أو كلمة مروره أو صلاحياته");
+ok(restoreJson.restoredPriceChanges >= 1 && !!restoredPending?.event_row, "استعادة طلبات الأسعار المعلقة وربطها بالأحداث المستعادة");
+ok(rebuiltReturnBalances.c > 0 && restoreJson.restoredReturnBalances > 0, "إعادة بناء أرصدة المرتجعات من فواتير البيع والمرتجعات المستعادة");
 
 // Multi-tenant same username and branch code isolation across companies
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "AC1", name: "فرع بنفس الكود في MAIN" })).s === 200, "السماح بنفس كود الفرع داخل شركة مختلفة");
