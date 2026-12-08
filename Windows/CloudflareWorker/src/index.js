@@ -1586,11 +1586,13 @@ async function handleAdmin(req, url, env, auth) {
     }
 
     const snapshotBranchCodes = new Set();
+    const snapshotActiveBranchCodes = new Set();
     for (const br of snapshot.branches) {
       const code = String(br?.code || "").trim().toUpperCase();
       const name = String(br?.name || "").trim();
       if (!/^[A-Z0-9_-]{2,20}$/.test(code) || !name) continue;
       snapshotBranchCodes.add(code);
+      if (br.active !== false && Number(br.active) !== 0) snapshotActiveBranchCodes.add(code);
       const existingBr = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(code, auth.companyCode).first();
       if (existingBr) {
         // Keep the current key_hash: restoring business data must not silently break paired devices.
@@ -1631,7 +1633,7 @@ async function handleAdmin(req, url, env, auth) {
         if (!["owner", "manager", "cashier"].includes(role)) continue;
         const branchCode = String(u.branch_code || u.branchCode || "").trim().toUpperCase() || null;
         const branchIsValid = !branchCode ||
-          snapshotBranchCodes.has(branchCode) ||
+          snapshotActiveBranchCodes.has(branchCode) ||
           (branchCode === "MAIN" && auth.companyCode === "MAIN" && !snapshotBranchCodes.has("MAIN"));
         if (!branchIsValid || ((role === "manager" || role === "cashier") && !branchCode)) continue;
         snapshotNames.add(username.toLowerCase());
