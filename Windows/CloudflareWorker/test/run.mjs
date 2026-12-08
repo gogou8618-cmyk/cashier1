@@ -276,6 +276,8 @@ const mgrStatusResponse = await worker.fetch(new Request("https://x/api/admin/st
 const mgrStatusJson = await mgrStatusResponse.json();
 ok(mgrStatusResponse.status === 200 && mgrStatusJson.branches.length === 1 && !Object.prototype.hasOwnProperty.call(mgrStatusJson, "usage"), "مدير الفرع لا يرى إحصائيات الاستخدام أو إجمالي أحداث الشركة");
 await call("PATCH", "/api/admin/branches/BR1", "owner-secret", { active: false });
+const inactiveOwnerPull = await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=BR1", { headers: { Authorization: `Bearer ${caseLogin.j.accessToken}` } }), env);
+ok(inactiveOwnerPull.status === 403, "رفض Owner من سحب بيانات فرع موقوف حتى بتوكن صالح");
 const inactiveStaffPull = await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=BR1", { headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}` } }), env);
 ok(inactiveStaffPull.status === 403, "رفض sync pull لموظف فرعه موقوف حتى مع توكن صالح");
 const inactiveStaffUpsert = await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "inactive-branch-manager", passwordHash: hash100k, role: "Manager", displayName: "Inactive", branchCode: "BR1", active: true });
