@@ -41,8 +41,20 @@ export function saveSession(session: SessionData | null): void {
 
 function normalizeServerUrl(url: string): string {
   const trimmed = url.trim().replace(/\/+$/, '');
-  if (!trimmed) return window.location.origin;
-  return trimmed;
+  const normalized = trimmed || window.location.origin;
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    throw new ApiError('رابط الخادم غير صالح. أدخل رابط HTTPS صحيحًا.', 0);
+  }
+  if (Capacitor.isNativePlatform() && parsed.protocol !== 'https:') {
+    throw new ApiError('تطبيق Cashier Gold على Android يتطلب رابط خادم آمن يبدأ بـ https://؛ روابط HTTP غير مدعومة.', 0);
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new ApiError('رابط الخادم لا يجب أن يحتوي على بيانات دخول أو معاملات أو جزء إضافي.', 0);
+  }
+  return normalized;
 }
 
 async function transportFetch(base: string, path: string, init: RequestInit = {}): Promise<Response> {
