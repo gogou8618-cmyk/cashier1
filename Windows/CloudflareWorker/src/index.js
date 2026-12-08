@@ -1076,7 +1076,7 @@ function base64ToBytes(value) {
 }
 
 async function pruneOldDesktopArchives(env, companyCode, branchCode, keep = 2) {
-  const rs = await env.DB.prepare("SELECT id,payload FROM cloud_backups WHERE company_code=? AND branch_code=? AND kind='desktop-archive' undefined").bind(companyCode, branchCode).all();
+  const rs = await env.DB.prepare("SELECT id,payload FROM cloud_backups WHERE company_code=? AND branch_code=? AND kind='desktop-archive' ORDER BY created_at DESC,rowid DESC").bind(companyCode, branchCode).all();
   for (const victim of (rs.results || []).slice(keep)) {
     if (typeof victim.payload === "string" && victim.payload.startsWith("r2:") && env.BACKUP_BUCKET) {
       try { await env.BACKUP_BUCKET.delete(victim.payload.slice(3)); } catch { }
