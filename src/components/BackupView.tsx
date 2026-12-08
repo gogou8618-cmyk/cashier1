@@ -19,6 +19,7 @@ import { tr } from '../i18n';
 import type { BackupActivityItem, BackupSnapshotPayload, CloudBackupMeta, SessionData } from '../types';
 import { formatDateTime12 } from '../utils/events';
 import { canAccessBackup } from '../utils/permissions';
+import { loadLatestLocalBackupSnapshot } from '../utils/localBackupStore';
 
 interface Props {
   session: SessionData;
@@ -64,6 +65,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   const [lastBackupSize, setLastBackupSize] = useState<string>(savedLocalMeta.size || '—');
   const [lastUploadTime, setLastUploadTime] = useState<string>(tr(english, 'لم يُسجل رفع سحابي بعد', 'No cloud upload yet'));
   const [showMegaModal, setShowMegaModal] = useState(false);
+  const [localAutoAvailable, setLocalAutoAvailable] = useState(false);
   const [restoreConfirm, setRestoreConfirm] = useState<{
     mode: 'local' | 'cloud';
     fileName?: string;
@@ -117,6 +119,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
 
   useEffect(() => {
     loadOverview();
+    loadLatestLocalBackupSnapshot().then((saved) => setLocalAutoAvailable(!!saved)).catch(() => setLocalAutoAvailable(false));
   }, [loadOverview]);
 
   const pushActivity = useCallback(
@@ -240,6 +243,30 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     window.addEventListener('cg-backup-updated', onBackupUpdated);
     return () => window.removeEventListener('cg-backup-updated', onBackupUpdated);
   }, [loadOverview]);
+
+  const handleRestoreLatestLocalSnapshot = async () => {
+    setBusy(true);
+    try {
+      const saved = await loadLatestLocalBackupSnapshot();
+      if (!saved) throw new Error(tr(english, 'لا توجد نسخة محلية تلقائية محفوظة', 'No automatic local snapshot is available'));
+      const parsed = JSON.parse(saved.payload) as BackupSnapshotPayload;
+      if (parsed.app !== 'Cashier Gold' || !Array.isArray(parsed.events) || !Array.isArray(parsed.branches) || parsed.companyCode !== session.companyCode) {
+        throw new Error(tr(english, 'النسخة المحلية غير صالحة أو تخص شركة أخرى', 'Local snapshot is invalid or belongs to another company'));
+      }
+      const summaryText = tr(
+        english,
+        `الشركة: ${parsed.companyCode} · الفروع: ${parsed.branches.length} · العمليات: ${parsed.events.length}`,
+        `Company: ${parsed.companyCode} · Branches: ${parsed.branches.length} · Events: ${parsed.events.length}`
+      );
+      setRestoreConfirm({ mode: 'local', fileName: tr(english, 'النسخة المحلية التلقائية', 'Automatic local snapshot'), summaryText, snapshot: parsed });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : tr(english, 'تعذر قراءة النسخة المحلية', 'Unable to read local snapshot');
+      setStatusMsg(msg);
+      pushActivity(tr(english, 'فحص النسخة المحلية التلقائية', 'Inspect automatic local snapshot'), tr(english, 'فشل', 'Failed'), msg);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleRestoreFileSelected = async (file: File) => {
     try {
@@ -478,6 +505,16 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
               e.target.value = '';
             }}
           />
+          <button
+            type="button"
+            disabled={busy || !localAutoAvailable}
+            onClick={handleRestoreLatestLocalSnapshot}
+            className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
+            style={{ color: 'var(--status-online)' }}
+          >
+            <Database className="w-4 h-4" />
+            <span>{tr(english, 'استعادة آخر نسخة محلية تلقائية', 'Restore latest automatic local snapshot')}</span>
+          </button>
           <button
             type="button"
             disabled={busy}
