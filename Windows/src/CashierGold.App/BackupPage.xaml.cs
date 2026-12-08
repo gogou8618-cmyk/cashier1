@@ -398,8 +398,8 @@ public partial class BackupPage : Page
         RequireAuthorization();
         var ar = LanguageManager.IsArabic;
         var message = ar
-            ? "لإعداد النسخ السحابي، تأكد من ضبط رابط Cloudflare Worker ومفتاح المالك في إعدادات المزامنة، ثم اضبط متغير Windows التالي:\\nCASHIERGOLD_BACKUP_KEY (مفتاح AES-256 بصيغة Base64، يجب أن يكون 32 بايت)\\n\\nيجب أن يكون Worker مربوطًا بـ R2 Bucket باسم cashier-gold-backups. التشفير يتم على هذا الجهاز قبل إرسال النسخة. لا تشارك مفتاح التشفير مع أي شخص ولا تضعه داخل الكود أو ملف EXE."
-            : "To configure cloud backups, set the Cloudflare Worker URL and owner sync key in Sync Settings, then configure this Windows environment variable:\\nCASHIERGOLD_BACKUP_KEY (Base64 AES-256 key, exactly 32 bytes)\\n\\nThe Worker must be bound to the R2 bucket named cashier-gold-backups. Encryption happens on this PC before the archive is uploaded. Never share the encryption key or embed it in source code or the EXE.";
+            ? "لإعداد النسخ السحابي، تأكد من ضبط رابط Cloudflare Worker ومفتاح المالك في إعدادات المزامنة، ثم اضبط متغير Windows التالي:\nCASHIERGOLD_BACKUP_KEY (مفتاح AES-256 بصيغة Base64، يجب أن يكون 32 بايت)\n\nيجب أن يكون Worker مربوطًا بـ R2 Bucket باسم cashier-gold-backups. التشفير يتم على هذا الجهاز قبل إرسال النسخة. لا تشارك مفتاح التشفير مع أي شخص ولا تضعه داخل الكود أو ملف EXE."
+            : "To configure cloud backups, set the Cloudflare Worker URL and owner sync key in Sync Settings, then configure this Windows environment variable:\nCASHIERGOLD_BACKUP_KEY (Base64 AES-256 key, exactly 32 bytes)\n\nThe Worker must be bound to the R2 bucket named cashier-gold-backups. Encryption happens on this PC before the archive is uploaded. Never share the encryption key or embed it in source code or the EXE.";
         LanguageManager.Box(message, "Cashier Gold · Cloudflare R2", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
