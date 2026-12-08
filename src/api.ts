@@ -268,7 +268,13 @@ export function createClient(session: SessionData, onSessionUpdate: (s: SessionD
     },
     status: () => authedFetch<StatusResponse>(session, onSessionUpdate, '/api/admin/status'),
     mobileSummary: (branchCode: string, localDate?: string) => {
-      const dateStr = localDate || new Date().toISOString().slice(0, 10);
+      const today = new Date();
+      const localToday = [
+        today.getFullYear(),
+        String(today.getMonth() + 1).padStart(2, '0'),
+        String(today.getDate()).padStart(2, '0'),
+      ].join('-');
+      const dateStr = localDate || localToday;
       const q = new URLSearchParams({ branchCode: branchCode.trim().toUpperCase(), localDate: dateStr });
       return authedFetch<MobileSummary>(session, onSessionUpdate, `/api/mobile/summary?${q.toString()}`);
     },
