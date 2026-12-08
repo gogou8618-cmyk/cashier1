@@ -382,8 +382,8 @@ const mainPullMobPrice = await (await worker.fetch(new Request("https://x/api/sy
 ok(mainPullMobPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 77), "تحديث سعر المالك من الموبايل يصل لكل الفروع عبر CENTRAL");
 
 // Real encrypted cloud backup (keeps latest 2), full export, and point-in-time restore
-await call("POST", "/api/sync/push", b1, [
-  env2("RESTORE-PENDING-PRICE", "BR1", "Product", "Upsert", { Barcode: "RESTORE-PENDING", Name: "منتج استعادة", SalePrice: 33 })
+await call("POST", "/api/sync/push", nk, [
+  env2("RESTORE-PENDING-PRICE", "BR1", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 66 })
 ]);
 for (let k = 1; k <= 3; k++) {
   const upRes = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
@@ -424,7 +424,7 @@ const restoredOwner = await env.DB.prepare("SELECT display_name FROM owner_users
 const disabledPostSnapshotUser = await env.DB.prepare("SELECT active FROM owner_users WHERE lower(username)='post-snapshot-user' AND company_code='MAIN'").first();
 const disabledPostSnapshotBranch = await env.DB.prepare("SELECT active FROM branches WHERE code='AC3' AND company_code='MAIN'").first();
 const goldAfterRestore = await env.DB.prepare("SELECT password_hash,role,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN'").first();
-const restoredPending = await env.DB.prepare("SELECT event_row FROM price_changes WHERE company_code='MAIN' AND barcode='RESTORE-PENDING' AND status='pending'").first();
+const restoredPending = await env.DB.prepare("SELECT event_row FROM price_changes WHERE company_code='MAIN' AND barcode='111' AND status='pending'").first();
 console.log("RESTORE_PRICE_DEBUG", JSON.stringify({ snapshot: exportedSnap.priceChanges?.filter(p => p.barcode === "RESTORE-PENDING"), restoredPriceChanges: restoreJson.restoredPriceChanges, restoredPending }));
 const rebuiltReturnBalances = await env.DB.prepare("SELECT COUNT(*) c FROM mobile_return_balances WHERE company_code='MAIN'").first();
 ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية");
