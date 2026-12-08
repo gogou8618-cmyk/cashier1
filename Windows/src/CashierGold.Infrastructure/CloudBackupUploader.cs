@@ -270,9 +270,15 @@ internal static class CloudBackupUploader
     private static HttpRequestMessage CreateRequest(HttpMethod method, string path, SyncSettings settings)
     {
         var baseUrl = settings.ServerUrl.Trim().TrimEnd('/');
-        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
-            throw new InvalidOperationException("The Cashier Gold Worker URL is invalid.");
-        var request = new HttpRequestMessage(method, baseUrl + path);
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps ||
+            uri.Port != 443 ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment) ||
+            (uri.AbsolutePath != "/" && uri.AbsolutePath.Length != 0))
+            throw new InvalidOperationException("The Cashier Gold Worker URL must be a clean HTTPS URL on port 443. HTTP and custom ports are not allowed because the sync key and encrypted backups must never travel over an untrusted connection.");
+        var request = new HttpRequestMessage(method, new Uri(uri, path));
         request.Headers.TryAddWithoutValidation("X-CashierGold-Key", settings.SyncKey.Trim());
         request.Headers.TryAddWithoutValidation("X-CashierGold-Company", string.IsNullOrWhiteSpace(settings.CompanyCode) ? "MAIN" : settings.CompanyCode.Trim().ToUpperInvariant());
         return request;
