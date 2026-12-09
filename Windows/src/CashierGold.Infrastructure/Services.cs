@@ -62,6 +62,7 @@ public static class ShiftService
         var sh=new Shift{BranchId=branchId,UserId=userId,StartedAt=DateTime.Now,Status="Open"};
         db.Shifts.Add(sh); db.SaveChanges();
         try { var code = db.Branches.FirstOrDefault(x => x.Id == branchId)?.Code ?? "MAIN"; var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == userId); var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? ""; var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code, UserName = uname, DisplayName = dname }) }); db.SaveChanges(); } catch { }
+        AutomaticLocalBackup.TryCreateForShiftOpen();
         return sh;
     }
     public static Shift Close(AppDbContext db, Shift sh)
@@ -78,6 +79,7 @@ public static class ShiftService
         sh.GeneralExpenses=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&!x.Description.StartsWith("شراء منتج للمحل:")&&!x.Description.StartsWith("دفع فاتورة لتاجر:")&&x.CreatedAt>=sh.StartedAt&&x.CreatedAt<=DateTime.Now).Select(x=>x.Amount).ToList().Sum();
         sh.ClosedAt=DateTime.Now; sh.Status="Closed"; db.SaveChanges();
         try { var code = db.Branches.FirstOrDefault(x => x.Id == sh.BranchId)?.Code ?? "MAIN"; var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == sh.UserId); var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? ""; var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code, UserName = uname, DisplayName = dname }) }); db.SaveChanges(); } catch { }
+        AutomaticLocalBackup.TryCreateForShiftClose();
         return sh;
     }
 }
