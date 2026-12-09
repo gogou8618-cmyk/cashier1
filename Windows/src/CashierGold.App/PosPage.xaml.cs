@@ -574,7 +574,7 @@ public partial class PosPage : Page
             if (AutomaticLocalBackup.TryCreateForShiftOpen())
             {
                 var backupPath = System.IO.Path.Combine(AppDataPaths.Root, "Backups", "CashierGold_Current.zip");
-                CloudBackupUploader.RequestImmediateUpload(backupPath);
+                MegaBackupUploader.RequestImmediateUpload(backupPath);
             }
         }
         catch { /* backup must never prevent a successfully opened shift */ }
@@ -604,7 +604,7 @@ public partial class PosPage : Page
             if (AutomaticLocalBackup.TryCreateForShiftClose())
             {
                 var backupPath = System.IO.Path.Combine(AppDataPaths.Root, "Backups", "CashierGold_Current.zip");
-                CloudBackupUploader.RequestImmediateUpload(backupPath);
+                MegaBackupUploader.RequestImmediateUpload(backupPath);
             }
         }
         catch { /* backup must never prevent a successfully closed shift */ }

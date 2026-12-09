@@ -169,8 +169,8 @@ internal static class AutomaticLocalBackup
             File.Move(tempZip, current, true);
             var user = Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "النظام";
             File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tإنشاء نسخة محلية تلقائية\tنجاح\t{user}\tتم إنشاء النسخة والتحقق من سلامتها{Environment.NewLine}", Encoding.UTF8);
-            if (immediateCloud) CloudBackupUploader.RequestImmediateUpload(current);
-            else CloudBackupUploader.RequestThrottledUpload(current);
+            if (immediateCloud) MegaBackupUploader.RequestImmediateUpload(current);
+            else MegaBackupUploader.RequestThrottledUpload(current);
         }
         finally
         {

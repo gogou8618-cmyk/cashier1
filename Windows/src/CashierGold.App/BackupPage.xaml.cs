@@ -15,7 +15,7 @@ public partial class BackupPage : Page
     private readonly string dataDir = AppDataPaths.Root;
     private readonly string backupDir;
     private string DbPath => Path.Combine(dataDir, "cashier.db");
-    private string CloudUploadStampPath => Path.Combine(dataDir, "r2-last-upload.txt");
+    private string CloudUploadStampPath => Path.Combine(dataDir, "mega-last-upload.txt");
     private string ActivityLogPath => Path.Combine(dataDir, "backup-activity.log");
     private string SettingsStampPath => Path.Combine(dataDir, "backup-settings-updated.txt");
 
@@ -57,12 +57,12 @@ public partial class BackupPage : Page
     {
         bool ar = LanguageManager.IsArabic;
         PageTitle.Text = ar ? "النسخة الاحتياطية" : "Backup & Restore";
-        PageDescription.Text = ar ? "نسخ محلية آمنة ورفع مشفر إلى Cloudflare R2 عند إعداد الاتصال." : "Secure local backups and encrypted uploads to Cloudflare R2 once configured.";
-        CloudTitle.Text = ar ? "حالة Cloudflare R2" : "Cloudflare R2 status";
-        CloudDescription.Text = ar ? "لا تُحفظ الأسرار داخل البرنامج. يستخدم البرنامج رابط Worker ومفتاح المالك من إعدادات المزامنة ومفتاح التشفير من متغير Windows." : "Secrets are not embedded in the app. The Worker URL and owner key come from Sync Settings; the archive encryption key comes from a Windows environment variable.";
+        PageDescription.Text = ar ? "نسخ محلية آمنة ورفع مشفر إلى MEGA عند إعداد الحساب." : "Secure local backups and encrypted uploads to MEGA once the account is configured.";
+        CloudTitle.Text = ar ? "حالة MEGA" : "MEGA status";
+        CloudDescription.Text = ar ? "لا تُحفظ الأسرار داخل البرنامج. بيانات حساب MEGA ومفتاح التشفير تُقرأ من متغيرات بيئة Windows فقط." : "Secrets are not embedded in the app. The MEGA account and the archive encryption key come from Windows environment variables only.";
         MegaSetupButton.Content = Icons.Label("info", ar ? "عرض متطلبات الربط" : "View connection requirements", 20);
-        UploadCloudButton.Content = Icons.Label("upload", ar ? "رفع نسخة إلى Cloudflare R2 الآن" : "Upload backup to Cloudflare R2 now", 20);
-        CloudStatusText.Text = CloudBackupUploader.IsConfigured ? (ar ? "Cloudflare R2: الإعدادات موجودة؛ لم يُختبر الاتصال بعد" : "Cloudflare R2: configured; connectivity not yet tested") : (ar ? "Cloudflare R2: يحتاج إعداد الاتصال" : "Cloudflare R2: setup required");
+        UploadCloudButton.Content = Icons.Label("upload", ar ? "رفع نسخة إلى MEGA الآن" : "Upload backup to MEGA now", 20);
+        CloudStatusText.Text = MegaBackupUploader.IsConfigured ? (ar ? "MEGA: الإعدادات موجودة؛ لم يُختبر الاتصال بعد" : "MEGA: configured; connectivity not yet tested") : (ar ? "MEGA: يحتاج إعداد الحساب" : "MEGA: account setup required");
         LocalTitle.Text = ar ? "النسخ المحلية" : "Local backups";
         LocalDescription.Text = ar ? "يتم الاحتفاظ بآخر نسختين محليًا بعد التحقق من النسخة الجديدة." : "The two latest local backups are retained after validating the new archive.";
         CreateButton.Content = Icons.Label("db", ar ? "إنشاء نسخة الآن" : "Back up now", 20);
@@ -199,15 +199,15 @@ public partial class BackupPage : Page
             RequireAuthorization();
             if (LanguageManager.Box(LanguageManager.IsArabic ? "سيتم تنزيل أحدث نسخة سحابية واستبدال البيانات الحالية. سيتم حفظ نسخة أمان أولاً. هل تريد المتابعة؟" : "The latest cloud backup will replace current data after a safety backup is created. Continue?", "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             RestoreCloudButton.IsEnabled = false;
-            CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تنزيل النسخة السحابية وفك تشفيرها..." : "Downloading and decrypting cloud backup...";
-            var file = await CloudBackupUploader.DownloadLatestAsync();
-            if (RestoreArchive(file)) LogActivity("استعادة من Cloudflare R2", "نجاح", "تم تنزيل النسخة والتحقق منها واستعادتها");
-            else LogActivity("استعادة من Cloudflare R2", "ملغاة", "لم يتم استبدال البيانات");
+            CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تنزيل النسخة السحابية من MEGA وفك تشفيرها..." : "Downloading and decrypting the MEGA backup...";
+            var file = await MegaBackupUploader.DownloadLatestAsync();
+            if (RestoreArchive(file)) LogActivity("استعادة من MEGA", "نجاح", "تم تنزيل النسخة والتحقق منها واستعادتها");
+            else LogActivity("استعادة من MEGA", "ملغاة", "لم يتم استبدال البيانات");
             LoadActivity();
         }
         catch (Exception ex)
         {
-            LogActivity("استعادة من Cloudflare R2", "فشل", ex.Message);
+            LogActivity("استعادة من MEGA", "فشل", ex.Message);
             LanguageManager.Box((LanguageManager.IsArabic ? "فشلت الاستعادة السحابية: " : "Cloud restore failed: ") + ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error);
             LoadActivity();
         }
@@ -432,9 +432,9 @@ public partial class BackupPage : Page
         RequireAuthorization();
         var ar = LanguageManager.IsArabic;
         var message = ar
-            ? "لإعداد النسخ السحابي، تأكد من ضبط رابط Cloudflare Worker ومفتاح المالك في إعدادات المزامنة، ثم اضبط متغير Windows التالي:\nCASHIERGOLD_BACKUP_KEY (مفتاح AES-256 بصيغة Base64، يجب أن يكون 32 بايت)\n\nيجب أن يكون Worker مربوطًا بـ R2 Bucket باسم cashier-gold-backups. التشفير يتم على هذا الجهاز قبل إرسال النسخة. لا تشارك مفتاح التشفير مع أي شخص ولا تضعه داخل الكود أو ملف EXE."
-            : "To configure cloud backups, set the Cloudflare Worker URL and owner sync key in Sync Settings, then configure this Windows environment variable:\nCASHIERGOLD_BACKUP_KEY (Base64 AES-256 key, exactly 32 bytes)\n\nThe Worker must be bound to the R2 bucket named cashier-gold-backups. Encryption happens on this PC before the archive is uploaded. Never share the encryption key or embed it in source code or the EXE.";
-        LanguageManager.Box(message, "Cashier Gold · Cloudflare R2", MessageBoxButton.OK, MessageBoxImage.Information);
+            ? "لإعداد النسخ السحابي، اضبط متغيرات بيئة Windows التالية (من إعدادات النظام، وليس داخل الكود أو ملف EXE):\nCASHIERGOLD_MEGA_EMAIL (بريد حساب MEGA)\nCASHIERGOLD_MEGA_PASSWORD (كلمة مرور حساب MEGA)\nCASHIERGOLD_BACKUP_KEY (مفتاح AES-256 بصيغة Base64، يجب أن يكون 32 بايت)\n\nيتم إنشاء مجلد باسم CashierGold-Backups تلقائيًا داخل حساب MEGA. التشفير يتم على هذا الجهاز قبل إرسال النسخة، ولا يصل إلى MEGA سوى الملف المشفر. لا تشارك كلمة المرور أو مفتاح التشفير مع أي شخص."
+            : "To configure cloud backups, set the following Windows environment variables (from System Settings, never inside the source code or the EXE):\nCASHIERGOLD_MEGA_EMAIL (MEGA account email)\nCASHIERGOLD_MEGA_PASSWORD (MEGA account password)\nCASHIERGOLD_BACKUP_KEY (Base64 AES-256 key, exactly 32 bytes)\n\nA folder named CashierGold-Backups is created automatically inside the MEGA account. Encryption happens on this PC before the archive is uploaded; only the encrypted file ever reaches MEGA. Never share the password or the encryption key.";
+        LanguageManager.Box(message, "Cashier Gold · MEGA", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private async void UploadCloud_Click(object sender, RoutedEventArgs e)
@@ -449,19 +449,19 @@ public partial class BackupPage : Page
                 if (!File.Exists(current)) return;
             }
             UploadCloudButton.IsEnabled = false;
-            CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تشفير النسخة ورفعها إلى Cloudflare R2..." : "Encrypting and uploading to Cloudflare R2...";
-            await CloudBackupUploader.UploadNowAsync(current);
+            CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تشفير النسخة ورفعها إلى MEGA..." : "Encrypting and uploading to MEGA...";
+            await MegaBackupUploader.UploadNowAsync(current);
             File.WriteAllText(CloudUploadStampPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-            CloudStatusText.Text = LanguageManager.IsArabic ? "Cloudflare R2: تم الرفع بنجاح" : "Cloudflare R2: upload succeeded";
-            LogActivity("رفع مشفر إلى Cloudflare R2", "نجاح", "تم الرفع؛ النسخة المحلية محفوظة");
-            LanguageManager.Box(LanguageManager.IsArabic ? "تم رفع النسخة المشفرة إلى Cloudflare R2 بنجاح." : "Encrypted backup uploaded to Cloudflare R2 successfully.", "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
+            CloudStatusText.Text = LanguageManager.IsArabic ? "MEGA: تم الرفع بنجاح" : "MEGA: upload succeeded";
+            LogActivity("رفع مشفر إلى MEGA", "نجاح", "تم الرفع؛ النسخة المحلية محفوظة");
+            LanguageManager.Box(LanguageManager.IsArabic ? "تم رفع النسخة المشفرة إلى MEGA بنجاح." : "Encrypted backup uploaded to MEGA successfully.", "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
             RefreshStatus(); LoadActivity();
         }
         catch (Exception ex)
         {
-            CloudStatusText.Text = LanguageManager.IsArabic ? "Cloudflare R2: لم يكتمل الرفع؛ النسخة المحلية محفوظة" : "Cloudflare R2: upload incomplete; local backup retained";
-            LogActivity("رفع مشفر إلى Cloudflare R2", "فشل", ex.Message);
-            LanguageManager.Box((LanguageManager.IsArabic ? "فشل رفع النسخة إلى Cloudflare R2. النسخة المحلية لم تُحذف: " : "Cloudflare R2 upload failed. The local backup was retained: ") + ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error);
+            CloudStatusText.Text = LanguageManager.IsArabic ? "MEGA: لم يكتمل الرفع؛ النسخة المحلية محفوظة" : "MEGA: upload incomplete; local backup retained";
+            LogActivity("رفع مشفر إلى MEGA", "فشل", ex.Message);
+            LanguageManager.Box((LanguageManager.IsArabic ? "فشل رفع النسخة إلى MEGA. النسخة المحلية لم تُحذف: " : "MEGA upload failed. The local backup was retained: ") + ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally { UploadCloudButton.IsEnabled = true; }
     }
@@ -543,10 +543,10 @@ public partial class BackupPage : Page
     {
         RequireAuthorization();
         var ar = LanguageManager.IsArabic;
-        var message = CloudBackupUploader.IsConfigured
-            ? (ar ? "متغيرات إعداد Cloudflare R2 موجودة. وجودها لا يثبت نجاح الاتصال؛ استخدم رفع نسخة الآن لاختبار الاتصال الفعلي." : "Cloudflare R2 settings are present. This does not prove connectivity; use Upload now to test the live connection.")
-            : (ar ? "إعداد Cloudflare R2 غير مكتمل. افتح (عرض متطلبات الربط) لمعرفة المتغيرات المطلوبة." : "Cloudflare R2 is not configured. Open View connection requirements to see the required variables.");
-        LanguageManager.Box(message, "Cashier Gold · Cloudflare R2", MessageBoxButton.OK, MessageBoxImage.Information);
+        var message = MegaBackupUploader.IsConfigured
+            ? (ar ? "متغيرات إعداد MEGA موجودة. وجودها لا يثبت نجاح الاتصال؛ استخدم رفع نسخة الآن لاختبار الاتصال الفعلي." : "MEGA settings are present. This does not prove connectivity; use Upload now to test the live connection.")
+            : (ar ? "إعداد MEGA غير مكتمل. افتح (عرض متطلبات الربط) لمعرفة المتغيرات المطلوبة." : "MEGA is not configured. Open View connection requirements to see the required variables.");
+        LanguageManager.Box(message, "Cashier Gold · MEGA", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void RefreshStatus()
@@ -557,12 +557,12 @@ public partial class BackupPage : Page
         var currentStamp = File.Exists(current) ? File.GetLastWriteTime(current).ToString("yyyy-MM-dd HH:mm:ss") : (ar ? "غير موجودة" : "Not created");
         var previousStamp = File.Exists(previous) ? File.GetLastWriteTime(previous).ToString("yyyy-MM-dd HH:mm:ss") : (ar ? "غير موجودة" : "Not created");
         var hasUploadStamp = File.Exists(CloudUploadStampPath);
-        var uploadStamp = hasUploadStamp ? File.ReadAllText(CloudUploadStampPath).Trim() : (ar ? "لم يتم تسجيل رفع ناجح إلى Cloudflare R2 بعد" : "No successful Cloudflare R2 upload recorded yet");
+        var uploadStamp = hasUploadStamp ? File.ReadAllText(CloudUploadStampPath).Trim() : (ar ? "لم يتم تسجيل رفع ناجح إلى MEGA بعد" : "No successful MEGA upload recorded yet");
         var lastUploadVerified = hasUploadStamp && DateTime.TryParseExact(
             uploadStamp, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeLocal, out _);
         var online = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
-        var configured = CloudBackupUploader.IsConfigured;
+        var configured = MegaBackupUploader.IsConfigured;
         var profileLabel = Environment.GetEnvironmentVariable("CASHIERGOLD_PROFILE");
         if (string.IsNullOrWhiteSpace(profileLabel)) profileLabel = "MAIN";
         var r2Status = !configured
@@ -571,11 +571,11 @@ public partial class BackupPage : Page
                 ? (ar ? $"آخر رفع تم التحقق منه بنجاح: {uploadStamp}" : $"Last upload verified successfully: {uploadStamp}")
                 : (ar ? "الإعداد موجود؛ لم يُسجل رفع ناجح تم التحقق منه بعد" : "Settings present; no verified successful upload recorded yet");
         StatusText.Text = ar
-            ? $"حالة الإنترنت: {(online ? "متصل بالشبكة" : "غير متصل")}\nإعداد Cloudflare R2: {r2Status}\nملف التعريف: {profileLabel}\nالنسخة المحلية الحالية: {currentStamp}\nالنسخة المحلية السابقة: {previousStamp}\nآخر رفع ناجح مسجل: {uploadStamp}\nمجلد البيانات: {dataDir}\nمجلد النسخ: {backupDir}\nمستخدم الجلسة: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "غير معروف"}"
-            : $"Internet: {(online ? "Network available" : "Offline")}\nCloudflare R2 setup: {r2Status}\nProfile: {profileLabel}\nCurrent local backup: {currentStamp}\nPrevious local backup: {previousStamp}\nLast successful upload recorded: {uploadStamp}\nData root: {dataDir}\nBackup folder: {backupDir}\nSession user: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "Unknown"}";
+            ? $"حالة الإنترنت: {(online ? "متصل بالشبكة" : "غير متصل")}\nإعداد MEGA: {r2Status}\nملف التعريف: {profileLabel}\nالنسخة المحلية الحالية: {currentStamp}\nالنسخة المحلية السابقة: {previousStamp}\nآخر رفع ناجح مسجل: {uploadStamp}\nمجلد البيانات: {dataDir}\nمجلد النسخ: {backupDir}\nمستخدم الجلسة: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "غير معروف"}"
+            : $"Internet: {(online ? "Network available" : "Offline")}\nMEGA setup: {r2Status}\nProfile: {profileLabel}\nCurrent local backup: {currentStamp}\nPrevious local backup: {previousStamp}\nLast successful upload recorded: {uploadStamp}\nData root: {dataDir}\nBackup folder: {backupDir}\nSession user: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "Unknown"}";
         CloudStatusText.Text = configured
-            ? (ar ? $"Cloudflare R2: الإعدادات موجودة | آخر رفع ناجح: {uploadStamp}" : $"Cloudflare R2: configured | Last successful upload: {uploadStamp}")
-            : (ar ? "Cloudflare R2: يحتاج إعداد الاتصال" : "Cloudflare R2: setup required");
+            ? (ar ? $"MEGA: الإعدادات موجودة | آخر رفع ناجح: {uploadStamp}" : $"MEGA: configured | Last successful upload: {uploadStamp}")
+            : (ar ? "MEGA: يحتاج إعداد الحساب" : "MEGA: account setup required");
         InternetLed.Fill = new System.Windows.Media.SolidColorBrush(online ? System.Windows.Media.Color.FromRgb(34, 197, 94) : System.Windows.Media.Color.FromRgb(239, 68, 68));
         InternetStateText.Foreground = InternetLed.Fill;
         InternetStateText.Text = online ? (ar ? "متصل" : "Online") : (ar ? "غير متصل" : "Offline");
@@ -593,8 +593,8 @@ public partial class BackupPage : Page
         var companyCode = string.IsNullOrWhiteSpace(syncSettings.CompanyCode) ? "MAIN" : syncSettings.CompanyCode;
         var branchCode = string.IsNullOrWhiteSpace(syncSettings.BranchCode) ? "MAIN" : syncSettings.BranchCode;
         MegaAccountText.Text = ar
-            ? $"Bucket: cashier-gold-backups | الشركة: {companyCode} | الفرع: {branchCode}"
-            : $"Bucket: cashier-gold-backups | Company: {companyCode} | Branch: {branchCode}";
+            ? $"مجلد MEGA: CashierGold-Backups | الشركة: {companyCode} | الفرع: {branchCode}"
+            : $"MEGA folder: CashierGold-Backups | Company: {companyCode} | Branch: {branchCode}";
         MegaEncryptionText.Text = ar ? "التشفير: AES-256-GCM قبل الرفع" : "Encryption: AES-256-GCM before upload";
         LocalStateText.Text = File.Exists(current) ? (ar ? "نسخة محلية موجودة" : "Local backup available") : (ar ? "لا توجد نسخة" : "No backup yet");
         LocalDetailText.Text = (ar ? "الحالية: " : "Current: ") + currentStamp;
@@ -606,7 +606,7 @@ public partial class BackupPage : Page
         var total = Directory.Exists(backupDir) ? new DirectoryInfo(backupDir).EnumerateFiles().Sum(f => f.Length) : 0L;
         StorageText.Text = (ar ? "حجم ملفات النسخ المحلية: " : "Local backup files: ") + (total / 1024d / 1024d).ToString("#,##0.##") + " MB";
         StorageProgress.Value = Math.Min(100, total / (1024d * 1024d * 1024d) * 100);
-        CloudCountText.Text = ar ? "النسخ السحابية: يحتفظ Cloudflare R2 بآخر نسختين مشفرتين لكل فرع بعد نجاح التحقق" : "Cloud copies: Cloudflare R2 retains the latest two verified encrypted backups per branch";
+        CloudCountText.Text = ar ? "النسخ السحابية: يحتفظ MEGA بآخر نسختين مشفرتين لكل فرع بعد نجاح التحقق" : "Cloud copies: MEGA retains the latest two verified encrypted backups per branch";
         SettingsUpdatedText.Text = (ar ? "آخر تحديث للإعدادات: " : "Settings last updated: ") + (File.Exists(SettingsStampPath) ? File.ReadAllText(SettingsStampPath).Trim() : "—");
     }
 

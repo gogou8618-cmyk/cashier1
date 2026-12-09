@@ -1,0 +1,426 @@
+using System;
+using System.Linq;
+using CashierGold.Core;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using CG.Web.MegaApiClient;
+
+namespace CashierGold.Infrastructure;
+
+/// <summary>
+/// Uploads locally encrypted Windows backup archives to the shop's own MEGA account
+/// (mega.nz) using the MegaApiClient library. MEGA never receives the plaintext
+/// database archive — only the opaque AES-256-GCM payload produced on this machine.
+/// This restores the original MEGA-based cloud backup path (as it shipped before the
+/// Cloudflare R2 experiment). Cloudflare R2 is intentionally not used for backups.
+/// </summary>
+internal static class MegaBackupUploader
+{
+    private const string RemoteFolderName = "CashierGold-Backups";
+    private const int KeepVerifiedCopies = 2;
+
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static readonly string Root = AppDataPaths.Root;
+    private static readonly string PendingPath = Path.Combine(Root, "backup-cloud-pending.txt");
+    private static readonly string LastSuccessPath = Path.Combine(Root, "mega-last-upload.txt");
+    private static readonly string LogPath = Path.Combine(Root, "backup-activity.log");
+    private static DateTime _lastUploadUtc = LoadLastUploadUtc();
+    private static readonly Timer RetryTimer = new(_ => _ = RetryPendingAsync(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+
+    public static bool IsConfigured
+    {
+        get
+        {
+            try
+            {
+                var (email, password) = GetCredentials();
+                if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password)) return false;
+                using var key = new SensitiveBytes(GetKey());
+                return true;
+            }
+            catch { return false; }
+        }
+    }
+
+    public static void RequestThrottledUpload(string archivePath)
+    {
+        var preferences = BackupPreferences.Load();
+        if (!preferences.UploadOnChange || !File.Exists(archivePath)) return;
+        Queue(archivePath);
+        _ = RetryPendingAsync();
+    }
+
+    public static void RequestImmediateUpload(string archivePath)
+    {
+        if (!BackupPreferences.Load().CloudAuto || !File.Exists(archivePath)) return;
+        Queue(archivePath);
+        _ = Task.Run(async () =>
+        {
+            if (!IsConfigured || !await Gate.WaitAsync(0)) return;
+            try
+            {
+                await UploadAsync(archivePath, CancellationToken.None);
+                RecordSuccessfulUpload();
+                TryClearPending(archivePath);
+                Log("Immediate MEGA backup upload and verification succeeded");
+            }
+            catch (Exception ex) { Log("Immediate MEGA backup upload failed; queued for retry: " + ex.Message); }
+            finally { Gate.Release(); }
+        });
+    }
+
+    private static void Queue(string archivePath)
+    {
+        try
+        {
+            Directory.CreateDirectory(Root);
+            var temp = PendingPath + ".tmp";
+            File.WriteAllText(temp, Path.GetFullPath(archivePath), Encoding.UTF8);
+            File.Move(temp, PendingPath, true);
+        }
+        catch (Exception ex) { Log("Could not queue MEGA backup: " + ex.Message); }
+    }
+
+    private static async Task RetryPendingAsync()
+    {
+        try
+        {
+            var preferences = BackupPreferences.Load();
+            if (!preferences.CloudAuto || !IsConfigured || !File.Exists(PendingPath)) return;
+            var path = File.ReadAllText(PendingPath, Encoding.UTF8).Trim();
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+            if (DateTime.UtcNow - _lastUploadUtc < preferences.CloudInterval) return;
+            if (!await Gate.WaitAsync(0)) return;
+            try
+            {
+                await UploadAsync(path, CancellationToken.None);
+                RecordSuccessfulUpload();
+                TryClearPending(path);
+                Log("Queued MEGA backup upload and verification succeeded");
+            }
+            catch (Exception ex) { Log("Queued MEGA backup upload failed; will retry: " + ex.Message); }
+            finally { Gate.Release(); }
+        }
+        catch { /* the retry timer must never crash the cashier */ }
+    }
+
+    public static async Task UploadNowAsync(string archivePath, CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(archivePath)) throw new FileNotFoundException("Local backup archive was not found.", archivePath);
+        Queue(archivePath);
+        if (!IsConfigured) throw new InvalidOperationException("MEGA backup is not configured. Set CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD and CASHIERGOLD_BACKUP_KEY.");
+        await Gate.WaitAsync(cancellationToken);
+        try
+        {
+            await UploadAsync(archivePath, cancellationToken);
+            RecordSuccessfulUpload();
+            TryClearPending(archivePath);
+            Log("MEGA backup upload and remote SHA-256 verification succeeded");
+        }
+        catch (Exception ex)
+        {
+            Log("MEGA backup upload failed; local backup retained: " + ex.Message);
+            throw;
+        }
+        finally { Gate.Release(); }
+    }
+
+    public static async Task<string> DownloadLatestAsync(CancellationToken cancellationToken = default)
+    {
+        var (email, password) = GetCredentials();
+        var branch = NormalizeBranch(AppSettingsStore.Load().BranchCode);
+        var key = GetKey();
+        var output = Path.Combine(Root, "Backups", "CashierGold_Mega_Latest.zip");
+        var tempZip = output + ".tmp";
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        var client = new MegaApiClient();
+        try
+        {
+            await client.LoginAsync(email, password);
+            var folder = await GetOrCreateFolderAsync(client);
+            var prefix = branch + "_";
+            var node = (await client.GetNodesAsync(folder))
+                .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+            if (node is null) throw new InvalidOperationException("No MEGA backup was found for this branch yet.");
+
+            byte[] encrypted;
+            using (var remote = await client.DownloadAsync(node))
+            using (var ms = new MemoryStream())
+            {
+                await remote.CopyToAsync(ms, cancellationToken);
+                encrypted = ms.ToArray();
+            }
+            try
+            {
+                if (encrypted.Length < 32 || Encoding.ASCII.GetString(encrypted, 0, 4) != "CGBA")
+                    throw new InvalidDataException("MEGA object is not a valid encrypted Cashier Gold archive.");
+                byte[] plain;
+                try { plain = DecryptPayload(encrypted, key); }
+                catch (CryptographicException)
+                {
+                    var oldKey = GetOldKey();
+                    if (oldKey is null) throw;
+                    try { plain = DecryptPayload(encrypted, oldKey); }
+                    finally { CryptographicOperations.ZeroMemory(oldKey); }
+                }
+                try
+                {
+                    await File.WriteAllBytesAsync(tempZip, plain, cancellationToken);
+                    using (var archive = ZipFile.OpenRead(tempZip))
+                    {
+                        var db = archive.GetEntry("cashier.db");
+                        if (db is null || db.Length <= 0) throw new InvalidDataException("Decrypted MEGA file is not a valid Cashier Gold backup.");
+                    }
+                    File.Move(tempZip, output, true);
+                }
+                finally { CryptographicOperations.ZeroMemory(plain); }
+            }
+            finally { CryptographicOperations.ZeroMemory(encrypted); }
+            Log("Latest MEGA backup downloaded, decrypted, and archive-validated");
+            return output;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            TryDelete(tempZip);
+            try { await client.LogoutAsync(); } catch { }
+        }
+    }
+
+    private static async Task UploadAsync(string archivePath, CancellationToken cancellationToken)
+    {
+        var (email, password) = GetCredentials();
+        var branch = NormalizeBranch(AppSettingsStore.Load().BranchCode);
+        bool safeToPrune;
+        try { safeToPrune = BackupContent.CountsFromZip(archivePath).HasBusinessData; }
+        catch { safeToPrune = false; }
+        if (!safeToPrune) Log("Backup contains no verified business data; older MEGA backups will not be pruned.");
+
+        var key = GetKey();
+        byte[]? plain = null;
+        byte[]? encrypted = null;
+        var client = new MegaApiClient();
+        try
+        {
+            plain = await File.ReadAllBytesAsync(archivePath, cancellationToken);
+            encrypted = EncryptPayload(plain, key);
+
+            await client.LoginAsync(email, password);
+            var folder = await GetOrCreateFolderAsync(client);
+            var fileName = branch + "_" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + ".cgba";
+
+            INode uploaded;
+            using (var ms = new MemoryStream(encrypted))
+                uploaded = await client.UploadAsync(ms, fileName, folder);
+
+            // Read the exact object back and compare its hash before recording success and pruning.
+            byte[] remoteBytes;
+            using (var remote = await client.DownloadAsync(uploaded))
+            using (var verifyMs = new MemoryStream())
+            {
+                await remote.CopyToAsync(verifyMs, cancellationToken);
+                remoteBytes = verifyMs.ToArray();
+            }
+            try
+            {
+                var localHash = SHA256.HashData(encrypted);
+                var remoteHash = SHA256.HashData(remoteBytes);
+                if (remoteBytes.Length != encrypted.Length || !CryptographicOperations.FixedTimeEquals(localHash, remoteHash))
+                    throw new InvalidDataException("MEGA upload verification failed: downloaded bytes do not match the uploaded archive.");
+                CryptographicOperations.ZeroMemory(localHash);
+                CryptographicOperations.ZeroMemory(remoteHash);
+            }
+            finally { CryptographicOperations.ZeroMemory(remoteBytes); }
+
+            if (safeToPrune) await PruneOldCopiesAsync(client, folder, branch, uploaded.Id);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            if (plain is not null) CryptographicOperations.ZeroMemory(plain);
+            if (encrypted is not null) CryptographicOperations.ZeroMemory(encrypted);
+            try { await client.LogoutAsync(); } catch { }
+        }
+    }
+
+    private static async Task PruneOldCopiesAsync(MegaApiClient client, INode folder, string branch, string justUploadedId)
+    {
+        try
+        {
+            var prefix = branch + "_";
+            var copies = (await client.GetNodesAsync(folder))
+                .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            // Keep the newest KeepVerifiedCopies files (the one we just uploaded and verified is always the newest by name).
+            foreach (var old in copies.Skip(KeepVerifiedCopies))
+            {
+                try { await client.DeleteAsync(old); }
+                catch (Exception ex) { Log("Could not prune old MEGA backup '" + old.Name + "': " + ex.Message); }
+            }
+        }
+        catch (Exception ex) { Log("MEGA backup retention cleanup failed (old copies left in place): " + ex.Message); }
+    }
+
+    private static async Task<INode> GetOrCreateFolderAsync(MegaApiClient client)
+    {
+        var nodes = (await client.GetNodesAsync()).ToList();
+        var root = nodes.Single(n => n.Type == NodeType.Root);
+        var folder = nodes.FirstOrDefault(n => n.Type == NodeType.Directory && n.ParentId == root.Id &&
+            string.Equals(n.Name, RemoteFolderName, StringComparison.OrdinalIgnoreCase));
+        return folder ?? await client.CreateFolderAsync(RemoteFolderName, root);
+    }
+
+    private static (string email, string password) GetCredentials()
+    {
+        string? email = Environment.GetEnvironmentVariable("CASHIERGOLD_MEGA_EMAIL")
+            ?? Environment.GetEnvironmentVariable("CASHIERGOLD_MEGA_EMAIL", EnvironmentVariableTarget.User);
+        string? password = Environment.GetEnvironmentVariable("CASHIERGOLD_MEGA_PASSWORD")
+            ?? Environment.GetEnvironmentVariable("CASHIERGOLD_MEGA_PASSWORD", EnvironmentVariableTarget.User);
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+            throw new InvalidOperationException("CASHIERGOLD_MEGA_EMAIL / CASHIERGOLD_MEGA_PASSWORD are missing.");
+        return (email.Trim(), password);
+    }
+
+    private static string NormalizeBranch(string? branchCode)
+    {
+        var branch = string.IsNullOrWhiteSpace(branchCode) ? "MAIN" : branchCode.Trim().ToUpperInvariant();
+        if (branch.Length > 32 || branch.Any(c => !char.IsLetterOrDigit(c) && c != '_' && c != '-'))
+            throw new InvalidOperationException("The configured branch code is invalid.");
+        return branch;
+    }
+
+    private static byte[] GetKey()
+    {
+        var encoded = Environment.GetEnvironmentVariable("CASHIERGOLD_BACKUP_KEY");
+        if (string.IsNullOrWhiteSpace(encoded))
+        {
+            try { encoded = Environment.GetEnvironmentVariable("CASHIERGOLD_BACKUP_KEY", EnvironmentVariableTarget.User); }
+            catch { }
+        }
+        if (string.IsNullOrWhiteSpace(encoded)) throw new InvalidOperationException("CASHIERGOLD_BACKUP_KEY is missing.");
+        var key = Convert.FromBase64String(encoded);
+        if (key.Length != 32)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw new InvalidOperationException("CASHIERGOLD_BACKUP_KEY must decode to exactly 32 bytes.");
+        }
+        return key;
+    }
+
+    private static byte[]? GetOldKey()
+    {
+        var encoded = Environment.GetEnvironmentVariable("CASHIERGOLD_BACKUP_KEY_OLD");
+        if (string.IsNullOrWhiteSpace(encoded))
+        {
+            try { encoded = Environment.GetEnvironmentVariable("CASHIERGOLD_BACKUP_KEY_OLD", EnvironmentVariableTarget.User); }
+            catch { }
+        }
+        if (string.IsNullOrWhiteSpace(encoded)) return null;
+        var key = Convert.FromBase64String(encoded);
+        if (key.Length != 32)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            throw new InvalidOperationException("CASHIERGOLD_BACKUP_KEY_OLD must decode to exactly 32 bytes.");
+        }
+        return key;
+    }
+
+    private static byte[] EncryptPayload(byte[] plain, byte[] key)
+    {
+        var nonce = RandomNumberGenerator.GetBytes(12);
+        var cipher = new byte[plain.Length];
+        var tag = new byte[16];
+        using (var aes = new AesGcm(key, tag.Length)) aes.Encrypt(nonce, plain, cipher, tag);
+        var payload = new byte[4 + nonce.Length + tag.Length + cipher.Length];
+        Encoding.ASCII.GetBytes("CGBA").CopyTo(payload, 0);
+        nonce.CopyTo(payload, 4);
+        tag.CopyTo(payload, 16);
+        cipher.CopyTo(payload, 32);
+        CryptographicOperations.ZeroMemory(cipher);
+        CryptographicOperations.ZeroMemory(nonce);
+        CryptographicOperations.ZeroMemory(tag);
+        return payload;
+    }
+
+    private static byte[] DecryptPayload(byte[] payload, byte[] key)
+    {
+        if (payload.Length < 32 || Encoding.ASCII.GetString(payload, 0, 4) != "CGBA")
+            throw new InvalidDataException("Invalid encrypted MEGA backup format.");
+        var plain = new byte[payload.Length - 32];
+        try
+        {
+            using var aes = new AesGcm(key, 16);
+            aes.Decrypt(payload.AsSpan(4, 12), payload.AsSpan(32), payload.AsSpan(16, 16), plain);
+            return plain;
+        }
+        catch { CryptographicOperations.ZeroMemory(plain); throw; }
+    }
+
+    private static DateTime LoadLastUploadUtc()
+    {
+        try
+        {
+            if (File.Exists(LastSuccessPath) && DateTime.TryParse(File.ReadAllText(LastSuccessPath).Trim(), out var localTime))
+                return localTime.ToUniversalTime();
+        }
+        catch { }
+        return DateTime.MinValue;
+    }
+
+    private static void RecordSuccessfulUpload()
+    {
+        _lastUploadUtc = DateTime.UtcNow;
+        try
+        {
+            Directory.CreateDirectory(Root);
+            File.WriteAllText(LastSuccessPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    private static void TryClearPending(string path)
+    {
+        try
+        {
+            if (File.Exists(PendingPath) && string.Equals(File.ReadAllText(PendingPath).Trim(), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                File.Delete(PendingPath);
+        }
+        catch { }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
+    }
+
+    private static void Log(string message)
+    {
+        try
+        {
+            Directory.CreateDirectory(Root);
+            var status = message.Contains("failed", StringComparison.OrdinalIgnoreCase) || message.Contains("failure", StringComparison.OrdinalIgnoreCase)
+                ? "فشل"
+                : message.Contains("succeeded", StringComparison.OrdinalIgnoreCase) || message.Contains("success", StringComparison.OrdinalIgnoreCase)
+                    ? "نجاح" : "معلومات";
+            var user = Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "النظام";
+            var details = message.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+            File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tنسخ سحابي إلى MEGA\t{status}\t{user}\t{details}{Environment.NewLine}", Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    private sealed class SensitiveBytes : IDisposable
+    {
+        private readonly byte[] _bytes;
+        public SensitiveBytes(byte[] bytes) => _bytes = bytes;
+        public void Dispose() => CryptographicOperations.ZeroMemory(_bytes);
+    }
+}
