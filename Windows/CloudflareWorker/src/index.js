@@ -816,6 +816,53 @@ async function getOpenShiftForUser(env, auth, branch) {
   return null;
 }
 
+async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
+  const startMs = new Date(startedAt || "").getTime();
+  if (!Number.isFinite(startMs)) return { cashSales: 0, cardSales: 0, traderPayments: 0, shopPurchases: 0 };
+  const rs = await env.DB.prepare(
+    "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 ORDER BY id ASC LIMIT 20000"
+  ).bind(auth.companyCode, branch).all();
+  let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0;
+  for (const row of (rs.results || [])) {
+    const p = eventPayload(row.payload);
+    const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
+    const eventMs = new Date(stamp || row.created_at || "").getTime();
+    if (!Number.isFinite(eventMs) || eventMs < startMs) continue;
+    const actor = extractEventActor(row, p);
+    if (!actorMatchesUser(actor, auth.username, auth.displayName)) continue;
+
+    if (row.entity_type === "Sale" || row.entity_type === "Return") {
+      if (row.entity_type === "Sale" && row.operation !== "Create") continue;
+      const sale = p?.Sale || p?.sale || p || {};
+      const total = Math.abs(Number(sale.Total ?? sale.total ?? 0));
+      if (!Number.isFinite(total)) continue;
+      const isReturn = row.entity_type === "Return" || sale.IsReturn === true || sale.isReturn === true;
+      const sign = isReturn ? -1 : 1;
+      const method = String(sale.PaymentMethod || sale.paymentMethod || "Cash").trim().toLowerCase();
+      if (method === "card") cardSales += sign * total;
+      else cashSales += sign * total;
+      continue;
+    }
+
+    if (row.entity_type === "ShopPurchase" || row.entity_type === "TraderPayment" || row.entity_type === "Expense") {
+      const expense = p?.Expense || p?.expense || p || {};
+      const amount = Number(expense.Amount ?? expense.amount ?? p?.Total ?? p?.total ?? p?.Price ?? p?.price ?? 0);
+      if (!Number.isFinite(amount) || amount <= 0) continue;
+      const category = String(p?.Category || p?.category || "").trim();
+      const description = String(expense.Description || expense.description || p?.Description || p?.description || "").trim();
+      if (row.entity_type === "ShopPurchase" || category === "ShopPurchase" || description.startsWith("شراء منتج للمحل:")) shopPurchases += amount;
+      else if (row.entity_type === "TraderPayment" || category === "TraderPayment" || description.startsWith("دفع فاتورة لتاجر:")) traderPayments += amount;
+    }
+  }
+  const roundMoney = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  return {
+    cashSales: roundMoney(cashSales),
+    cardSales: roundMoney(cardSales),
+    traderPayments: roundMoney(traderPayments),
+    shopPurchases: roundMoney(shopPurchases)
+  };
+}
+
 function isShiftScopedExpenseEvent(entityType, p) {
   if (entityType === "ShopPurchase" || entityType === "TraderPayment") return true;
   if (entityType !== "Expense") return false;
@@ -1030,6 +1077,23 @@ async function handleMobileOperations(req, url, env, auth) {
     const latestShift = await env.DB.prepare("SELECT operation FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 AND COALESCE(json_extract(payload,'$.UserName'),json_extract(payload,'$.userName'),'')=? ORDER BY id DESC LIMIT 1").bind(auth.companyCode, branch, userName).first();
     if (operation === "Start" && latestShift?.operation === "Start") return { status: 409, body: { error: "يوجد شيفت مفتوح لهذا المستخدم" } };
     if (operation === "Close" && latestShift?.operation !== "Start") return { status: 409, body: { error: "لا يوجد شيفت مفتوح لإغلاقه" } };
+    if (operation === "Close") {
+      const openShift = await getOpenShiftForUser(env, auth, branch);
+      if (openShift) {
+        const totals = await calculateShiftTotalsForUser(env, auth, branch, openShift.startedAt);
+        const shift = (b.payload.Shift ?? b.payload.shift ?? {}) ;
+        shift.Status = "Closed";
+        shift.StartedAt = openShift.startedAt;
+        shift.ClosedAt = String(shift.ClosedAt || shift.closedAt || b.payload.ClosedAt || now());
+        shift.CashSales = totals.cashSales;
+        shift.CardSales = totals.cardSales;
+        shift.TraderPayments = totals.traderPayments;
+        shift.ShopPurchases = totals.shopPurchases;
+        b.payload.Shift = shift;
+        b.payload.UserName = auth.username;
+        b.payload.DisplayName = auth.displayName || auth.username;
+      }
+    }
   }
   const clientRequestId = String(b.requestId || "").trim();
   const eventId = clientRequestId ? (auth.companyCode + ":MOBILE:" + clientRequestId) : (auth.companyCode + ":MOBILE:" + crypto.randomUUID());
@@ -1050,6 +1114,10 @@ async function handleMobileReturn(req, env, auth) {
     return { status: 403, body: { error: "غير مصرح بتسجيل مرتجع لفرع آخر غير فرعك المعيّن" } };
   }
   const branch = await mobileBranch(env, auth, b.branchCode);
+  if (isStaffRestrictedToBranch(auth)) {
+    const openShift = await getOpenShiftForUser(env, auth, branch);
+    if (!openShift) return { status: 409, body: { error: "ابدأ شفتك أولاً قبل تسجيل المرتجع" } };
+  }
   const originalInvoiceNo = String(b.originalInvoiceNo || "").trim(), requestId = String(b.requestId || "").trim();
   if (!branch || !originalInvoiceNo || !requestId || !Array.isArray(b.items) || !b.items.length) return { status: 400, body: { error: "الفرع والفاتورة والأصناف مطلوبة" } };
   const eventId = auth.companyCode + ":MOBILE_RETURN:" + requestId;
