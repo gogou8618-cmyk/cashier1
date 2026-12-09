@@ -214,15 +214,17 @@ const archiveDownloadJson = await archiveDownload.json();
 ok(archiveDownload.status === 200 && archiveDownloadJson.payloadBase64 === encryptedArchive, "تنزيل أحدث أرشيف R2 والتحقق من تطابق البايتات");
 const crossCompanyArchive = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${archiveUploadJson.id}`, { headers: { "X-CashierGold-Key": "owner-secret" } }), env);
 ok(crossCompanyArchive.status === 404, "منع شركة أخرى من الوصول إلى أرشيف R2");
+const retentionUploads = [];
 for (let n = 0; n < 3; n++) {
-  await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+  const response = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
     method: "POST",
-    headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
+    headers: goldAcmeHeaders,
     body: JSON.stringify({ branchCode: "AC1", label: "Retention " + n, payloadBase64: encryptedArchive, allowPrune: true })
   }), env);
+  retentionUploads.push({ status: response.status, body: await response.json() });
 }
 const retainedArchives = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='ACME' AND branch_code='AC1' AND kind='desktop-archive'").first();
-ok(retainedArchives.c === 2, "الاحتفاظ بآخر نسختين مشفرتين لكل فرع بعد تحقق النسخة الجديدة");
+ok(retainedArchives.c === 2, "الاحتفاظ بآخر نسختين مشفرتين لكل فرع بعد تحقق النسخة الجديدة: " + JSON.stringify({ count: retainedArchives.c, uploads: retentionUploads }));
 const acmeSecondBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC2", name: "فرع مركزي" }) }), env);
 const acmeSecondBranch = await acmeSecondBranchResponse.json();
 ok(acmeSecondBranchResponse.status === 200 && !!acmeSecondBranch.key, "مفتاح الإدارة المركزي ينشئ فرعًا داخل الشركة المحددة");
