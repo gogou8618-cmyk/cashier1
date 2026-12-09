@@ -47,7 +47,7 @@ public partial class SalesPage:Page{
   M("pay_card","إجمالي البيع بالبطاقة",r.CardSales);
   M("trader_bill","دفع فاتورة لتاجر",r.TraderPayments);
   M("shop_cost","شراء منتج للمحل",r.ShopPurchases);
-  M("expense","مصروفات عامة",r.GeneralExpenses);
+  M("expenses_log","مصروفات عامة",r.GeneralExpenses);
   M("shift_net","إجمالي النقدية الفعلية بعد خصم المصاريف",actualCash,true);
   var cmp=new StackPanel();
   var cmpTitle=new TextBlock{Text=LanguageManager.T("مقارنة المبيعات مع آخر يوم بيع لنفس المستخدم"),FontSize=16,FontWeight=FontWeights.Bold};
