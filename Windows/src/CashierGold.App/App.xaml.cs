@@ -125,8 +125,14 @@ public partial class App : Application
             BranchId INTEGER NOT NULL, UserId INTEGER NOT NULL,
             StartedAt TEXT NOT NULL, ClosedAt TEXT NULL,
             Status TEXT NOT NULL, CashSales TEXT NOT NULL, CardSales TEXT NOT NULL,
-            TraderPayments TEXT NOT NULL, ShopPurchases TEXT NOT NULL
+            TraderPayments TEXT NOT NULL, ShopPurchases TEXT NOT NULL,
+            GeneralExpenses TEXT NOT NULL DEFAULT '0'
         );");
+        try { db.Database.ExecuteSqlRaw("ALTER TABLE Shifts ADD COLUMN CashSales TEXT NOT NULL DEFAULT '0';"); } catch { }
+        try { db.Database.ExecuteSqlRaw("ALTER TABLE Shifts ADD COLUMN CardSales TEXT NOT NULL DEFAULT '0';"); } catch { }
+        try { db.Database.ExecuteSqlRaw("ALTER TABLE Shifts ADD COLUMN TraderPayments TEXT NOT NULL DEFAULT '0';"); } catch { }
+        try { db.Database.ExecuteSqlRaw("ALTER TABLE Shifts ADD COLUMN ShopPurchases TEXT NOT NULL DEFAULT '0';"); } catch { }
+        try { db.Database.ExecuteSqlRaw("ALTER TABLE Shifts ADD COLUMN GeneralExpenses TEXT NOT NULL DEFAULT '0';"); } catch { }
         try { db.Database.ExecuteSqlRaw("ALTER TABLE Suppliers ADD COLUMN CompanyName TEXT NOT NULL DEFAULT '';"); } catch { }
         try { db.Database.ExecuteSqlRaw("ALTER TABLE Branches ADD COLUMN CompanyId INTEGER NOT NULL DEFAULT 1;"); } catch { }
         try { db.Database.ExecuteSqlRaw("CREATE TABLE IF NOT EXISTS Companies (Id INTEGER NOT NULL CONSTRAINT PK_Companies PRIMARY KEY AUTOINCREMENT, Code TEXT NOT NULL, Name TEXT NOT NULL, Address TEXT NOT NULL DEFAULT '', Phone TEXT NOT NULL DEFAULT '', IsActive INTEGER NOT NULL DEFAULT 1);"); } catch { }
