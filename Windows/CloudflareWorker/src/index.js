@@ -1066,7 +1066,12 @@ async function handleMobileOperations(req, url, env, auth) {
       return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة البيع" } };
     }
   }
-  if (type === "Expense" && (!(Number(b.payload.Expense?.Amount ?? b.payload.Amount ?? b.payload.amount) > 0))) return { status: 400, body: { error: "مبلغ المصروف غير صالح" } };
+  if (type === "Expense") {
+    const expense = b.payload.Expense ?? b.payload.expense ?? b.payload;
+    const amount = Number(expense.Amount ?? expense.amount ?? b.payload.Amount ?? b.payload.amount ?? 0);
+    const description = String(expense.Description ?? expense.description ?? b.payload.Description ?? "").trim();
+    if (!(amount > 0) || !description) return { status: 400, body: { error: "أدخل وصف المصروف ومبلغًا صحيحًا" } };
+  }
   if (type === "ShopPurchase" && (!(Number(b.payload.Total ?? b.payload.Amount ?? b.payload.Price ?? 0) > 0) || !String(b.payload.ProductName || b.payload.Name || "").trim())) return { status: 400, body: { error: "اسم المنتج والمبلغ مطلوبان" } };
   if (type === "TraderPayment" && (!(Number(b.payload.Amount ?? 0) > 0) || !String(b.payload.TraderName || b.payload.SupplierName || "").trim())) return { status: 400, body: { error: "اسم التاجر والمبلغ مطلوبان" } };
   if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0)))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة الاستلام" } };
