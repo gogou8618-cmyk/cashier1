@@ -17,7 +17,7 @@ public partial class SalesPage:Page{
   }
   Load();
  }
- void Load(){using var db=new AppDbContext();Grid.ItemsSource=(from s in db.Shifts.AsNoTracking() join u in db.Users.AsNoTracking() on s.UserId equals u.Id orderby s.StartedAt descending select new ShiftRow{Id=s.Id,UserId=s.UserId,UserName=u.UserName,DisplayName=u.DisplayName,StartedAt=s.StartedAt,ClosedAt=s.ClosedAt,Status=s.Status,CashSales=s.CashSales,CardSales=s.CardSales,TraderPayments=s.TraderPayments,ShopPurchases=s.ShopPurchases,GeneralExpenses=s.GeneralExpenses}).ToList();}
+ void Load(){using var db=new AppDbContext();var query=from s in db.Shifts.AsNoTracking() join u in db.Users.AsNoTracking() on s.UserId equals u.Id select new ShiftRow{Id=s.Id,BranchId=s.BranchId,UserId=s.UserId,UserName=u.UserName,DisplayName=u.DisplayName,StartedAt=s.StartedAt,ClosedAt=s.ClosedAt,Status=s.Status,CashSales=s.CashSales,CardSales=s.CardSales,TraderPayments=s.TraderPayments,ShopPurchases=s.ShopPurchases,GeneralExpenses=s.GeneralExpenses};if(!Session.IsOwner)query=query.Where(x=>x.BranchId==(Session.CurrentUser?.BranchId??1));Grid.ItemsSource=query.OrderByDescending(x=>x.StartedAt).ToList();}
  void Open_Click(object s,RoutedEventArgs e)
  {
   if((s as Button)?.Tag is not ShiftRow r)return;
@@ -25,7 +25,7 @@ public partial class SalesPage:Page{
   var currentSales=r.CashSales+r.CardSales;
   var actualCash = Math.Max(0m, r.CashSales - r.TraderPayments - r.ShopPurchases - r.GeneralExpenses);
   var day=r.StartedAt.Date;
-  var branchId=Session.CurrentUser?.BranchId??1;
+  var branchId=r.BranchId;
   var previousShift=db.Shifts.AsNoTracking().Where(x=>x.UserId==r.UserId&&x.BranchId==branchId&&x.StartedAt<r.StartedAt).OrderByDescending(x=>x.StartedAt).FirstOrDefault();
   var previousSales=previousShift==null ? 0m : previousShift.CashSales + previousShift.CardSales;
   var previousActualCash=previousShift==null ? 0m : Math.Max(0m, previousShift.CashSales - previousShift.TraderPayments - previousShift.ShopPurchases - previousShift.GeneralExpenses);
@@ -92,7 +92,7 @@ public partial class SalesPage:Page{
 
  public class ShiftRow
  {
-  public long Id{get;set;}public int UserId{get;set;}public string UserName{get;set;}="";public string DisplayName{get;set;}="";public DateTime StartedAt{get;set;}public DateTime? ClosedAt{get;set;}public string Status{get;set;}="";public decimal CashSales{get;set;}public decimal CardSales{get;set;}public decimal TraderPayments{get;set;}public decimal ShopPurchases{get;set;}public decimal GeneralExpenses{get;set;}
+  public long Id{get;set;}public int BranchId{get;set;}public int UserId{get;set;}public string UserName{get;set;}="";public string DisplayName{get;set;}="";public DateTime StartedAt{get;set;}public DateTime? ClosedAt{get;set;}public string Status{get;set;}="";public decimal CashSales{get;set;}public decimal CardSales{get;set;}public decimal TraderPayments{get;set;}public decimal ShopPurchases{get;set;}public decimal GeneralExpenses{get;set;}
   public string DateOnlyText => StartedAt.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
   public string StartedText => Fmt.DateTime12(StartedAt);
   public string ClosedText => Fmt.DateTime12(ClosedAt);
