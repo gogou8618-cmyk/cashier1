@@ -1573,7 +1573,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
 
   const visibleNav = useMemo(
     () => WINDOWS_NAV.filter((n) => canAccessRoute(session?.role, n.route, 'windows', session?.username)),
-    [session?.role]
+    [session?.role, session?.username]
   );
 
   const handleDesktopLogin = async (u = username, p = password, c = companyCode) => {
