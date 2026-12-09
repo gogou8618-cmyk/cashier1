@@ -1605,7 +1605,6 @@ export const DesktopSalesShiftsPanel: React.FC<{
         let traderPayments = getNum(sh, 'TraderPayments', 'traderPayments');
         let shopPurchases = getNum(sh, 'ShopPurchases', 'shopPurchases');
         let generalExpenses = getNum(sh, 'GeneralExpenses', 'generalExpenses');
-        const userName = getStr(p, 'UserName', 'userName') || session.displayName || session.username;
         const displayName = getStr(p, 'DisplayName', 'displayName');
         const userTargets = new Set([userName, displayName].map((v) => (v || '').trim().toLowerCase()).filter(Boolean));
         const reconcileCash = cashSales === 0;
