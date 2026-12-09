@@ -739,7 +739,7 @@ const managerClosedShiftPayload = JSON.parse(managerClosedShiftRow.payload).Shif
 ok(managerClosedShiftPayload.GeneralExpenses === 40, "إدراج المصروفات العامة في صافي تقرير الشفت");
 const managerClosedExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
 const ownerExpenseHistory = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
-ok(managerClosedExpenses.events.length === 0 && ownerExpenseHistory.events.length === 1, "بعد إغلاق الشفت يخفي النظام مصروفات المدير عنه ويحتفظ بسجلها لصاحب الشركة");
+ok(managerClosedExpenses.events.length === 1 && ownerExpenseHistory.events.length === 1, "سجل المصروفات العامة يظل ظاهرًا لإدارة الفرع وصاحب الشركة بعد إغلاق الشفت");
 const ownerNoShiftExpense = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "owner-expense-no-shift", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "مصروف بدون شفت", Amount: 20 } } })
