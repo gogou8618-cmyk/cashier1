@@ -17,7 +17,7 @@ public partial class SalesPage:Page{
   }
   Load();
  }
- void Load(){using var db=new AppDbContext();var currentBranchId=Session.CurrentUser?.BranchId??1;var query=from s in db.Shifts.AsNoTracking() join u in db.Users.AsNoTracking() on s.UserId equals u.Id select new ShiftRow{Id=s.Id,BranchId=s.BranchId,UserId=s.UserId,UserName=u.UserName,DisplayName=u.DisplayName,StartedAt=s.StartedAt,ClosedAt=s.ClosedAt,Status=s.Status,CashSales=s.CashSales,CardSales=s.CardSales,TraderPayments=s.TraderPayments,ShopPurchases=s.ShopPurchases,GeneralExpenses=s.GeneralExpenses};if(!Session.IsOwner)query=query.Where(x=>x.BranchId==currentBranchId);Grid.ItemsSource=query.OrderByDescending(x=>x.StartedAt).ToList();}
+ void Load(){using var db=new AppDbContext();var currentUser=Session.CurrentUser;var currentBranchId=currentUser==null?1:currentUser.BranchId;var query=from s in db.Shifts.AsNoTracking() join u in db.Users.AsNoTracking() on s.UserId equals u.Id select new ShiftRow{Id=s.Id,BranchId=s.BranchId,UserId=s.UserId,UserName=u.UserName,DisplayName=u.DisplayName,StartedAt=s.StartedAt,ClosedAt=s.ClosedAt,Status=s.Status,CashSales=s.CashSales,CardSales=s.CardSales,TraderPayments=s.TraderPayments,ShopPurchases=s.ShopPurchases,GeneralExpenses=s.GeneralExpenses};if(!Session.IsOwner)query=query.Where(x=>x.BranchId==currentBranchId);Grid.ItemsSource=query.OrderByDescending(x=>x.StartedAt).ToList();}
  void Open_Click(object s,RoutedEventArgs e)
  {
   if((s as Button)?.Tag is not ShiftRow r)return;
