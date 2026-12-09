@@ -635,25 +635,34 @@ await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "tp-c-1", branchCode: "BR1", entityType: "TraderPayment", operation: "Create", payload: { TraderName: "تاجر الذهب", Amount: 300, EmployeeName: "cashier-br1", CreatedAt: today + "T09:05:00" } })
 }), env);
-await worker.fetch(new Request("https://x/api/mobile/operations", {
+const genericReturnBlocked = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "ret-c-1", branchCode: "BR1", entityType: "Return", operation: "Create", payload: { Sale: { InvoiceNo: "R-C1", Total: 100, CashierName: "cashier-br1", CreatedAt: today + "T09:10:00", IsReturn: true }, OriginalInvoiceNo: "BR1-900", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] } })
+  body: JSON.stringify({ requestId: "generic-ret-blocked", branchCode: "BR1", entityType: "Return", operation: "Create", payload: { OriginalInvoiceNo: "BR1-900", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] } })
 }), env);
+ok(genericReturnBlocked.status === 400, "منع إنشاء مرتجع عبر مسار العمليات العام لتجنب تجاوز التحقق من الفاتورة والكميات");
+const cashierReturnRes = await worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ret-c-1", branchCode: "BR1", originalInvoiceNo: "BR1-900", items: [{ barcode: "SKU-BR1", quantity: 1 }] })
+}), env);
+const cashierReturnJson = await cashierReturnRes.json();
+ok(cashierReturnRes.status === 201, "الكاشير ينفذ المرتجع عبر المسار المحقق من الفاتورة والكمية");
 await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: today + "T08:30:00" }, UserName: "desktopmgr" } })
 }), env);
-await worker.fetch(new Request("https://x/api/mobile/operations", {
+const managerReturnRes = await worker.fetch(new Request("https://x/api/mobile/returns", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "ret-m-1", branchCode: "BR1", entityType: "Return", operation: "Create", payload: { Sale: { InvoiceNo: "R-M1", Total: 200, CashierName: "desktopmgr", CreatedAt: today + "T09:15:00", IsReturn: true }, OriginalInvoiceNo: "BR1-900", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] } })
+  body: JSON.stringify({ requestId: "ret-m-1", branchCode: "BR1", originalInvoiceNo: "BR1-900", items: [{ barcode: "SKU-BR1", quantity: 1 }] })
 }), env);
+const managerReturnJson = await managerReturnRes.json();
+ok(managerReturnRes.status === 201, "المدير ينفذ المرتجع عبر المسار المحقق من الفاتورة والكمية");
 
 const cOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
 const mOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
 const cOpenShop = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=ShopPurchase", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
 ok(
-  cOpenRet.events.length === 1 && cOpenRet.events[0].payload?.Sale?.InvoiceNo === "R-C1" &&
-  mOpenRet.events.length === 1 && mOpenRet.events[0].payload?.Sale?.InvoiceNo === "R-M1" &&
+  cOpenRet.events.length === 1 && cOpenRet.events[0].payload?.Sale?.InvoiceNo === cashierReturnJson.invoiceNo &&
+  mOpenRet.events.length === 1 && mOpenRet.events[0].payload?.Sale?.InvoiceNo === managerReturnJson.invoiceNo &&
   cOpenShop.events.length >= 1,
   "كل مستخدم (كاشير/مدير) يرى مرتجعاته الخاصة فقط ومشتريات المحل في الشفت المفتوح"
 );
@@ -669,6 +678,15 @@ const cClosedRet = await (await worker.fetch(new Request("https://x/api/mobile/o
 const cClosedShop = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=ShopPurchase", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
 const cClosedTrader = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=TraderPayment", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
 ok(cClosedRet.events.length === 0 && cClosedShop.events.length === 0 && cClosedTrader.events.length === 0, "بعد تقفيل الشفت تختفي المرتجعات ومشتريات المحل ودفع التجار عن الكاشير");
+const noShiftShop = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sp-no-shift", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "أكياس", Amount: 20 } })
+}), env);
+const noShiftTrader = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "tp-no-shift", branchCode: "BR1", entityType: "TraderPayment", operation: "Create", payload: { TraderName: "تاجر", Amount: 20 } })
+}), env);
+ok(noShiftShop.status === 409 && noShiftTrader.status === 409, "الخادم يمنع مشتريات المحل ومدفوعات التجار بعد إغلاق شفت المستخدم");
 
 // Owner still sees ALL historical returns & can filter by single user
 const ownerAllRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
