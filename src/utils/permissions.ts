@@ -68,9 +68,11 @@ export function isGoldAdmin(role?: string | null, username?: string | null): boo
 export function canAccessRoute(
   role: string | undefined | null,
   route: string,
-  platform: 'windows' | 'mobile' = 'windows'
+  platform: 'windows' | 'mobile' = 'windows',
+  username?: string | null
 ): boolean {
-  if (platform === 'mobile' && (route === 'backup' || route === 'pos')) {
+  if (route === 'backup') return platform !== 'mobile' && isGoldAdmin(role, username);
+  if (platform === 'mobile' && route === 'pos') {
     return false;
   }
   const r = normalizeRole(role);
@@ -105,10 +107,11 @@ export function canAccessSettings(role?: string | null): boolean {
 
 export function canAccessBackup(
   role?: string | null,
-  platform: 'windows' | 'mobile' = 'windows'
+  platform: 'windows' | 'mobile' = 'windows',
+  username?: string | null
 ): boolean {
   if (platform === 'mobile') return false;
-  return isOwnerOrAdmin(role);
+  return isGoldAdmin(role, username);
 }
 
 export function getRoleLabel(role: string | undefined | null, english: boolean): string {
