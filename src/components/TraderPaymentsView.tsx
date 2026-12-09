@@ -120,26 +120,21 @@ export const TraderPaymentsView: React.FC<Props> = ({
     setMessage(null);
     try {
       const nowIso = new Date().toISOString();
-      const staff = session.displayName || session.username;
       const desc = `دفع فاتورة لتاجر: ${cleanTrader}${cleanCompany ? ` | ${cleanCompany}` : ''}`;
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),
         branchCode: formBranch,
-        entityType: 'Expense',
+        entityType: 'TraderPayment',
         operation: 'Create',
         payload: {
-          Expense: {
-            Description: desc,
-            Amount: amt,
-            CreatedAt: nowIso,
-          },
-          BranchCode: formBranch,
-          Category: 'TraderPayment',
           TraderName: cleanTrader,
           CompanyName: cleanCompany,
           Phone: cleanPhone,
-          UserName: staff,
-          EmployeeName: staff,
+          Description: desc,
+          Amount: amt,
+          CreatedAt: nowIso,
+          UserName: session.username,
+          DisplayName: session.displayName,
         },
       });
       setMessage(tr(english, 'تم تسجيل دفعة التاجر.', 'Trader payment recorded.'));
