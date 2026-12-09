@@ -1114,12 +1114,12 @@ async function handleMobileReturn(req, env, auth) {
     return { status: 403, body: { error: "غير مصرح بتسجيل مرتجع لفرع آخر غير فرعك المعيّن" } };
   }
   const branch = await mobileBranch(env, auth, b.branchCode);
+  const originalInvoiceNo = String(b.originalInvoiceNo || "").trim(), requestId = String(b.requestId || "").trim();
+  if (!branch || !originalInvoiceNo || !requestId || !Array.isArray(b.items) || !b.items.length) return { status: 400, body: { error: "الفرع والفاتورة والأصناف مطلوبة" } };
   if (isStaffRestrictedToBranch(auth)) {
     const openShift = await getOpenShiftForUser(env, auth, branch);
     if (!openShift) return { status: 409, body: { error: "ابدأ شفتك أولاً قبل تسجيل المرتجع" } };
   }
-  const originalInvoiceNo = String(b.originalInvoiceNo || "").trim(), requestId = String(b.requestId || "").trim();
-  if (!branch || !originalInvoiceNo || !requestId || !Array.isArray(b.items) || !b.items.length) return { status: 400, body: { error: "الفرع والفاتورة والأصناف مطلوبة" } };
   const eventId = auth.companyCode + ":MOBILE_RETURN:" + requestId;
   const duplicate = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
   if (duplicate) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
