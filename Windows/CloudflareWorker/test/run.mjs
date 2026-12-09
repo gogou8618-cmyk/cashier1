@@ -283,7 +283,7 @@ await call("POST", "/api/sync/push", "owner-secret", [
   env2("MOBILE-SHIFT-CLOSE-1", "MAIN", "Shift", "Close", { Shift: { Status: "Closed", StartedAt: today + "T08:00:00", ClosedAt: today + "T16:00:00", CashSales: 75.5, CardSales: 25, TraderPayments: 12, ShopPurchases: 10 }, UserName: "cashier" }),
   env2("MOBILE-PRODUCT-1", "MAIN", "Product", "Upsert", { Barcode: "SKU-1", Name: "منتج اختبار", IsActive: true })
 ]);
-await call("POST", "/api/sync/push", b1, [
+await call("POST", "/api/sync/push", nk, [
   env2("MOBILE-SALE-BR1", "BR1", "Sale", "Create", { Sale: { InvoiceNo: "BR1-900", Total: 900, CreatedAt: today + "T11:00:00" }, BranchCode: "BR1", Items: [{ Barcode: "SKU-BR1", Quantity: 9 }] })
 ]);
 const mobileSummary = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=MAIN&localDate=" + today, { headers: { Authorization: `Bearer ${firstAccess}` } }), env);
