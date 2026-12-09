@@ -201,7 +201,7 @@ const archiveUpload = await worker.fetch(new Request("https://x/api/admin/backup
   body: JSON.stringify({ branchCode: "AC1", label: "Test archive", payloadBase64: encryptedArchive, allowPrune: false })
 }), env);
 const archiveUploadJson = await archiveUpload.json();
-ok(archiveUpload.status === 201 && archiveUploadJson.storage === "r2" && archiveUploadJson.encrypted === true, "رفع أرشيف Windows مشفر إلى R2 مع نطاق الشركة والفرع");
+ok(archiveUpload.status === 201 && archiveUploadJson.storage === "r2" && archiveUploadJson.encrypted === true, "رفع أرشيف Windows مشفر إلى R2 مع نطاق الشركة والفرع: " + archiveUpload.status + " " + JSON.stringify(archiveUploadJson));
 const archiveDownload = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC1", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const archiveDownloadJson = await archiveDownload.json();
 ok(archiveDownload.status === 200 && archiveDownloadJson.payloadBase64 === encryptedArchive, "تنزيل أحدث أرشيف R2 والتحقق من تطابق البايتات");
