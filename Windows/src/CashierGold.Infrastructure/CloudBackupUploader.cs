@@ -26,6 +26,7 @@ internal static class CloudBackupUploader
     private static readonly string LastSuccessPath = Path.Combine(Root, "r2-last-upload.txt");
     private static readonly string LogPath = Path.Combine(Root, "backup-activity.log");
     private static DateTime _lastUploadUtc = LoadLastUploadUtc();
+    private static DateTime _lastAttemptUtc = DateTime.MinValue;
     private static readonly Timer RetryTimer = new(_ => _ = RetryPendingAsync(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
 
     private sealed class UploadResponse
@@ -78,6 +79,7 @@ internal static class CloudBackupUploader
             if (!IsConfigured || !await Gate.WaitAsync(0)) return;
             try
             {
+                _lastAttemptUtc = DateTime.UtcNow;
                 await UploadAsync(archivePath, CancellationToken.None);
                 RecordSuccessfulUpload();
                 TryClearPending(archivePath);
@@ -109,9 +111,11 @@ internal static class CloudBackupUploader
             var path = File.ReadAllText(PendingPath, Encoding.UTF8).Trim();
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
             if (DateTime.UtcNow - _lastUploadUtc < preferences.CloudInterval) return;
+            if (DateTime.UtcNow - _lastAttemptUtc < TimeSpan.FromMinutes(5)) return;
             if (!await Gate.WaitAsync(0)) return;
             try
             {
+                _lastAttemptUtc = DateTime.UtcNow;
                 await UploadAsync(path, CancellationToken.None);
                 RecordSuccessfulUpload();
                 TryClearPending(path);
@@ -131,6 +135,7 @@ internal static class CloudBackupUploader
         await Gate.WaitAsync(cancellationToken);
         try
         {
+            _lastAttemptUtc = DateTime.UtcNow;
             await UploadAsync(archivePath, cancellationToken);
             RecordSuccessfulUpload();
             TryClearPending(archivePath);
@@ -391,6 +396,7 @@ internal static class CloudBackupUploader
     private static void RecordSuccessfulUpload()
     {
         _lastUploadUtc = DateTime.UtcNow;
+        _lastAttemptUtc = _lastUploadUtc;
         try
         {
             Directory.CreateDirectory(Root);
