@@ -5,83 +5,85 @@
  WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize" ShowInTaskbar="False"
  Background="Transparent" FlowDirection="RightToLeft" Icon="Assets/cashier-gold.ico"
  TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType" SizeChanged="LoginWindow_SizeChanged">
- <Border CornerRadius="20" TextElement.Foreground="{DynamicResource TextBrush}" Background="{DynamicResource AppBackground}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.3" ClipToBounds="True">
+ <Border CornerRadius="20" TextElement.Foreground="{DynamicResource TextBrush}" Background="{DynamicResource AppBackground}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.2" ClipToBounds="True">
   <Grid>
-   <Grid.RowDefinitions><RowDefinition Height="58"/><RowDefinition Height="*"/><RowDefinition Height="46"/></Grid.RowDefinitions>
+   <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition Height="*"/><RowDefinition Height="46"/></Grid.RowDefinitions>
 
-   <!-- Ambient glossy crystal glows matching Web/Android -->
+   <!-- Subtle crystal grid + ambient cyan/gold glow + faint centered emblem -->
+   <Border Grid.RowSpan="3" IsHitTestVisible="False" Background="{DynamicResource GridPatternBrush}"/>
    <Canvas Grid.RowSpan="3" IsHitTestVisible="False" ClipToBounds="True">
     <Ellipse Canvas.Left="-120" Canvas.Top="-100" Width="520" Height="520">
      <Ellipse.Fill>
-      <RadialGradientBrush><GradientStop Color="#285CE1F6" Offset="0"/><GradientStop Color="#005CE1F6" Offset="1"/></RadialGradientBrush>
+      <RadialGradientBrush><GradientStop Color="#265CE1F6" Offset="0"/><GradientStop Color="#005CE1F6" Offset="1"/></RadialGradientBrush>
      </Ellipse.Fill>
     </Ellipse>
-    <Ellipse Canvas.Left="700" Canvas.Top="340" Width="560" Height="560">
+    <Ellipse Canvas.Left="680" Canvas.Top="300" Width="560" Height="560">
      <Ellipse.Fill>
-      <RadialGradientBrush><GradientStop Color="#2AEAB949" Offset="0"/><GradientStop Color="#00EAB949" Offset="1"/></RadialGradientBrush>
+      <RadialGradientBrush><GradientStop Color="#24EAB949" Offset="0"/><GradientStop Color="#00EAB949" Offset="1"/></RadialGradientBrush>
      </Ellipse.Fill>
     </Ellipse>
    </Canvas>
+   <Image Grid.Row="1" Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Width="400" Height="400" Stretch="Uniform" Opacity="0.05" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality"/>
 
-   <Border Grid.Row="0" Background="{DynamicResource GlassTitleBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="0,0,0,1" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+   <Border Grid.Row="0" Background="{DynamicResource GlassTitleBrush}" BorderBrush="{DynamicResource ChromeEdgeBrush}" BorderThickness="0,0,0,1" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
     <Grid Margin="18,0">
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
-      <Image Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Width="40" Height="40" Stretch="Uniform" Margin="0,0,10,0" SnapsToDevicePixels="True" UseLayoutRounding="True" RenderOptions.BitmapScalingMode="HighQuality"/>
-      <StackPanel VerticalAlignment="Center"><TextBlock Text="Cashier Gold" Foreground="{DynamicResource GoldBrush}" FontSize="19" FontWeight="Bold"/><TextBlock Text="Sales &amp; Inventory Management" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="9.5"/></StackPanel>
+      <Image Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Width="36" Height="36" Stretch="Uniform" Margin="0,0,10,0" SnapsToDevicePixels="True" UseLayoutRounding="True" RenderOptions.BitmapScalingMode="HighQuality"/>
+      <StackPanel VerticalAlignment="Center"><TextBlock Text="Cashier Gold" Foreground="{DynamicResource GoldBrush}" FontSize="17" FontWeight="ExtraBold"/><TextBlock Text="Sales &amp; Inventory Management" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="9.5"/></StackPanel>
      </StackPanel>
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-      <Button x:Name="LoginThemeButton" Content="" Width="42" Height="38" Style="{StaticResource IconButtonStyle}" Click="Theme_Click" ToolTip="Theme"/>
-      <ComboBox x:Name="LoginLanguageBox" Style="{StaticResource PillComboStyle}" Width="140" Height="38" SelectedIndex="0" SelectionChanged="LoginLanguage_SelectionChanged" Margin="8,0,8,0"><ComboBoxItem Content="العربية" Tag="ar"/><ComboBoxItem Content="English" Tag="en"/></ComboBox>
-      <Button Content="{local:Ico cross}" Width="42" Height="38" Style="{StaticResource IconButtonStyle}" Click="Close_Click"/>
+      <Button x:Name="LoginThemeButton" Content="" Width="36" Height="34" Style="{StaticResource IconButtonStyle}" Click="Theme_Click" ToolTip="Theme"/>
+      <ComboBox x:Name="LoginLanguageBox" Style="{StaticResource PillComboStyle}" Width="130" Height="34" SelectedIndex="0" SelectionChanged="LoginLanguage_SelectionChanged" Margin="6,0,8,0"><ComboBoxItem Content="العربية" Tag="ar"/><ComboBoxItem Content="English" Tag="en"/></ComboBox>
+      <Button Content="×" Width="34" Height="30" Style="{StaticResource CaptionButtonStyle}" Background="#E11D48" Foreground="White" FontFamily="Segoe UI Symbol" FontWeight="Bold" Click="Close_Click"/>
      </StackPanel>
     </Grid>
    </Border>
 
    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-   <Grid x:Name="LoginBodyGrid" Margin="18,12,18,12">
-    <Grid.ColumnDefinitions><ColumnDefinition x:Name="BrandColumn" Width="1*"/><ColumnDefinition Width="1.18*"/></Grid.ColumnDefinitions>
+   <Grid x:Name="LoginBodyGrid" Margin="24,18,24,18" MaxWidth="980" VerticalAlignment="Center">
+    <Grid.ColumnDefinitions><ColumnDefinition x:Name="BrandColumn" Width="1*"/><ColumnDefinition Width="1.22*"/></Grid.ColumnDefinitions>
 
-    <!-- Brand panel: zero DropShadowEffect so logo PNG and text render razor-sharp -->
-    <Border x:Name="BrandCardBorder" Grid.Column="0" Style="{StaticResource GoldCardStyle}" Margin="0,0,10,0" Padding="20">
+    <!-- Brand panel -->
+    <Border x:Name="BrandCardBorder" Grid.Column="0" Style="{StaticResource GoldCardStyle}" CornerRadius="24" Margin="0,0,10,0" Padding="24">
      <Grid>
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
        <Border x:Name="BrandLogoBox" Width="156" Height="156" CornerRadius="24" Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.5" Padding="12" SnapsToDevicePixels="True">
         <Image Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Stretch="Uniform" SnapsToDevicePixels="True" UseLayoutRounding="True" RenderOptions.BitmapScalingMode="HighQuality"/>
        </Border>
-       <TextBlock Text="Cashier Gold" FontSize="28" FontWeight="ExtraBold" Foreground="{DynamicResource GoldBrightBrush}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
-       <TextBlock Text="Designed by Abdulrahman" Foreground="{DynamicResource GoldBrush}" FontSize="15" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,3"/>
+       <TextBlock Text="Cashier Gold" FontSize="28" FontWeight="ExtraBold" Foreground="{DynamicResource GoldBrush}" HorizontalAlignment="Center" Margin="0,14,0,0"/>
+       <TextBlock Text="Designed by Abdulrahman" Foreground="{DynamicResource GoldBrush}" FontSize="14" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,4"/>
        <TextBlock x:Name="WelcomeText" Text="مرحباً بك" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
-       <TextBlock x:Name="LoginSubtitle" Text="نظام إدارة المبيعات والمخازن" Foreground="{DynamicResource MutedTextBrush}" FontSize="12.5" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
-       <Border Margin="0,14,0,0" Padding="12,6" CornerRadius="12" Background="{DynamicResource SuccessSoftBrush}" BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="1" HorizontalAlignment="Center">
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"><Image Source="{local:Icon shield}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock x:Name="SecureText" Text="دخول آمن للنظام" Foreground="{DynamicResource SuccessBrush}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center"/></StackPanel>
+       <TextBlock x:Name="LoginSubtitle" Text="نظام إدارة المبيعات والمخازن" Foreground="{DynamicResource MutedTextBrush}" FontSize="12" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
+       <Border Margin="0,16,0,0" Padding="14,7" CornerRadius="12" Background="{DynamicResource SuccessSoftBrush}" BorderBrush="{DynamicResource SuccessBrush}" BorderThickness="1" HorizontalAlignment="Center">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"><Image Source="{local:Icon shield}" Width="17" Height="17" Margin="0,0,7,0"/><TextBlock x:Name="SecureText" Text="دخول آمن للنظام" Foreground="{DynamicResource SuccessBrush}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center"/></StackPanel>
        </Border>
       </StackPanel>
      </Grid>
     </Border>
 
     <!-- Login panel -->
-    <Border x:Name="LoginFormBorder" Grid.Column="1" Style="{StaticResource DashboardCardStyle}" CornerRadius="22" Margin="10,0,0,0" Padding="24">
+    <Border x:Name="LoginFormBorder" Grid.Column="1" Style="{StaticResource DashboardCardStyle}" CornerRadius="24" Margin="10,0,0,0" Padding="26">
      <Grid>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <StackPanel>
-       <TextBlock x:Name="LoginTitle" Text="تسجيل الدخول" FontSize="30" FontWeight="Bold" HorizontalAlignment="Right"/>
-       <TextBlock x:Name="LoginHint" Text="ادخل بيانات حسابك للمتابعة" Foreground="{DynamicResource MutedTextBrush}" FontSize="13" HorizontalAlignment="Right" Margin="0,4,0,18"/>
+       <TextBlock x:Name="LoginTitle" Text="تسجيل الدخول" FontSize="28" FontWeight="Bold" HorizontalAlignment="Right"/>
+       <TextBlock x:Name="LoginHint" Text="ادخل بيانات حسابك للمتابعة" Foreground="{DynamicResource MutedTextBrush}" FontSize="12.5" HorizontalAlignment="Right" Margin="0,4,0,18"/>
       </StackPanel>
 
       <StackPanel Grid.Row="1" VerticalAlignment="Center">
-       <TextBlock x:Name="UserNameLabel" Text="اسم المستخدم" FontWeight="SemiBold" HorizontalAlignment="Right" Margin="0,0,0,7"/>
-       <Grid Margin="0,0,0,16">
-        <TextBox x:Name="UserName" Tag="أدخل اسم المستخدم هنا..." Height="52" Padding="58,0,58,0" VerticalContentAlignment="Center" local:PlaceholderService.Enable="True"/>
-        <Image x:Name="UserIconImg" Source="{local:Icon user}" Width="28" Height="28" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,16,0" IsHitTestVisible="False"/>
+       <TextBlock x:Name="UserNameLabel" Text="اسم المستخدم" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Right" Margin="0,0,0,6"/>
+       <Grid Margin="0,0,0,14">
+        <TextBox x:Name="UserName" Tag="أدخل اسم المستخدم هنا..." Height="48" Padding="54,0,54,0" VerticalContentAlignment="Center" local:PlaceholderService.Enable="True"/>
+        <Image x:Name="UserIconImg" Source="{local:Icon user}" Width="24" Height="24" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,16,0" IsHitTestVisible="False"/>
        </Grid>
-       <TextBlock x:Name="PasswordLabel" Text="كلمة المرور" FontWeight="SemiBold" HorizontalAlignment="Right" Margin="0,0,0,7"/>
-       <Grid Margin="0,0,0,20">
-        <PasswordBox x:Name="Password" Tag="أدخل كلمة المرور..." Height="52" Padding="58,0,58,0" VerticalContentAlignment="Center" local:PlaceholderService.Enable="True" KeyDown="Password_KeyDown"/>
-        <Image x:Name="PassIconImg" Source="{local:Icon lock}" Width="28" Height="28" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,16,0" IsHitTestVisible="False"/>
+       <TextBlock x:Name="PasswordLabel" Text="كلمة المرور" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Right" Margin="0,0,0,6"/>
+       <Grid Margin="0,0,0,18">
+        <PasswordBox x:Name="Password" Tag="أدخل كلمة المرور..." Height="48" Padding="54,0,54,0" VerticalContentAlignment="Center" local:PlaceholderService.Enable="True" KeyDown="Password_KeyDown"/>
+        <Image x:Name="PassIconImg" Source="{local:Icon lock}" Width="24" Height="24" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="16,0,16,0" IsHitTestVisible="False"/>
        </Grid>
-       <Button x:Name="LoginButton" Height="54" FontSize="16" Style="{StaticResource GoldButtonStyle}" Click="Login_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon lock}" Width="24" Height="24" Margin="0,0,10,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="LoginButtonText" Text="دخول إلى النظام" VerticalAlignment="Center"/></StackPanel></Button>
+       <Button x:Name="LoginButton" Height="50" FontSize="15" Style="{StaticResource GoldButtonStyle}" Click="Login_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon lock}" Width="20" Height="20" Margin="0,0,10,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="LoginButtonText" Text="دخول إلى النظام" VerticalAlignment="Center"/></StackPanel></Button>
        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
-        <Button x:Name="LoginThemeTextButton" Content="الوضع الفاتح" Style="{StaticResource SoftButtonStyle}" Padding="16,8" Click="Theme_Click" Margin="0,0,10,0"/>
+        <Button x:Name="LoginThemeTextButton" Content="الوضع الفاتح" Style="{StaticResource ActionButtonStyle}" Padding="16,8" Click="Theme_Click" Margin="0,0,10,0"/>
         <ComboBox x:Name="LoginLanguageBox2" Width="130" Height="38" Visibility="Collapsed"/>
        </StackPanel>
       </StackPanel>
@@ -95,9 +97,9 @@
    <Border Grid.Row="2" Background="{DynamicResource GlassFooterBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="0,1,0,0" Panel.ZIndex="100" SnapsToDevicePixels="True">
     <Grid Margin="16,0">
      <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
-     <TextBlock x:Name="LoginFooterTagline" Grid.Column="0" Text="نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center"><Image Source="{local:Icon crown}" Width="20" Height="20" Margin="0,0,8,0"/><TextBlock Text="Designed by Abdulrahman" Foreground="{DynamicResource GoldBrightBrush}" FontSize="15" FontWeight="ExtraBold" VerticalAlignment="Center"/></StackPanel>
-     <TextBlock x:Name="LoginFooterApp" Grid.Column="2" Text="Cashier Gold" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+     <TextBlock x:Name="LoginFooterTagline" Grid.Column="0" Text="نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center"><Image Source="{local:Icon crown}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Text="Designed by Abdulrahman" Foreground="{DynamicResource GoldBrush}" FontSize="13.5" FontWeight="ExtraBold" VerticalAlignment="Center"/></StackPanel>
+     <TextBlock x:Name="LoginFooterApp" Grid.Column="2" Text="Cashier Gold" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
     </Grid>
    </Border>
   </Grid>

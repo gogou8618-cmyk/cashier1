@@ -6,7 +6,6 @@ import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import {
   asRec,
   extractItems,
-  formatDateTime,
   formatDateTime12,
   formatQty,
   getNum,
@@ -17,6 +16,7 @@ import {
 } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { triggerCleanPrint } from '../utils/posHardware';
+import { DesktopIcon, type DesktopIconName } from './DesktopIcon';
 
 interface Props {
   session: SessionData;
@@ -309,23 +309,35 @@ export const AnalyticsView: React.FC<Props> = ({
 
       {/* Financial Totals */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3.5">
-        {[
-          { label: tr(english, 'إجمالي المبيعات', 'Gross Sales'), val: money(reportData.grossSales), sub: `${reportData.sales.length} ${tr(english, 'فاتورة', 'inv')}`, color: 'var(--cyan)' },
-          { label: tr(english, 'المرتجعات', 'Returns'), val: `- ${money(reportData.totalReturns)}`, sub: `${reportData.returns.length} ${tr(english, 'مرتجع', 'ret')}`, color: 'var(--status-error)' },
-          { label: tr(english, 'صافي المبيعات', 'Net Sales'), val: money(reportData.netSales), sub: tr(english, 'ج.م', 'EGP'), color: 'var(--gold)', gold: true },
-          { label: tr(english, 'متوسط الفاتورة', 'Average Invoice'), val: money(reportData.avgInvoice), sub: tr(english, 'ج.م', 'EGP'), color: 'var(--status-online)' },
-          { label: tr(english, 'إجمالي المشتريات', 'Total Purchases'), val: money(reportData.totalPurchases), sub: `${reportData.purchases.length} ${tr(english, 'فاتورة', 'inv')}`, color: 'var(--text-primary)' },
-          { label: tr(english, 'إجمالي المصروفات', 'Total Expenses'), val: money(reportData.totalExpenses), sub: `${reportData.expenses.length} ${tr(english, 'عملية', 'ops')}`, color: 'var(--status-error)' },
-        ].map((card) => (
+        {(
+          [
+            { label: tr(english, 'إجمالي المبيعات', 'Gross Sales'), val: money(reportData.grossSales), sub: `${reportData.sales.length} ${tr(english, 'فاتورة', 'inv')}`, color: 'var(--cyan)', icon: 'rep_total' as DesktopIconName },
+            { label: tr(english, 'المرتجعات', 'Returns'), val: `- ${money(reportData.totalReturns)}`, sub: `${reportData.returns.length} ${tr(english, 'مرتجع', 'ret')}`, color: 'var(--status-error)', icon: 'returns' as DesktopIconName },
+            { label: tr(english, 'صافي المبيعات', 'Net Sales'), val: money(reportData.netSales), sub: tr(english, 'ج.م', 'EGP'), color: 'var(--gold)', gold: true, icon: 'shift_net' as DesktopIconName },
+            { label: tr(english, 'متوسط الفاتورة', 'Average Invoice'), val: money(reportData.avgInvoice), sub: tr(english, 'ج.م', 'EGP'), color: 'var(--status-online)', icon: 'rep_avg' as DesktopIconName },
+            { label: tr(english, 'إجمالي المشتريات', 'Total Purchases'), val: money(reportData.totalPurchases), sub: `${reportData.purchases.length} ${tr(english, 'فاتورة', 'inv')}`, color: 'var(--text-primary)', icon: 'purchases' as DesktopIconName },
+            { label: tr(english, 'إجمالي المصروفات', 'Total Expenses'), val: money(reportData.totalExpenses), sub: `${reportData.expenses.length} ${tr(english, 'عملية', 'ops')}`, color: 'var(--status-error)', icon: 'expense_log' as DesktopIconName },
+          ]
+        ).map((card) => (
           <div key={card.label} className={`rounded-2xl p-4 border ${card.gold ? 'glass-card-gold' : 'glass-card'}`}>
-            <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>{card.label}</div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>{card.label}</div>
+              <DesktopIcon name={card.icon} size={16} />
+            </div>
             <div className="text-lg font-extrabold mt-1 tabular-nums" style={{ color: card.color }}>{card.val}</div>
             <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>{card.sub}</div>
           </div>
         ))}
       </div>
 
-      {error && <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
+      {error && (
+        <div className="p-3.5 rounded-2xl border text-xs glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Report Tabs */}
       <div className="flex flex-wrap gap-2">
@@ -382,7 +394,7 @@ export const AnalyticsView: React.FC<Props> = ({
                     <td className="py-2.5 px-3 font-extrabold" style={{ color: s.isReturn ? 'var(--status-error)' : 'var(--gold)' }}>
                       {s.isReturn ? `- ${money(Math.abs(s.total))}` : money(s.total)}
                     </td>
-                    <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(s.createdAt)}</td>
+                    <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(s.createdAt, english)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -453,7 +465,7 @@ export const AnalyticsView: React.FC<Props> = ({
                     <td className="py-2.5 px-3">{branchNameMap.get(p.branchCode.toUpperCase()) || p.branchCode}</td>
                     <td className="py-2.5 px-3">{p.items.length}</td>
                     <td className="py-2.5 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{formatQty(p.totalQty)}</td>
-                    <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(p.createdAt)}</td>
+                    <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(p.createdAt, english)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -495,7 +507,7 @@ export const AnalyticsView: React.FC<Props> = ({
                       <td className="py-2.5 px-3">{desc}</td>
                       <td className="py-2.5 px-3">{branchNameMap.get(ev.branchCode.toUpperCase()) || ev.branchCode}</td>
                       <td className="py-2.5 px-3 font-extrabold" style={{ color: 'var(--status-error)' }}>{money(amt)}</td>
-                      <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(ev.createdAt)}</td>
+                      <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(ev.createdAt, english)}</td>
                     </tr>
                   );
                 })}
@@ -529,7 +541,7 @@ export const AnalyticsView: React.FC<Props> = ({
                   const card = getNum(sh, 'CardSales', 'cardSales');
                   const trader = getNum(sh, 'TraderPayments', 'traderPayments');
                   const shop = getNum(sh, 'ShopPurchases', 'shopPurchases');
-                  const actualCash = Math.max(0, cash - trader - shop);
+                  const actualCash = Math.max(0, (cash + card) - trader - shop);
                   return (
                     <tr key={ev.eventId}>
                       <td className="py-2.5 px-3 font-semibold">{getStr(p, 'UserName', 'userName') || '—'}</td>
@@ -585,7 +597,7 @@ export const AnalyticsView: React.FC<Props> = ({
                     : tr(english, 'التقرير المالي الشامل', 'Financial Summary Report')}
                 </h3>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  {branchFilter === 'ALL' ? tr(english, 'كل الفروع', 'All branches') : branchNameMap.get(branchFilter.toUpperCase()) || branchFilter} · {formatDateTime(new Date().toISOString())}
+                  {branchFilter === 'ALL' ? tr(english, 'كل الفروع', 'All branches') : branchNameMap.get(branchFilter.toUpperCase()) || branchFilter} · {formatDateTime12(new Date().toISOString(), english)}
                 </p>
               </div>
               <div className="flex items-center gap-2 cg-no-print">
@@ -597,7 +609,7 @@ export const AnalyticsView: React.FC<Props> = ({
                   <Printer className="w-4 h-4" />
                   <span>{tr(english, 'طباعة', 'Print')}</span>
                 </button>
-                <button type="button" onClick={() => setPrintOpen(null)} className="p-2 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                <button type="button" onClick={() => setPrintOpen(null)} className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors">
                   <X className="w-4 h-4" />
                 </button>
               </div>

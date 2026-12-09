@@ -3,7 +3,7 @@ import { ArrowLeftRight, Eye, Plus, RefreshCw, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { extractItems, formatDateTime, formatQty, getNum, getStr, type InvoiceItemLine } from '../utils/events';
+import { extractItems, formatDateTime12, formatQty, getNum, getStr, type InvoiceItemLine } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 
 interface Props {
@@ -260,7 +260,7 @@ export const TransfersView: React.FC<Props> = ({
 
           <button
             type="button"
-            onClick={() => setShowForm((v) => !v)}
+            onClick={() => setShowForm(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
@@ -273,45 +273,73 @@ export const TransfersView: React.FC<Props> = ({
       </div>
 
       {showForm && (
-        <form onSubmit={submitTransfer} className="rounded-2xl p-5 border glass-card-gold space-y-3.5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'تحويل أصناف بين فروع الشركة', 'Transfer Items Between Branches')}</h3>
-            <button type="button" onClick={() => setShowForm(false)} className="px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إغلاق', 'Close')}</button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-            <select value={fromBranch} onChange={(e) => setFromBranch(e.target.value)} className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
-              {branches.map((b) => <option key={b.code} value={b.code}>{tr(english, 'من:', 'From:')} {b.name || b.code}</option>)}
-            </select>
-            <select value={toBranch} onChange={(e) => setToBranch(e.target.value)} className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
-              <option value="">{tr(english, 'إلى فرع...', 'To branch...')}</option>
-              {branches.filter((b) => b.code !== fromBranch).map((b) => <option key={b.code} value={b.code}>{tr(english, 'إلى:', 'To:')} {b.name || b.code}</option>)}
-            </select>
-            <div>
-              <input
-                required
-                list="transfer-products-datalist"
-                value={barcode}
-                onChange={(e) => handleBarcodeChange(e.target.value)}
-                placeholder={tr(english, 'الباركود', 'Barcode')}
-                className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input font-mono"
-              />
-              <datalist id="transfer-products-datalist">
-                {[...productCatalog.values()].map((p) => (
-                  <option key={p.barcode} value={p.barcode}>{p.name}</option>
-                ))}
-              </datalist>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
+          <form
+            onSubmit={submitTransfer}
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 border mobile-modal space-y-4"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3.5" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'تحويل أصناف بين فروع الشركة', 'Transfer Items Between Branches')}</h3>
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                aria-label={tr(english, 'إغلاق', 'Close')}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <input value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
-            <input required type="number" min="0.001" step="any" value={qty} onChange={(e) => setQty(e.target.value)} placeholder={tr(english, 'الكمية', 'Quantity')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums" />
-          </div>
-          <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
-            {submitting ? tr(english, 'جاري التحويل...', 'Transferring...') : tr(english, 'تنفيذ التحويل', 'Transfer')}
-          </button>
-        </form>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <select value={fromBranch} onChange={(e) => setFromBranch(e.target.value)} className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
+                {branches.map((b) => <option key={b.code} value={b.code}>{tr(english, 'من:', 'From:')} {b.name || b.code}</option>)}
+              </select>
+              <select value={toBranch} onChange={(e) => setToBranch(e.target.value)} className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
+                <option value="">{tr(english, 'إلى فرع...', 'To branch...')}</option>
+                {branches.filter((b) => b.code !== fromBranch).map((b) => <option key={b.code} value={b.code}>{tr(english, 'إلى:', 'To:')} {b.name || b.code}</option>)}
+              </select>
+              <div>
+                <input
+                  required
+                  list="transfer-products-datalist"
+                  value={barcode}
+                  onChange={(e) => handleBarcodeChange(e.target.value)}
+                  placeholder={tr(english, 'الباركود', 'Barcode')}
+                  className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input font-mono"
+                />
+                <datalist id="transfer-products-datalist">
+                  {[...productCatalog.values()].map((p) => (
+                    <option key={p.barcode} value={p.barcode}>{p.name}</option>
+                  ))}
+                </datalist>
+              </div>
+              <input value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
+              <input required type="number" min="0.001" step="any" value={qty} onChange={(e) => setQty(e.target.value)} placeholder={tr(english, 'الكمية', 'Quantity')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums sm:col-span-2" />
+            </div>
+            <button type="submit" disabled={submitting} className="w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+              {submitting ? tr(english, 'جاري التحويل...', 'Transferring...') : tr(english, 'تنفيذ التحويل', 'Transfer')}
+            </button>
+          </form>
+        </div>
       )}
 
-      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
+      {message && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>
+          <span>{message}</span>
+          <button type="button" onClick={() => setMessage(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <div className="rounded-2xl border glass-card overflow-hidden">
         <div className="overflow-x-auto">
@@ -339,7 +367,7 @@ export const TransfersView: React.FC<Props> = ({
                       onClick={() => setDetailTransfer(t)}
                       className="cursor-pointer"
                     >
-                      <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(t.createdAt)}</td>
+                      <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(t.createdAt, english)}</td>
                       <td className="py-3 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>
                         {t.items.map((i) => `${i.name} (${formatQty(i.quantity, productCatalog.get(i.barcode)?.isWeighed)})`).join('، ') || '—'}
                       </td>
@@ -374,8 +402,8 @@ export const TransfersView: React.FC<Props> = ({
                   <p className="text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>{detailTransfer.reference}</p>
                 </div>
               </div>
-              <button type="button" onClick={() => setDetailTransfer(null)} className="p-1.5 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-                <X className="w-5 h-5" />
+              <button type="button" onClick={() => setDetailTransfer(null)} className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors">
+                <X className="w-4 h-4" />
               </button>
             </div>
             <div className="grid grid-cols-2 gap-3 text-xs">

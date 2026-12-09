@@ -33,5 +33,30 @@
   </StackPanel></Border>
 
   <TextBlock x:Name="Status" Margin="4,12,4,0" Foreground="{DynamicResource LinkBrush}" TextWrapping="Wrap"/>
+
+  <Border Style="{StaticResource PageCardStyle}" Margin="0,16,0,0"><StackPanel>
+   <TextBlock x:Name="ReturnsLogTitle" Text="سجل المرتجعات" FontSize="22" FontWeight="Bold"/>
+   <TextBlock x:Name="ReturnsLogSubtitle" Text="سجل عمليات المرتجع المسجلة" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,12" TextWrapping="Wrap"/>
+   <WrapPanel x:Name="ReturnsOwnerFilterBar" Visibility="Collapsed" Margin="0,0,0,12" VerticalAlignment="Center">
+    <ComboBox x:Name="ReturnUserFilter" Width="170" Margin="0,2,8,4" SelectionChanged="ReturnFilter_Changed"/>
+    <DatePicker x:Name="ReturnFromDate" Width="145" Margin="0,2,8,4" SelectedDateChanged="ReturnFilter_Changed"/>
+    <TextBox x:Name="ReturnFromTime" Width="78" Margin="0,2,8,4" Tag="00:00" FlowDirection="LeftToRight" ToolTip="من وقت (HH:mm)"/>
+    <DatePicker x:Name="ReturnToDate" Width="145" Margin="0,2,8,4" SelectedDateChanged="ReturnFilter_Changed"/>
+    <TextBox x:Name="ReturnToTime" Width="78" Margin="0,2,8,4" Tag="23:59" FlowDirection="LeftToRight" ToolTip="إلى وقت (HH:mm)"/>
+    <Button Content="تصفية السجل" Click="ApplyReturnFilter_Click" Style="{StaticResource GoldButtonStyle}" Margin="0,2,8,4"/>
+    <Button Content="عرض الكل" Click="ClearReturnFilter_Click" Style="{StaticResource ActionButtonStyle}" Margin="0,2,0,4"/>
+   </WrapPanel>
+   <DataGrid x:Name="ReturnsLogGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" MinHeight="180" MaxHeight="340" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+    <DataGrid.Columns>
+     <DataGridTextColumn Header="رقم المرتجع" Binding="{Binding InvoiceNo}" Width="140"/>
+     <DataGridTextColumn Header="الفاتورة الأصلية" Binding="{Binding OriginalInvoiceNo}" Width="140"/>
+     <DataGridTextColumn Header="المستخدم" Binding="{Binding UserLabel}" Width="135"/>
+     <DataGridTextColumn Header="الإجمالي" Binding="{Binding Total, StringFormat='#,##0.##'}" Width="110"/>
+     <DataGridTextColumn Header="طريقة الدفع" Binding="{Binding PaymentLabel}" Width="100"/>
+     <DataGridTextColumn Header="التاريخ والوقت" Binding="{Binding DateText}" Width="*" MinWidth="170"/>
+    </DataGrid.Columns>
+   </DataGrid>
+   <TextBlock x:Name="ReturnsLogEmptyNote" Margin="0,8,0,0" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Visibility="Collapsed"/>
+  </StackPanel></Border>
  </StackPanel></ScrollViewer>
 </Page>

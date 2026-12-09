@@ -266,6 +266,16 @@ export function createClient(session: SessionData, onSessionUpdate: (s: SessionD
       const r = await transportFetch(base, '/health');
       return r.ok;
     },
+    whoami: () =>
+      authedFetch<{
+        role: string;
+        sessionRole?: string;
+        userRole?: string;
+        branchCode?: string | null;
+        companyCode: string;
+        username?: string | null;
+        displayName?: string | null;
+      }>(session, onSessionUpdate, '/api/whoami'),
     status: () => authedFetch<StatusResponse>(session, onSessionUpdate, '/api/admin/status'),
     mobileSummary: (branchCode: string, localDate?: string) => {
       const today = new Date();
@@ -281,12 +291,15 @@ export function createClient(session: SessionData, onSessionUpdate: (s: SessionD
     mobileOperations: (
       branchCode: string,
       type?: string,
-      opts?: { fromDate?: string; toDate?: string; limit?: number; beforeId?: number }
+      opts?: { fromDate?: string; toDate?: string; fromTime?: string; toTime?: string; userName?: string; limit?: number; beforeId?: number }
     ) => {
       const q = new URLSearchParams({ branchCode: branchCode.trim().toUpperCase() });
       if (type) q.set('type', type);
       if (opts?.fromDate) q.set('fromDate', opts.fromDate);
       if (opts?.toDate) q.set('toDate', opts.toDate);
+      if (opts?.fromTime) q.set('fromTime', opts.fromTime);
+      if (opts?.toTime) q.set('toTime', opts.toTime);
+      if (opts?.userName) q.set('userName', opts.userName);
       if (opts?.limit) q.set('limit', String(opts.limit));
       if (opts?.beforeId) q.set('beforeId', String(opts.beforeId));
       return authedFetch<MobileEventsResponse>(session, onSessionUpdate, `/api/mobile/operations?${q.toString()}`);

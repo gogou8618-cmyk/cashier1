@@ -48,7 +48,7 @@ async function fetchPaginatedBranchOps(
   client: MobileClient,
   branchCode: string,
   type: string | undefined,
-  opts?: { fromDate?: string; toDate?: string; limit?: number }
+  opts?: { fromDate?: string; toDate?: string; fromTime?: string; toTime?: string; userName?: string; limit?: number }
 ): Promise<MobileEventsResponse> {
   const requestedLimit = opts?.limit ?? 300;
   // When caller asks for 1000+ (full catalog / full inventory / full ledger), paginate cleanly via cursor
@@ -61,6 +61,9 @@ async function fetchPaginatedBranchOps(
     const res = await client.mobileOperations(branchCode, type, {
       fromDate: opts?.fromDate,
       toDate: opts?.toDate,
+      fromTime: opts?.fromTime,
+      toTime: opts?.toTime,
+      userName: opts?.userName,
       limit: pageSize,
       beforeId,
     });
@@ -78,7 +81,7 @@ export async function fetchMobileOperationsCompat(
   branches: BranchStatus[],
   branchCode: string,
   type?: string,
-  opts?: { fromDate?: string; toDate?: string; limit?: number }
+  opts?: { fromDate?: string; toDate?: string; fromTime?: string; toTime?: string; userName?: string; limit?: number }
 ): Promise<MobileEventsResponse> {
   const target = (branchCode || 'ALL').trim();
   try {

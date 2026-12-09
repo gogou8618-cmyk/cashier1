@@ -24,7 +24,7 @@ import { tr } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData, StatusResponse, SyncLogEntry, UserSummary } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../../utils/mobileOps';
-import { canAccessSettings, canManageBranches, canManageUsers, isOwnerOrAdmin } from '../../utils/permissions';
+import { canAccessSettings, canManageBranches, canManageUsers, canViewBranches, isOwnerOrAdmin } from '../../utils/permissions';
 import { DesktopIcon } from '../DesktopIcon';
 import {
   connectSerialCashDrawer,
@@ -369,7 +369,7 @@ export const DesktopReportsPanel: React.FC<{
         <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'إجمالي المبيعات', 'Total sales')}</span>
-            <DesktopIcon name="cash" size={26} />
+            <DesktopIcon name="rep_total" size={26} />
           </div>
           <div className="text-2xl font-extrabold tabular-nums mt-3" style={{ color: 'var(--gold)' }}>
             {money(salesTotal)} {currSuffix}
@@ -379,7 +379,7 @@ export const DesktopReportsPanel: React.FC<{
         <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'عدد الفواتير', 'Invoices')}</span>
-            <DesktopIcon name="report" size={26} />
+            <DesktopIcon name="rep_count" size={26} />
           </div>
           <div className="text-2xl font-extrabold tabular-nums mt-3">{invoiceCount}</div>
         </div>
@@ -387,7 +387,7 @@ export const DesktopReportsPanel: React.FC<{
         <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'متوسط الفاتورة', 'Average invoice')}</span>
-            <DesktopIcon name="chart" size={26} />
+            <DesktopIcon name="rep_avg" size={26} />
           </div>
           <div className="text-2xl font-extrabold tabular-nums mt-3" style={{ color: 'var(--cyan)' }}>
             {money(averageInvoice)} {currSuffix}
@@ -607,10 +607,11 @@ export const DesktopBranchesPanel: React.FC<{
   const mutedColor = 'var(--text-muted)';
   void darkTheme;
 
-  const isAdmin = canManageBranches(session.role);
+  const isGoldAdmin = canManageBranches(session.role, session.username);
+  const canView = canViewBranches(session.role) || isGoldAdmin;
 
   const refreshAll = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!canView) return;
     setBusy(true);
     try {
       const [st, logRes] = await Promise.all([
@@ -624,7 +625,7 @@ export const DesktopBranchesPanel: React.FC<{
       const stamp = formatDateTime12(new Date().toISOString(), english);
       setLastOkText(stamp);
 
-      // Load pending price changes if owner/admin
+      // Load pending price changes for view/approval
       try {
         const data = await client.pendingPrices('pending');
         setPrices(data.changes || []);
@@ -637,11 +638,11 @@ export const DesktopBranchesPanel: React.FC<{
     } finally {
       setBusy(false);
     }
-  }, [client, english, isAdmin]);
+  }, [canView, client, english]);
 
   useEffect(() => {
-    if (isAdmin) refreshAll();
-  }, [isAdmin, refreshAll]);
+    if (canView) refreshAll();
+  }, [canView, refreshAll]);
 
   const suggestNextCode = () => {
     let max = 1;
@@ -659,8 +660,8 @@ export const DesktopBranchesPanel: React.FC<{
   });
 
   const decidePrice = async (id: number, verb: 'approve' | 'reject') => {
-    if (!isOwnerOrAdmin(session.role)) {
-      setBranchNote(tr(english, 'اعتماد الأسعار لصاحب الشركة أو مدير النظام فقط.', 'Price approval is restricted to Owner or System Admin.'));
+    if (!isGoldAdmin) {
+      setBranchNote(tr(english, 'التحكم الكامل بالفروع واعتماد الأسعار متاح لحساب الأدمن (gold) فقط.', 'Full branch control & price approval require gold System Admin.'));
       return;
     }
     try {
@@ -677,14 +678,14 @@ export const DesktopBranchesPanel: React.FC<{
   const bytesIn = statusData?.usage?.month?.bytesIn ?? 0;
   const bytesOut = statusData?.usage?.month?.bytesOut ?? 0;
 
-  if (!isAdmin) {
+  if (!canView) {
     return (
       <div className="p-6">
         <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
           <Lock className="w-8 h-8 mx-auto" style={{ color: 'var(--gold)' }} />
-          <h2 className="text-lg font-bold">{tr(english, 'صفحة الفروع خاصة بمدير النظام فقط', 'Branches are restricted to System Admin only')}</h2>
+          <h2 className="text-lg font-bold">{tr(english, 'صفحة الفروع خاصة بصاحب الشركة ومدير النظام فقط', 'Branches are restricted to Owner and System Admin')}</h2>
           <p className="text-xs" style={{ color: mutedColor }}>
-            {tr(english, 'إدارة الفروع وتغيير مفاتيحها واعتماد الأسعار متاحة لمدير النظام (Admin) فقط.', 'Managing branches, rotating keys, and approving prices require System Admin.')}
+            {tr(english, 'التحكم الكامل في الفروع متاح للأدمن (gold) فقط، وعرض البيانات متاح لصاحب الشركة.', 'Full branch control requires gold Admin; read-only viewing is available to Owner.')}
           </p>
         </div>
       </div>
@@ -701,15 +702,31 @@ export const DesktopBranchesPanel: React.FC<{
             {tr(english, 'إدارة المزامنة بين فروع الشركة', 'Manage synchronization across company branches')}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setSyncResultText(tr(english, 'تم حفظ الإعدادات.', 'Settings saved.'))}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
-        >
-          <Check className="w-4 h-4" />
-          <span>{tr(english, 'حفظ الإعدادات', 'Save settings')}</span>
-        </button>
+        {isGoldAdmin ? (
+          <button
+            type="button"
+            onClick={() => setSyncResultText(tr(english, 'تم حفظ الإعدادات.', 'Settings saved.'))}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+          >
+            <Check className="w-4 h-4" />
+            <span>{tr(english, 'حفظ الإعدادات', 'Save settings')}</span>
+          </button>
+        ) : (
+          <span className="px-3 py-1.5 rounded-xl text-xs font-bold border glass-inset" style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))', color: 'var(--gold)' }}>
+            {tr(english, 'عرض فقط — التحكم متاح لحساب gold فقط', 'Read-only — Controlled by gold Admin only')}
+          </span>
+        )}
       </div>
+
+      {!isGoldAdmin && (
+        <div className="rounded-2xl border px-4 py-2.5 text-xs font-semibold glass-inset" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))', color: 'var(--gold)' }}>
+          {tr(
+            english,
+            'وضع العرض فقط: يمكنك الاطلاع على بيانات الفروع وحالة الاتصال وسجل المزامنة فقط، بينما الإضافة والتعديل والتحكم متاح لحساب الأدمن (gold) فقط.',
+            'Read-only view: you can inspect branch status and sync logs, while creating, editing, or managing branches is restricted to the gold Admin account.'
+          )}
+        </div>
+      )}
 
       {/* Top 3 Cards matching BranchesPage.xaml lines 9-55 */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
@@ -727,34 +744,38 @@ export const DesktopBranchesPanel: React.FC<{
           <input
             dir="ltr"
             type="text"
+            readOnly={!isGoldAdmin}
             value={serverUrl}
             onChange={(e) => setServerUrl(e.target.value)}
             placeholder="https://...workers.dev"
-            className="w-full h-9 rounded-xl px-3 text-xs outline-none glass-input"
+            className={`w-full h-9 rounded-xl px-3 text-xs outline-none glass-input ${!isGoldAdmin ? 'opacity-70' : ''}`}
           />
 
           <div className="text-xs font-semibold">{tr(english, 'مفتاح الاتصال', 'Sync Key')}</div>
           <div className="flex items-center gap-1.5">
             <input
               dir="ltr"
-              type={showKey ? 'text' : 'password'}
-              value={syncKey}
+              type={showKey && isGoldAdmin ? 'text' : 'password'}
+              readOnly={!isGoldAdmin}
+              value={isGoldAdmin ? syncKey : '••••••••'}
               onChange={(e) => setSyncKey(e.target.value)}
-              className="flex-1 h-9 rounded-xl px-3 text-xs outline-none glass-input"
+              className={`flex-1 h-9 rounded-xl px-3 text-xs outline-none glass-input ${!isGoldAdmin ? 'opacity-70' : ''}`}
             />
-            <button
-              type="button"
-              onClick={() => setShowKey((v) => !v)}
-              className="h-9 w-9 rounded-xl flex items-center justify-center cursor-pointer btn-glass"
-            >
-              {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
+            {isGoldAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowKey((v) => !v)}
+                className="h-9 w-9 rounded-xl flex items-center justify-center cursor-pointer btn-glass"
+              >
+                {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <div>
               <div className="text-[11px] mb-1">{tr(english, 'مهلة الاتصال', 'Timeout')}</div>
-              <select value={timeoutSec} onChange={(e) => setTimeoutSec(e.target.value)} className="w-full h-9 rounded-xl px-2 text-xs outline-none glass-input">
+              <select disabled={!isGoldAdmin} value={timeoutSec} onChange={(e) => setTimeoutSec(e.target.value)} className="w-full h-9 rounded-xl px-2 text-xs outline-none glass-input disabled:opacity-70">
                 <option value="5">5s</option>
                 <option value="8">8s</option>
                 <option value="15">15s</option>
@@ -764,7 +785,7 @@ export const DesktopBranchesPanel: React.FC<{
             </div>
             <div>
               <div className="text-[11px] mb-1">{tr(english, 'محاولات إعادة الاتصال', 'Retries')}</div>
-              <select value={retryCount} onChange={(e) => setRetryCount(e.target.value)} className="w-full h-9 rounded-xl px-2 text-xs outline-none glass-input">
+              <select disabled={!isGoldAdmin} value={retryCount} onChange={(e) => setRetryCount(e.target.value)} className="w-full h-9 rounded-xl px-2 text-xs outline-none glass-input disabled:opacity-70">
                 <option value="0">0</option>
                 <option value="1">1</option>
                 <option value="2">2</option>
@@ -774,15 +795,17 @@ export const DesktopBranchesPanel: React.FC<{
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={refreshAll}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
-          >
-            <Wifi className="w-4 h-4" />
-            <span>{tr(english, 'اختبار الاتصال', 'Test connection')}</span>
-          </button>
+          {isGoldAdmin && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={refreshAll}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+            >
+              <Wifi className="w-4 h-4" />
+              <span>{tr(english, 'اختبار الاتصال', 'Test connection')}</span>
+            </button>
+          )}
           {connMessage && <div className="text-xs font-semibold" style={{ color: 'var(--status-online)' }}>{connMessage}</div>}
           {lastOkText && <div className="text-[11px]" style={{ color: mutedColor }}>{tr(english, `آخر اتصال/مزامنة ناجحة: ${lastOkText}`, `Last sync ok: ${lastOkText}`)}</div>}
         </div>
@@ -800,29 +823,31 @@ export const DesktopBranchesPanel: React.FC<{
               <option value="1">{tr(english, 'كل دقيقة', 'Every minute')}</option>
             </select>
           </div>
-          <label className="flex items-center gap-2 text-xs cursor-pointer">
-            <input type="checkbox" checked={syncStartup} onChange={(e) => setSyncStartup(e.target.checked)} />
+          <label className={`flex items-center gap-2 text-xs ${isGoldAdmin ? 'cursor-pointer' : 'opacity-70'}`}>
+            <input type="checkbox" disabled={!isGoldAdmin} checked={syncStartup} onChange={(e) => setSyncStartup(e.target.checked)} />
             <span>{tr(english, 'مزامنة عند بدء التشغيل', 'Sync on startup')}</span>
           </label>
-          <label className="flex items-center gap-2 text-xs cursor-pointer">
-            <input type="checkbox" checked={syncClose} onChange={(e) => setSyncClose(e.target.checked)} />
+          <label className={`flex items-center gap-2 text-xs ${isGoldAdmin ? 'cursor-pointer' : 'opacity-70'}`}>
+            <input type="checkbox" disabled={!isGoldAdmin} checked={syncClose} onChange={(e) => setSyncClose(e.target.checked)} />
             <span>{tr(english, 'مزامنة عند إغلاق البرنامج', 'Sync on exit')}</span>
           </label>
-          <label className="flex items-center gap-2 text-xs cursor-pointer">
-            <input type="checkbox" checked={notifySync} onChange={(e) => setNotifySync(e.target.checked)} />
+          <label className={`flex items-center gap-2 text-xs ${isGoldAdmin ? 'cursor-pointer' : 'opacity-70'}`}>
+            <input type="checkbox" disabled={!isGoldAdmin} checked={notifySync} onChange={(e) => setNotifySync(e.target.checked)} />
             <span>{tr(english, 'إشعارات حالة المزامنة (شريط الحالة)', 'Show sync notifications')}</span>
           </label>
-          <button
-            type="button"
-            onClick={async () => {
-              await refreshAll();
-              setSyncResultText(`${tr(english, 'تمت المزامنة الآن بنجاح.', 'Synced successfully.')} ${formatDateTime12(new Date().toISOString(), english)}`);
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
-          >
-            <RefreshCw className="w-4 h-4" />
-            <span>{tr(english, 'مزامنة فورية', 'Sync now')}</span>
-          </button>
+          {isGoldAdmin && (
+            <button
+              type="button"
+              onClick={async () => {
+                await refreshAll();
+                setSyncResultText(`${tr(english, 'تمت المزامنة الآن بنجاح.', 'Synced successfully.')} ${formatDateTime12(new Date().toISOString(), english)}`);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>{tr(english, 'مزامنة فورية', 'Sync now')}</span>
+            </button>
+          )}
           <div className="text-xs">{tr(english, 'العناصر المنتظرة للإرسال: 0', 'Pending items: 0')}</div>
           {syncResultText && <div className="text-[11px]" style={{ color: mutedColor }}>{syncResultText}</div>}
         </div>
@@ -839,7 +864,7 @@ export const DesktopBranchesPanel: React.FC<{
           <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'تعديلات المنتجات', 'Product updates')}</div>
           <div style={{ color: 'var(--status-online)' }}>✓ {tr(english, 'سجل تغييرات الأسعار (على الخادم)', 'Server price audit log')}</div>
           <div className="rounded-xl p-2.5 mt-2 text-[11px] leading-relaxed glass-inset" style={{ borderColor: 'color-mix(in srgb, var(--gold) 32%, var(--border))' }}>
-            {tr(english, 'تعديل أسعار البيع الموحدة واعتماد المنتجات الجديدة — متاح فقط لصاحب الشركة. أي تعديل من فرع يبقى معلقًا حتى يعتمده المالك.', 'Unified price edits and new product approvals are restricted to the company owner.')}
+            {tr(english, 'تعديل وإضافة الفروع والتحكم الكامل فيها متاح فقط لحساب الأدمن الرئيسي (gold).', 'Managing, adding, or editing branches is restricted to the gold Admin account.')}
           </div>
         </div>
       </div>
@@ -855,14 +880,16 @@ export const DesktopBranchesPanel: React.FC<{
             placeholder={tr(english, 'ابحث عن فرع...', 'Search branch...')}
             className="flex-1 min-w-[200px] max-w-md h-9 rounded-xl px-3 text-xs outline-none glass-input"
           />
-          <button
-            type="button"
-            onClick={() => setAddModal({ code: suggestNextCode(), name: '', address: '' })}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{tr(english, 'إضافة فرع جديد', 'Add new branch')}</span>
-          </button>
+          {isGoldAdmin && (
+            <button
+              type="button"
+              onClick={() => setAddModal({ code: suggestNextCode(), name: '', address: '' })}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{tr(english, 'إضافة فرع جديد', 'Add new branch')}</span>
+            </button>
+          )}
         </div>
 
         <div className="rounded-xl border overflow-x-auto glass-inset" style={{ borderColor: cardBorder }}>
@@ -899,23 +926,29 @@ export const DesktopBranchesPanel: React.FC<{
                       {`${tr(english, 'مستلم', 'Recv')}: ${b.eventsReceived ?? 0} | ${tr(english, 'معلّق', 'Held')}: ${b.heldEvents ?? 0} | ${tr(english, 'أخطاء 24س', 'Err')}: ${b.errors24h ?? 0}`}
                     </td>
                     <td className="p-2.5">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => refreshAll()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          <span>{tr(english, 'مزامنة الآن', 'Sync now')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditModal({ code: b.code, name: b.name, active: b.active })}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass"
-                        >
-                          <span>{tr(english, 'إعدادات', 'Settings')}</span>
-                        </button>
-                      </div>
+                      {isGoldAdmin ? (
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => refreshAll()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>{tr(english, 'مزامنة الآن', 'Sync now')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditModal({ code: b.code, name: b.name, active: b.active })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass"
+                          >
+                            <span>{tr(english, 'إعدادات', 'Settings')}</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-center text-[11px]" style={{ color: mutedColor }}>
+                          {tr(english, 'عرض فقط', 'Read-only')}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );
@@ -923,7 +956,12 @@ export const DesktopBranchesPanel: React.FC<{
             </tbody>
           </table>
         </div>
-        {branchNote && <div className="text-xs font-semibold" style={{ color: 'var(--status-warning)' }}>{branchNote}</div>}
+        {branchNote && (
+          <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold glass-inset" style={{ color: 'var(--status-warning)' }}>
+            <span>{branchNote}</span>
+            <button type="button" onClick={() => setBranchNote('')} className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer" aria-label={tr(english, 'إغلاق', 'Close')}>✕</button>
+          </div>
+        )}
       </div>
 
       {/* Price Approvals Card */}
@@ -956,14 +994,18 @@ export const DesktopBranchesPanel: React.FC<{
                   <td className="p-2.5 text-center font-bold" style={{ color: 'var(--gold)' }}>{pr.new_price}</td>
                   <td className="p-2.5 text-center font-mono">{pr.branch_code}</td>
                   <td className="p-2.5">
-                    <div className="flex justify-center gap-1.5">
-                      <button type="button" onClick={() => decidePrice(pr.id, 'approve')} className="px-2.5 py-1 rounded-lg bg-emerald-600/15 font-bold cursor-pointer" style={{ color: 'var(--status-online)' }}>
-                        ✓ {tr(english, 'اعتماد', 'Approve')}
-                      </button>
-                      <button type="button" onClick={() => decidePrice(pr.id, 'reject')} className="px-2.5 py-1 rounded-lg bg-rose-600/15 font-bold cursor-pointer" style={{ color: 'var(--status-error)' }}>
-                        ✕ {tr(english, 'رفض', 'Reject')}
-                      </button>
-                    </div>
+                    {isGoldAdmin ? (
+                      <div className="flex justify-center gap-1.5">
+                        <button type="button" onClick={() => decidePrice(pr.id, 'approve')} className="px-2.5 py-1 rounded-lg bg-emerald-600/15 font-bold cursor-pointer" style={{ color: 'var(--status-online)' }}>
+                          ✓ {tr(english, 'اعتماد', 'Approve')}
+                        </button>
+                        <button type="button" onClick={() => decidePrice(pr.id, 'reject')} className="px-2.5 py-1 rounded-lg bg-rose-600/15 font-bold cursor-pointer" style={{ color: 'var(--status-error)' }}>
+                          ✕ {tr(english, 'رفض', 'Reject')}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="text-center text-[11px]" style={{ color: mutedColor }}>{tr(english, 'للمشرف فقط', 'Admin only')}</div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -984,10 +1026,12 @@ export const DesktopBranchesPanel: React.FC<{
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-bold">{tr(english, 'سجل المزامنة والأخطاء', 'Sync & error log')}</h3>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={refreshAll} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass">
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>{tr(english, 'إعادة محاولة الفاشل', 'Retry failed')}</span>
-            </button>
+            {isGoldAdmin && (
+              <button type="button" onClick={refreshAll} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass">
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{tr(english, 'إعادة محاولة الفاشل', 'Retry failed')}</span>
+              </button>
+            )}
             <button type="button" onClick={refreshAll} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer btn-glass">
               <RefreshCw className="w-3.5 h-3.5" />
               <span>{tr(english, 'تحديث', 'Refresh')}</span>
@@ -1059,10 +1103,13 @@ export const DesktopBranchesPanel: React.FC<{
       </div>
 
       {/* Add Branch Modal */}
-      {addModal && (
+      {isGoldAdmin && addModal && (
         <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setAddModal(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-lg font-bold">{tr(english, 'إضافة فرع جديد', 'Add new branch')}</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">{tr(english, 'إضافة فرع جديد', 'Add new branch')}</h3>
+              <button type="button" onClick={() => setAddModal(null)} className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer" aria-label={tr(english, 'إغلاق', 'Close')}>✕</button>
+            </div>
             <div>
               <label className="block text-xs font-semibold mb-1">{tr(english, 'كود الفرع (اتولد تلقائي ويمكنك تعديله)', 'Branch code')}</label>
               <input dir="ltr" type="text" value={addModal.code} onChange={(e) => setAddModal({ ...addModal, code: e.target.value.toUpperCase() })} className="w-full h-10 rounded-xl px-3 text-center font-mono text-sm outline-none glass-input" />
@@ -1105,10 +1152,13 @@ export const DesktopBranchesPanel: React.FC<{
       )}
 
       {/* Edit Branch Modal */}
-      {editModal && (
+      {isGoldAdmin && editModal && (
         <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setEditModal(null)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-lg font-bold">{tr(english, `إعدادات الفرع ${editModal.code}`, `Branch Settings (${editModal.code})`)}</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">{tr(english, `إعدادات الفرع ${editModal.code}`, `Branch Settings (${editModal.code})`)}</h3>
+              <button type="button" onClick={() => setEditModal(null)} className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer" aria-label={tr(english, 'إغلاق', 'Close')}>✕</button>
+            </div>
             <div>
               <label className="block text-xs font-semibold mb-1">{tr(english, 'كود الفرع (ثابت)', 'Branch Code')}</label>
               <input dir="ltr" readOnly value={editModal.code} className="w-full h-10 rounded-xl px-3 text-sm opacity-75 outline-none glass-input" />
@@ -1163,12 +1213,15 @@ export const DesktopBranchesPanel: React.FC<{
       )}
 
       {/* ShowKeyDialog Pairing Modal */}
-      {keyDialog && (
+      {isGoldAdmin && keyDialog && (
         <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setKeyDialog(null)}>
           <div className="w-full max-w-lg rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 55%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center gap-2">
-              <Lock className="w-5 h-5" style={{ color: 'var(--gold)' }} />
-              <h3 className="text-lg font-bold">{tr(english, `مفتاح الفرع ${keyDialog.code}`, `Branch Key ${keyDialog.code}`)}</h3>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Lock className="w-5 h-5" style={{ color: 'var(--gold)' }} />
+                <h3 className="text-lg font-bold">{tr(english, `مفتاح الفرع ${keyDialog.code}`, `Branch Key ${keyDialog.code}`)}</h3>
+              </div>
+              <button type="button" onClick={() => setKeyDialog(null)} className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer" aria-label={tr(english, 'إغلاق', 'Close')}>✕</button>
             </div>
             <div className="text-xs font-semibold">{keyDialog.note}</div>
             <div className="text-xs" style={{ color: mutedColor }}>
@@ -1665,8 +1718,9 @@ export const DesktopSettingsPanel: React.FC<{
 
         {/* Quick Pairing Box */}
         <div className="rounded-xl border p-3.5 space-y-2 glass-inset" style={{ borderColor: 'color-mix(in srgb, var(--gold) 35%, var(--border))' }}>
-          <div className="text-xs font-extrabold" style={{ color: 'var(--gold)' }}>
-            ⚡ {tr(english, 'ربط سريع من فرع آخر (أسهل طريقة)', 'Quick branch pairing')}
+          <div className="inline-flex items-center gap-1.5 text-xs font-extrabold" style={{ color: 'var(--gold)' }}>
+            <DesktopIcon name="cloud" size={16} />
+            <span>{tr(english, 'ربط سريع من فرع آخر (أسهل طريقة)', 'Quick branch pairing')}</span>
           </div>
           <p className="text-[11px]" style={{ color: mutedColor }}>
             {tr(english, 'لو صاحب الشركة بعتلك (كود ربط) من صفحة الفروع عنده، الصقه هنا واضغط (ربط تلقائي) — هيتملى كل البيانات ويتختبر لوحده.', 'Paste a CGPAIR1: pairing code from the owner portal and click Auto-link.')}

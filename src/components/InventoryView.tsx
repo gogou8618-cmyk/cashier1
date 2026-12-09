@@ -3,7 +3,7 @@ import { AlertTriangle, ClipboardList, Edit3, Eye, History, Plus, RefreshCw, Sea
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { asRec, extractItems, formatDateTime, formatQty, getNum, getStr, money } from '../utils/events';
+import { asRec, extractItems, formatDateTime12, formatQty, getNum, getStr, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 
 interface Props {
@@ -380,7 +380,7 @@ export const InventoryView: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => {
-              setShowAdjForm((v) => !v);
+              setShowAdjForm(true);
               setShowProdForm(false);
             }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass whitespace-nowrap"
@@ -391,7 +391,7 @@ export const InventoryView: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            onClick={() => (showProdForm && !editingBarcode ? setShowProdForm(false) : openNewProduct())}
+            onClick={openNewProduct}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
@@ -449,62 +449,102 @@ export const InventoryView: React.FC<Props> = ({
         </label>
       </div>
 
-      {/* Add/Edit Product Form */}
+      {/* Add/Edit Product Overlay Modal */}
       {showProdForm && (
-        <form onSubmit={saveProduct} className="rounded-2xl p-5 border glass-card-gold space-y-3.5">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>
-              {editingBarcode
-                ? tr(english, 'تعديل منتج', 'Edit Product')
-                : tr(english, 'إضافة منتج', 'Add Product')}
-            </h3>
-            <button type="button" onClick={() => setShowProdForm(false)} className="text-xs font-semibold cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-              {tr(english, 'إغلاق', 'Close')}
-            </button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
-            <input required readOnly={!!editingBarcode} value={pBarcode} onChange={(e) => setPBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input read-only:opacity-65 font-mono" />
-            <input value={pSku} onChange={(e) => setPSku(e.target.value)} placeholder={tr(english, 'SKU / كود المنتج', 'SKU / Product code')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input font-mono" />
-            <input required type="number" min="0" step="any" value={pBuy} onChange={(e) => setPBuy(e.target.value)} placeholder={tr(english, 'سعر الشراء', 'Purchase price')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
-            <input required type="number" min="0" step="any" value={pSell} onChange={(e) => setPSell(e.target.value)} placeholder={tr(english, 'سعر البيع', 'Sale price')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
-            <input type="number" min="0" value={pMinStock} onChange={(e) => setPMinStock(e.target.value)} placeholder={tr(english, 'حد التنبيه (اختياري)', 'Min stock (optional)')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
-          </div>
-          <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-            <input type="checkbox" checked={pWeighed} onChange={(e) => setPWeighed(e.target.checked)} className="accent-amber-400" />
-            {tr(english, 'وزن (يُباع بالكيلو، والكمية في الكاشير تظهر بـ كجم)', 'Sold by weight (kg — quantity shown as kg)')}
-          </label>
-          <div>
-            <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
-              {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ', 'Save')}
-            </button>
-          </div>
-        </form>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowProdForm(false)}>
+          <form
+            onSubmit={saveProduct}
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 border mobile-modal space-y-4"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3.5" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>
+                {editingBarcode
+                  ? tr(english, 'تعديل منتج', 'Edit Product')
+                  : tr(english, 'إضافة منتج', 'Add Product')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowProdForm(false)}
+                aria-label={tr(english, 'إغلاق', 'Close')}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder={tr(english, 'اسم المنتج', 'Product name')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+              <input required readOnly={!!editingBarcode} value={pBarcode} onChange={(e) => setPBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input read-only:opacity-65 font-mono" />
+              <input value={pSku} onChange={(e) => setPSku(e.target.value)} placeholder={tr(english, 'SKU / كود المنتج', 'SKU / Product code')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input font-mono" />
+              <input required type="number" min="0" step="any" value={pBuy} onChange={(e) => setPBuy(e.target.value)} placeholder={tr(english, 'سعر الشراء', 'Purchase price')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+              <input required type="number" min="0" step="any" value={pSell} onChange={(e) => setPSell(e.target.value)} placeholder={tr(english, 'سعر البيع', 'Sale price')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+              <input type="number" min="0" value={pMinStock} onChange={(e) => setPMinStock(e.target.value)} placeholder={tr(english, 'حد التنبيه (اختياري)', 'Min stock (optional)')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+            </div>
+            <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <input type="checkbox" checked={pWeighed} onChange={(e) => setPWeighed(e.target.checked)} className="accent-amber-400" />
+              {tr(english, 'وزن (يُباع بالكيلو، والكمية في الكاشير تظهر بـ كجم)', 'Sold by weight (kg — quantity shown as kg)')}
+            </label>
+            <div>
+              <button type="submit" disabled={submitting} className="w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+                {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ', 'Save')}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
-      {/* Stock Adjustment Form */}
+      {/* Stock Adjustment Overlay Modal */}
       {showAdjForm && (
-        <form onSubmit={saveAdjustment} className="rounded-2xl p-5 border glass-card space-y-3.5" style={{ borderColor: 'color-mix(in srgb, var(--cyan) 45%, var(--border))' }}>
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-extrabold" style={{ color: 'var(--cyan)' }}>{tr(english, 'تسوية رصيد المخزن للفرع', 'Branch Stock Adjustment')}</h3>
-            <button type="button" onClick={() => setShowAdjForm(false)} className="text-xs font-semibold cursor-pointer" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إغلاق', 'Close')}</button>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            <select value={adjBranch} onChange={(e) => setAdjBranch(e.target.value)} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input">
-              {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
-            </select>
-            <input required value={adjBarcode} onChange={(e) => setAdjBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input font-mono" />
-            <input required type="number" step="any" value={adjDelta} onChange={(e) => setAdjDelta(e.target.value)} placeholder={tr(english, 'فرق الكمية (+ أو -)', 'Quantity delta')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
-            <input value={adjReason} onChange={(e) => setAdjReason(e.target.value)} placeholder={tr(english, 'سبب التسوية', 'Reason')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
-          </div>
-          <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-cyan-gloss">
-            {tr(english, 'حفظ التسوية', 'Save adjustment')}
-          </button>
-        </form>
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowAdjForm(false)}>
+          <form
+            onSubmit={saveAdjustment}
+            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 border mobile-modal space-y-4"
+            style={{ borderColor: 'color-mix(in srgb, var(--cyan) 45%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3.5" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--cyan)' }}>{tr(english, 'تسوية رصيد المخزن للفرع', 'Branch Stock Adjustment')}</h3>
+              <button
+                type="button"
+                onClick={() => setShowAdjForm(false)}
+                aria-label={tr(english, 'إغلاق', 'Close')}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <select value={adjBranch} onChange={(e) => setAdjBranch(e.target.value)} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input">
+                {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
+              </select>
+              <input required value={adjBarcode} onChange={(e) => setAdjBarcode(e.target.value)} placeholder={tr(english, 'الباركود', 'Barcode')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input font-mono" />
+              <input required type="number" step="any" value={adjDelta} onChange={(e) => setAdjDelta(e.target.value)} placeholder={tr(english, 'فرق الكمية (+ أو -)', 'Quantity delta')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+              <input value={adjReason} onChange={(e) => setAdjReason(e.target.value)} placeholder={tr(english, 'سبب التسوية', 'Reason')} className="rounded-xl px-3 py-2.5 text-xs outline-none glass-input" />
+            </div>
+            <button type="submit" disabled={submitting} className="w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-cyan-gloss">
+              {tr(english, 'حفظ التسوية', 'Save adjustment')}
+            </button>
+          </form>
+        </div>
       )}
 
-      {message && <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
+      {message && (
+        <div className="p-3.5 rounded-2xl border text-xs glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>
+          <span>{message}</span>
+          <button type="button" onClick={() => setMessage(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="p-3.5 rounded-2xl border text-xs glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Inventory Table */}
       <div className="rounded-2xl border glass-card overflow-hidden">
@@ -611,7 +651,7 @@ export const InventoryView: React.FC<Props> = ({
                   {tr(english, 'مرتّبة من الأقل كمية إلى الأكثر، عشان تلاحظ بسرعة إيه اللي قرب يخلص.', "Sorted from the lowest quantity to the highest, so you can spot what's about to run out.")}
                 </p>
               </div>
-              <button type="button" onClick={() => setShowStockReport(false)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+              <button type="button" onClick={() => setShowStockReport(false)} className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -662,7 +702,7 @@ export const InventoryView: React.FC<Props> = ({
                   {selectedProduct.isWeighed ? ` · ${tr(english, 'وزن (كجم)', 'Weighed (kg)')}` : ''}
                 </p>
               </div>
-              <button type="button" onClick={() => setSelectedProduct(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+              <button type="button" onClick={() => setSelectedProduct(null)} className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -735,7 +775,7 @@ export const InventoryView: React.FC<Props> = ({
                             {mv.delta >= 0 ? `+${formatQty(mv.delta, selectedProduct.isWeighed)}` : formatQty(mv.delta, selectedProduct.isWeighed)}
                           </td>
                           <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{mv.reference}</td>
-                          <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(mv.createdAt)}</td>
+                          <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(mv.createdAt, english)}</td>
                         </tr>
                       ))
                     )}

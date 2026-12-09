@@ -203,11 +203,17 @@ function normalizeUserRole(raw) {
 }
 
 async function lookupUserForCompany(env, username, companyCode) {
-  let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(username, companyCode).first();
-  if (!row && String(username || "").trim().toLowerCase() === "gold") {
-    row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
+  const cleanUser = String(username || "").trim();
+  if (!cleanUser) return null;
+  if (cleanUser.toLowerCase() === "gold") {
+    let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
+    if (!row) {
+      row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' ORDER BY CASE WHEN lower(role)='admin' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").first();
+    }
+    if (row) return { ...row, role: "Admin" };
+    return null;
   }
-  return row;
+  return await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(cleanUser, companyCode).first();
 }
 
 function getClientIp(req) {
@@ -343,7 +349,7 @@ async function authenticate(req, env) {
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { error: "الشركة غير نشطة", status: 401 };
     const assignedBranch = user.branch_code ? String(user.branch_code).trim().toUpperCase() : null;
-    return { role: "owner", userRole: role, assignedBranch, viaUserToken: true, username: user.username, companyCode };
+    return { role: "owner", userRole: role, assignedBranch, viaUserToken: true, username: user.username, displayName: user.display_name || user.username, companyCode };
   }
   const key = (req.headers.get("X-CashierGold-Key") || "").trim();
   if (!key) return { error: "مفتاح الاتصال مفقود", status: 401 };
@@ -359,6 +365,10 @@ async function authenticate(req, env) {
   const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(row.company_code || "MAIN").first();
   if (!company || !company.active) return { error: "الشركة غير نشطة", status: 403 };
   return { role: "branch", userRole: "branch", code: row.code, companyCode: row.company_code || "MAIN" };
+}
+
+function isGoldAdmin(auth) {
+  return !!auth.viaMasterKey || (!!auth.viaUserToken && auth.userRole === "admin" && String(auth.username || "").trim().toLowerCase() === "gold");
 }
 
 function isOwnerOrAdminActor(auth) {
@@ -732,9 +742,91 @@ const MOBILE_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Exp
 const MOBILE_WRITE_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
 function eventPayload(value) { try { return typeof value === "string" ? JSON.parse(value) : value; } catch { return {}; } }
 
+function normalizeIsoComparable(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const cleaned = s.replace("T", " ").replace(/Z$/i, "");
+  return cleaned.length >= 19 ? cleaned.slice(0, 19) : cleaned;
+}
+
+function extractEventTimestamp(entityType, p, fallbackCreatedAt) {
+  const sale = p?.Sale || p?.sale || {};
+  const expense = p?.Expense || p?.expense || {};
+  const purchase = p?.Purchase || p?.purchase || {};
+  const shift = p?.Shift || p?.shift || {};
+  const raw = entityType === "Sale" || entityType === "Return"
+    ? (sale.CreatedAt || sale.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
+    : entityType === "Expense"
+      ? (expense.CreatedAt || expense.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
+      : entityType === "Purchase"
+        ? (purchase.CreatedAt || purchase.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
+        : entityType === "Shift"
+          ? (shift.StartedAt || shift.startedAt || shift.ClosedAt || shift.closedAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
+          : (p?.CreatedAt || p?.createdAt || fallbackCreatedAt);
+  return normalizeIsoComparable(raw || fallbackCreatedAt || "");
+}
+
+function extractEventActor(row, p) {
+  const sale = p?.Sale || p?.sale || {};
+  const expense = p?.Expense || p?.expense || {};
+  const purchase = p?.Purchase || p?.purchase || {};
+  const rawDevice = String(row?.device_id || "").trim();
+  const deviceUser = rawDevice.startsWith("android:") ? rawDevice.slice(8).trim() : "";
+  return String(
+    sale.CashierName || sale.cashierName ||
+    p?.CashierName || p?.cashierName ||
+    p?.EmployeeName || p?.employeeName ||
+    p?.UserName || p?.userName ||
+    expense.UserName || expense.userName ||
+    purchase.UserName || purchase.userName ||
+    deviceUser || ""
+  ).trim();
+}
+
+function actorMatchesUser(actor, ...targets) {
+  const normActor = String(actor || "").trim().toLowerCase();
+  if (!normActor) return false;
+  return targets.some(t => {
+    const clean = String(t || "").trim().toLowerCase();
+    return clean.length > 0 && clean === normActor;
+  });
+}
+
+async function getOpenShiftForUser(env, auth, branch) {
+  if (!branch || branch === "ALL") return null;
+  const rs = await env.DB.prepare(
+    "SELECT operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 ORDER BY id DESC LIMIT 200"
+  ).bind(auth.companyCode, branch).all();
+  for (const row of (rs.results || [])) {
+    const p = eventPayload(row.payload);
+    const shift = p?.Shift || p?.shift || {};
+    const shiftUser = String(p?.UserName || p?.userName || "").trim();
+    const deviceActor = String(row.device_id || "").startsWith("android:") ? String(row.device_id).slice(8).trim() : "";
+    const matches = actorMatchesUser(shiftUser, auth.username, auth.displayName) ||
+      (!shiftUser && actorMatchesUser(deviceActor, auth.username, auth.displayName));
+    if (!matches) continue;
+    const status = String(shift.Status || shift.status || "").trim().toLowerCase();
+    if (row.operation === "Start" && status !== "closed") {
+      return { startedAt: normalizeIsoComparable(shift.StartedAt || shift.startedAt || row.created_at) };
+    }
+    return null;
+  }
+  return null;
+}
+
+function isShiftScopedExpenseEvent(entityType, p) {
+  if (entityType === "ShopPurchase" || entityType === "TraderPayment") return true;
+  if (entityType !== "Expense") return false;
+  const category = String(p?.Category || p?.category || "").trim();
+  const desc = String(p?.Expense?.Description || p?.expense?.description || p?.Description || p?.description || "").trim();
+  return category === "ShopPurchase" || category === "TraderPayment" ||
+    desc.startsWith("شراء منتج للمحل:") || desc.startsWith("دفع فاتورة لتاجر:");
+}
+
 async function handleMobileOperations(req, url, env, auth) {
   if (!auth.viaUserToken || !ALLOWED_USER_ROLES.has(auth.userRole)) return { status: 403, body: { error: "عمليات التطبيق تتطلب تسجيل دخول مستخدم" } };
   const isCashier = auth.userRole === "cashier";
+  const isStaffScoped = auth.userRole === "cashier" || auth.userRole === "manager";
   const restrictedStaff = isStaffRestrictedToBranch(auth);
   const b = req.method === "POST" ? await req.json().catch(() => ({})) : {};
   const rawBranch = req.method === "POST" ? b.branchCode : (url.searchParams.get("branchCode") || (restrictedStaff ? auth.assignedBranch : "MAIN"));
@@ -756,6 +848,9 @@ async function handleMobileOperations(req, url, env, auth) {
     const beforeId = Math.max(0, Number(url.searchParams.get("beforeId") || 0) || 0);
     const fromDate = String(url.searchParams.get("fromDate") || "").trim();
     const toDate = String(url.searchParams.get("toDate") || "").trim();
+    const fromTime = String(url.searchParams.get("fromTime") || "").trim();
+    const toTime = String(url.searchParams.get("toTime") || "").trim();
+    const userNameFilter = isOwnerOrAdminActor(auth) ? String(url.searchParams.get("userName") || "").trim() : "";
 
     const where = ["company=?", "held=0"];
     const args = [auth.companyCode];
@@ -799,17 +894,70 @@ async function handleMobileOperations(req, url, env, auth) {
       }
     }
 
-    args.push(limit + 1);
+    const needStaffShiftScope = isStaffScoped && (type === "Return" || type === "ShopPurchase" || type === "TraderPayment" || type === "Expense");
+    let openShift = null;
+    if (needStaffShiftScope) {
+      openShift = await getOpenShiftForUser(env, auth, branch);
+      if (!openShift && (type === "Return" || type === "ShopPurchase" || type === "TraderPayment")) {
+        return { status: 200, body: { branchCode: branch, events: [], hasMore: false, nextBeforeId: null } };
+      }
+    }
+
+    const needTimePostFilter = /^\d{2}:\d{2}(:\d{2})?$/.test(fromTime) || /^\d{2}:\d{2}(:\d{2})?$/.test(toTime);
+    const hasPostFilter = needStaffShiftScope || !!userNameFilter || needTimePostFilter;
+    const fetchLimit = hasPostFilter ? Math.max(limit * 4, 500) : limit;
+    args.push(fetchLimit + 1);
     const rs = await env.DB.prepare(
-      `SELECT id,event_id,branch_code,entity_type,operation,payload,created_at FROM events WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`
+      `SELECT id,event_id,branch_code,device_id,entity_type,operation,payload,created_at FROM events WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`
     ).bind(...args).all();
 
     const rawRows = rs.results || [];
-    const hasMore = rawRows.length > limit;
-    const sliced = hasMore ? rawRows.slice(0, limit) : rawRows;
+    const fromBound = /^\d{4}-\d{2}-\d{2}$/.test(fromDate) && /^\d{2}:\d{2}(:\d{2})?$/.test(fromTime)
+      ? `${fromDate} ${fromTime.length === 5 ? fromTime + ":00" : fromTime}`
+      : "";
+    const toBound = /^\d{4}-\d{2}-\d{2}$/.test(toDate) && /^\d{2}:\d{2}(:\d{2})?$/.test(toTime)
+      ? `${toDate} ${toTime.length === 5 ? toTime + ":59" : toTime}`
+      : "";
+
+    let mapped = rawRows.map(e => {
+      const p = eventPayload(e.payload);
+      const actor = extractEventActor(e, p);
+      return {
+        id: e.id,
+        eventId: e.event_id,
+        branchCode: e.branch_code,
+        entityType: e.entity_type,
+        operation: e.operation,
+        payload: p,
+        createdAt: e.created_at,
+        userName: actor || undefined,
+        _ts: extractEventTimestamp(e.entity_type, p, e.created_at)
+      };
+    });
+
+    if (hasPostFilter) {
+      mapped = mapped.filter(ev => {
+        if (fromBound && ev._ts && ev._ts < fromBound) return false;
+        if (toBound && ev._ts && ev._ts > toBound) return false;
+        if (!fromDate && /^\d{2}:\d{2}(:\d{2})?$/.test(fromTime) && ev._ts && ev._ts.slice(11, 19) < (fromTime.length === 5 ? fromTime + ":00" : fromTime)) return false;
+        if (!toDate && /^\d{2}:\d{2}(:\d{2})?$/.test(toTime) && ev._ts && ev._ts.slice(11, 19) > (toTime.length === 5 ? toTime + ":59" : toTime)) return false;
+        if (userNameFilter && !actorMatchesUser(ev.userName, userNameFilter)) return false;
+        if (isStaffScoped && type === "Return") {
+          if (!actorMatchesUser(ev.userName, auth.username, auth.displayName)) return false;
+          if (!openShift || (ev._ts && ev._ts < openShift.startedAt)) return false;
+        } else if (isStaffScoped && (type === "ShopPurchase" || type === "TraderPayment")) {
+          if (!openShift || (ev._ts && ev._ts < openShift.startedAt)) return false;
+        } else if (isStaffScoped && type === "Expense" && isShiftScopedExpenseEvent(ev.entityType, ev.payload)) {
+          if (!openShift || (ev._ts && ev._ts < openShift.startedAt)) return false;
+        }
+        return true;
+      });
+    }
+
+    const hasMore = mapped.length > limit;
+    const sliced = (hasMore ? mapped.slice(0, limit) : mapped).map(({ _ts, ...rest }) => rest);
     const nextBeforeId = hasMore && sliced.length ? Number(sliced[sliced.length - 1].id) : null;
-    const mapped = sliced.map(e => ({ id: e.id, eventId: e.event_id, branchCode: e.branch_code, entityType: e.entity_type, operation: e.operation, payload: eventPayload(e.payload), createdAt: e.created_at }));
-    return { status: 200, body: { branchCode: branch, events: mapped, hasMore, nextBeforeId } };
+    return { status: 200, body: { branchCode: branch, events: sliced, hasMore, nextBeforeId } };
   }
 
   if (req.method !== "POST") return { status: 405, body: { error: "طريقة الطلب غير مدعومة" } };
@@ -1275,10 +1423,9 @@ async function handleAdmin(req, url, env, auth) {
   }
 
   if (path === "/api/admin/branches" && m === "POST") {
-    // Creating a branch is reserved for the central master key (the "gold" desktop
-    // connection) only. Even accounts with the "Admin" mobile role cannot provision
-    // branches — Company Owners may still view/manage their existing branches below.
-    if (!auth.viaMasterKey) return { status: 403, body: { error: "إنشاء الفروع متاح لحساب gold (مفتاح الإدارة المركزي) فقط" } };
+    // Creating and managing branches is reserved strictly for the protected "gold"
+    // system admin account (either via its authenticated JWT or the central master key).
+    if (!isGoldAdmin(auth)) return { status: 403, body: { error: "إنشاء الفروع متاح لحساب gold (مدير النظام) فقط" } };
     const b = await req.json().catch(() => ({})); const code = String(b.code || "").trim().toUpperCase(), name = String(b.name || "").trim();
     if (!/^[A-Z0-9_-]{2,20}$/.test(code) || !name) return { status: 400, body: { error: "كود الفرع (حروف/أرقام) واسم الفرع مطلوبان" } };
     if (await env.DB.prepare("SELECT 1 x FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(code, auth.companyCode).first()) {
@@ -1296,6 +1443,7 @@ async function handleAdmin(req, url, env, auth) {
 
   const bm = path.match(/^\/api\/admin\/branches\/([^/]+)(\/rotate-key)?$/);
   if (bm) {
+    if (!isGoldAdmin(auth)) return { status: 403, body: { error: "التحكم في الفروع وتعديلها متاح لحساب gold (مدير النظام) فقط" } };
     const code = decodeURIComponent(bm[1]).toUpperCase();
     const row = await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(code, auth.companyCode).first();
     if (!row) return { status: 404, body: { error: "فرع غير موجود" } };
@@ -1898,7 +2046,7 @@ export default {
           else if (url.pathname === "/api/sync/push" && req.method === "POST") r = await handlePush(req, env, auth);
           else if (url.pathname === "/api/sync/pull" && req.method === "GET") r = await handlePull(url, env, auth);
           else if (url.pathname === "/api/whoami" && req.method === "GET") {
-            r = { status: 200, body: { role: auth.userRole || auth.role, sessionRole: auth.role, userRole: auth.userRole || (auth.role === "owner" ? "owner" : "branch"), branchCode: auth.code ?? auth.assignedBranch ?? null, companyCode: auth.companyCode } };
+            r = { status: 200, body: { role: auth.userRole || auth.role, sessionRole: auth.role, userRole: auth.userRole || (auth.role === "owner" ? "owner" : "branch"), branchCode: auth.code ?? auth.assignedBranch ?? null, companyCode: auth.companyCode, username: auth.username || null } };
           }
           else if (auth.role === "branch" && url.pathname.startsWith("/api/admin/backup/archive")) r = await handleBranchDesktopArchive(req, url, env, auth);
           else if (url.pathname.startsWith("/api/admin/")) r = await handleAdmin(req, url, env, auth);

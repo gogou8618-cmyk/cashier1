@@ -61,7 +61,7 @@ public static class ShiftService
         var existing=OpenShift(db,branchId,userId); if(existing!=null) return existing;
         var sh=new Shift{BranchId=branchId,UserId=userId,StartedAt=DateTime.Now,Status="Open"};
         db.Shifts.Add(sh); db.SaveChanges();
-        try { var code = db.Branches.FirstOrDefault(x => x.Id == branchId)?.Code ?? "MAIN"; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code }) }); db.SaveChanges(); } catch { }
+        try { var code = db.Branches.FirstOrDefault(x => x.Id == branchId)?.Code ?? "MAIN"; var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == userId); var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? ""; var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code, UserName = uname, DisplayName = dname }) }); db.SaveChanges(); } catch { }
         return sh;
     }
     public static Shift Close(AppDbContext db, Shift sh)
@@ -76,7 +76,7 @@ public static class ShiftService
         sh.TraderPayments=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("دفع فاتورة لتاجر:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
         sh.ShopPurchases=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("شراء منتج للمحل:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
         sh.ClosedAt=DateTime.Now; sh.Status="Closed"; db.SaveChanges();
-        try { var code = db.Branches.FirstOrDefault(x => x.Id == sh.BranchId)?.Code ?? "MAIN"; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code }) }); db.SaveChanges(); } catch { }
+        try { var code = db.Branches.FirstOrDefault(x => x.Id == sh.BranchId)?.Code ?? "MAIN"; var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == sh.UserId); var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? ""; var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code, UserName = uname, DisplayName = dname }) }); db.SaveChanges(); } catch { }
         return sh;
     }
 }
@@ -137,9 +137,15 @@ public class ReturnService
 
             ret.Subtotal = total; ret.Total = total;
 
+            var retUser = db.Users.AsNoTracking().FirstOrDefault(u => u.Id == userId);
+            var retUserName = retUser?.UserName ?? Session.CurrentUser?.UserName ?? "";
+            var retDisplayName = string.IsNullOrWhiteSpace(retUser?.DisplayName) ? retUserName : retUser!.DisplayName;
             var payload = new
             {
                 Sale = ret,
+                UserName = retUserName,
+                DisplayName = retDisplayName,
+                CashierName = retDisplayName,
                 OriginalInvoiceNo = original.InvoiceNo,
                 BranchCode = db.Branches.FirstOrDefault(x => x.Id == original.BranchId)?.Code ?? "MAIN",
                 WarehouseName = db.Warehouses.FirstOrDefault(x => x.Id == original.WarehouseId)?.Name ?? "",

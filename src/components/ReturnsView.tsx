@@ -3,8 +3,9 @@ import { CheckCircle2, Eye, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { formatDateTime, formatQty, getStr, money, parseSaleEvent, type ParsedSale } from '../utils/events';
+import { formatDateTime12, formatQty, getStr, money, parseSaleEvent, type ParsedSale } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
+import { isOwnerOrAdmin } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -33,6 +34,16 @@ const normalizeNumericInput = (raw: string): string =>
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
     .replace(/[٫،,]/g, '.');
 
+function toComparableStamp(iso: string): string {
+  if (!iso) return '';
+  const naive = iso.trim().match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+  if (naive) return `${naive[1]}T${naive[2]}`;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export const ReturnsView: React.FC<Props> = ({
   session,
   english,
@@ -41,11 +52,15 @@ export const ReturnsView: React.FC<Props> = ({
   onSessionUpdate,
 }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
+  const isOwner = isOwnerOrAdmin(session.role);
 
   const [branches, setBranches] = useState<BranchStatus[]>([]);
   const [branchFilter, setBranchFilter] = useState<string>(selectedBranch || 'ALL');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [fromTime, setFromTime] = useState('');
+  const [toTime, setToTime] = useState('');
+  const [selectedUser, setSelectedUser] = useState('ALL');
   const [search, setSearch] = useState('');
   const [returnEvents, setReturnEvents] = useState<MobileEvent[]>([]);
   const [saleEvents, setSaleEvents] = useState<MobileEvent[]>([]);
@@ -55,7 +70,7 @@ export const ReturnsView: React.FC<Props> = ({
   const [message, setMessage] = useState<string | null>(null);
   const [detailReturn, setDetailReturn] = useState<ParsedSale | null>(null);
 
-  // Desktop ReturnsPage flow
+  // Return modal flow
   const [showForm, setShowForm] = useState(false);
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [selectedSale, setSelectedSale] = useState<ParsedSale | null>(null);
@@ -76,7 +91,14 @@ export const ReturnsView: React.FC<Props> = ({
       setBranches(validBranches);
       const target = branchFilter || 'ALL';
       const [retRes, saleRes, prodRes] = await Promise.all([
-        fetchMobileOperationsCompat(client, validBranches, target, 'Return', { limit: 1000 }),
+        fetchMobileOperationsCompat(client, validBranches, target, 'Return', {
+          fromDate: isOwner && fromDate ? fromDate : undefined,
+          toDate: isOwner && toDate ? toDate : undefined,
+          fromTime: isOwner && fromTime ? fromTime : undefined,
+          toTime: isOwner && toTime ? toTime : undefined,
+          userName: isOwner && selectedUser !== 'ALL' ? selectedUser : undefined,
+          limit: 1000,
+        }),
         fetchMobileOperationsCompat(client, validBranches, target, 'Sale', { limit: 1000 }),
         fetchMobileOperationsCompat(client, validBranches, target, 'Product', { limit: 1000 }),
       ]);
@@ -88,7 +110,7 @@ export const ReturnsView: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [client, branchFilter, english]);
+  }, [client, branchFilter, isOwner, fromDate, toDate, fromTime, toTime, selectedUser, english]);
 
   useEffect(() => {
     load();
@@ -112,22 +134,45 @@ export const ReturnsView: React.FC<Props> = ({
 
   const allReturnsRaw = useMemo(() => returnEvents.map(parseSaleEvent), [returnEvents]);
 
+  const userOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of allReturnsRaw) {
+      if (r.cashier && r.cashier !== '—') set.add(r.cashier.trim());
+    }
+    return [...set].sort();
+  }, [allReturnsRaw]);
+
   const parsedReturns = useMemo(() => {
-    return allReturnsRaw
-      .filter((r) => {
-        const day = (r.createdAt || '').slice(0, 10);
-        if (fromDate && day && day < fromDate) return false;
-        if (toDate && day && day > toDate) return false;
-        if (!search.trim()) return true;
-        const q = search.trim().toLowerCase();
-        return (
-          r.invoiceNo.toLowerCase().includes(q) ||
-          r.originalInvoiceNo.toLowerCase().includes(q) ||
-          r.cashier.toLowerCase().includes(q) ||
-          r.items.some((i) => i.name.toLowerCase().includes(q) || i.barcode.toLowerCase().includes(q))
-        );
-      });
-  }, [allReturnsRaw, fromDate, toDate, search]);
+    return allReturnsRaw.filter((r) => {
+      if (isOwner) {
+        const stamp = toComparableStamp(r.createdAt);
+        const day = stamp.slice(0, 10);
+        const hhmm = stamp.slice(11, 16);
+        if (selectedUser !== 'ALL' && r.cashier.trim().toLowerCase() !== selectedUser.trim().toLowerCase()) return false;
+        if (fromDate) {
+          const fromBound = fromTime ? `${fromDate}T${fromTime}` : `${fromDate}T00:00`;
+          if (stamp && stamp < fromBound) return false;
+        } else if (fromTime && hhmm && hhmm < fromTime) {
+          return false;
+        }
+        if (toDate) {
+          const toBound = toTime ? `${toDate}T${toTime}` : `${toDate}T23:59`;
+          if (stamp && stamp > toBound) return false;
+        } else if (toTime && hhmm && hhmm > toTime) {
+          return false;
+        }
+        void day;
+      }
+      if (!search.trim()) return true;
+      const q = search.trim().toLowerCase();
+      return (
+        r.invoiceNo.toLowerCase().includes(q) ||
+        r.originalInvoiceNo.toLowerCase().includes(q) ||
+        r.cashier.toLowerCase().includes(q) ||
+        r.items.some((i) => i.name.toLowerCase().includes(q) || i.barcode.toLowerCase().includes(q))
+      );
+    });
+  }, [allReturnsRaw, isOwner, selectedUser, fromDate, toDate, fromTime, toTime, search]);
 
   const searchableSales = useMemo(() => {
     const q = invoiceSearch.trim().toLowerCase();
@@ -143,16 +188,17 @@ export const ReturnsView: React.FC<Props> = ({
       .map(parseSaleEvent)
       .filter((s) => !s.isReturn)
       .filter((s) => {
-        const day = (s.createdAt || '').slice(0, 10);
-        if (fromDate && day && day < fromDate) return false;
-        if (toDate && day && day > toDate) return false;
+        if (!isOwner) return true;
+        const stamp = toComparableStamp(s.createdAt);
+        if (fromDate && stamp && stamp < `${fromDate}T${fromTime || '00:00'}`) return false;
+        if (toDate && stamp && stamp > `${toDate}T${toTime || '23:59'}`) return false;
         return true;
       })
       .reduce((acc, s) => acc + Math.abs(s.total), 0);
     const totalReturns = parsedReturns.reduce((acc, r) => acc + Math.abs(r.total), 0);
     const netAfterReturns = grossSales - totalReturns;
     return { grossSales, totalReturns, netAfterReturns, count: parsedReturns.length };
-  }, [saleEvents, parsedReturns, fromDate, toDate]);
+  }, [saleEvents, parsedReturns, isOwner, fromDate, toDate, fromTime, toTime]);
 
   const selectSaleForReturn = (sale: ParsedSale) => {
     setError(null);
@@ -286,10 +332,12 @@ export const ReturnsView: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-            {tr(english, 'المرتجعات', 'Sales Returns')}
+            {tr(english, 'المرتجعات وسجل المرتجعات', 'Returns & Returns Log')}
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'ابحث برقم الفاتورة واختر الكميات المرتجعة لكل صنف وإعادتها للمخزون', 'Select invoice, specify per-item return quantities & update net sales')}
+            {isOwner
+              ? tr(english, 'سجل المرتجعات الكامل بالترتيب مع التصفية بالمستخدم والتاريخ والوقت', 'Full chronological returns log with user, date & time filters')
+              : tr(english, 'يعرض مرتجعاتك في الشفت المفتوح الحالي فقط — وتختفي تلقائياً عند تقفيل الشفت', 'Shows only your returns for the current open shift — cleared automatically when shift closes')}
           </p>
         </div>
 
@@ -297,13 +345,13 @@ export const ReturnsView: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => {
-              setShowForm((v) => !v);
+              setShowForm(true);
               setPendingConfirm(false);
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            {tr(english, 'مرتجع مبيعات', 'New return')}
+            {tr(english, 'مرتجع مبيعات', 'Add Return')}
           </button>
           <button
             type="button"
@@ -318,7 +366,7 @@ export const ReturnsView: React.FC<Props> = ({
       </div>
 
       {/* Filters */}
-      <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className={`rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-2 ${isOwner ? 'lg:grid-cols-6' : 'lg:grid-cols-2'} gap-3`}>
         <div>
           <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'الفرع', 'Branch')}</label>
           <select
@@ -335,26 +383,63 @@ export const ReturnsView: React.FC<Props> = ({
             ))}
           </select>
         </div>
-        <div>
-          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'من تاريخ', 'From')}</label>
-          <input
-            type="date"
-            value={fromDate}
-            onChange={(e) => setFromDate(e.target.value)}
-            className="w-full rounded-xl px-3.5 py-2 text-xs outline-none glass-input"
-          />
-        </div>
-        <div>
-          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلى تاريخ', 'To')}</label>
-          <input
-            type="date"
-            value={toDate}
-            onChange={(e) => setToDate(e.target.value)}
-            className="w-full rounded-xl px-3.5 py-2 text-xs outline-none glass-input"
-          />
-        </div>
-        <div>
-          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'بحث برقم المرتجع / الفاتورة / الموظف', 'Search return / invoice / staff')}</label>
+
+        {isOwner && (
+          <>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'المستخدم', 'User')}</label>
+              <select
+                value={selectedUser}
+                onChange={(e) => setSelectedUser(e.target.value)}
+                className="w-full rounded-xl px-3.5 py-2 text-xs font-semibold outline-none glass-input"
+              >
+                <option value="ALL">{tr(english, 'كل المستخدمين (بالترتيب)', 'All users (chronological)')}</option>
+                {userOptions.map((u) => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'من تاريخ', 'From date')}</label>
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="w-full rounded-xl px-3.5 py-2 text-xs outline-none glass-input"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'من وقت', 'From time')}</label>
+              <input
+                type="time"
+                value={fromTime}
+                onChange={(e) => setFromTime(e.target.value)}
+                className="w-full rounded-xl px-3.5 py-2 text-xs outline-none glass-input"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلى تاريخ', 'To date')}</label>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="w-full rounded-xl px-3.5 py-2 text-xs outline-none glass-input"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'إلى وقت', 'To time')}</label>
+              <input
+                type="time"
+                value={toTime}
+                onChange={(e) => setToTime(e.target.value)}
+                className="w-full rounded-xl px-3.5 py-2 text-xs outline-none glass-input"
+              />
+            </div>
+          </>
+        )}
+
+        <div className={isOwner ? 'sm:col-span-2 lg:col-span-6' : ''}>
+          <label className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>{tr(english, 'بحث برقم المرتجع / الفاتورة / الصنف / الموظف', 'Search return / invoice / item / staff')}</label>
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
             <input
@@ -388,178 +473,24 @@ export const ReturnsView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Desktop ReturnsPage interactive invoice picker & lines editor */}
-      {showForm && (
-        <div className="rounded-2xl p-5 border glass-card-gold space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>
-              {tr(english, 'اختر الفاتورة لتنفيذ المرتجع', 'Select Invoice for Return')}
-            </h3>
-            <button type="button" onClick={() => setShowForm(false)} className="px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
-              {tr(english, 'إغلاق', 'Close')}
-            </button>
-          </div>
-
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
-            <input
-              type="text"
-              value={invoiceSearch}
-              onChange={(e) => setInvoiceSearch(e.target.value)}
-              placeholder={tr(english, 'ابحث برقم الفاتورة الأصلية (مثال: INV-...) أو الكاشير', 'Search original invoice # or cashier')}
-              className="w-full rounded-xl ps-9 pe-3.5 py-2.5 text-xs outline-none glass-input"
-            />
-          </div>
-
-          <div className="max-h-56 overflow-y-auto rounded-xl glass-inset">
-            <table className="w-full text-xs glass-table">
-              <thead>
-                <tr style={{ color: 'var(--text-muted)' }}>
-                  <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'رقم الفاتورة', 'Invoice #')}</th>
-                  <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
-                  <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'التاريخ', 'Date')}</th>
-                  <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكاشير', 'Cashier')}</th>
-                  <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الإجمالي', 'Total')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {searchableSales.length === 0 ? (
-                  <tr><td colSpan={5} className="py-6 text-center" style={{ color: 'var(--text-muted)' }}>{tr(english, 'لا توجد فواتير بيع', 'No sales invoices')}</td></tr>
-                ) : (
-                  searchableSales.map((s) => {
-                    const active = selectedSale?.invoiceNo === s.invoiceNo && selectedSale.branchCode === s.branchCode;
-                    return (
-                      <tr
-                        key={s.eventId}
-                        onClick={() => selectSaleForReturn(s)}
-                        className="cursor-pointer"
-                        style={{
-                          backgroundColor: active ? 'color-mix(in srgb, var(--gold) 14%, transparent)' : undefined,
-                        }}
-                      >
-                        <td className="py-2.5 px-3 font-mono font-bold" style={{ color: 'var(--gold)' }}>{s.invoiceNo}</td>
-                        <td className="py-2.5 px-3">{branchNameMap.get(s.branchCode.toUpperCase()) || s.branchCode}</td>
-                        <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(s.createdAt)}</td>
-                        <td className="py-2.5 px-3">{s.cashier}</td>
-                        <td className="py-2.5 px-3 font-bold tabular-nums">{money(s.total)}</td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Selected invoice returnable lines (matching Desktop LinesCard) */}
-          {selectedSale && draftLines.length > 0 && (
-            <form onSubmit={handleRequestConfirm} className="rounded-xl p-4 glass-inset space-y-3" style={{ borderColor: 'color-mix(in srgb, var(--cyan) 38%, transparent)' }}>
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-extrabold" style={{ color: 'var(--cyan)' }}>
-                  {tr(english, 'فاتورة', 'Invoice')} <span className="font-mono">{selectedSale.invoiceNo}</span> ({branchNameMap.get(selectedSale.branchCode.toUpperCase()) || selectedSale.branchCode})
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedSale(null);
-                    setDraftLines([]);
-                    setPendingConfirm(false);
-                  }}
-                  className="text-xs font-semibold cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {tr(english, 'إلغاء الفاتورة', 'Deselect')}
-                </button>
-              </div>
-
-              <div className="rounded-xl overflow-x-auto border" style={{ borderColor: 'var(--hairline)' }}>
-                <table className="w-full text-xs glass-table">
-                  <thead>
-                    <tr style={{ color: 'var(--text-muted)' }}>
-                      <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الصنف', 'Product')}</th>
-                      <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المباع', 'Sold')}</th>
-                      <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'مرتجع سابقًا', 'Returned')}</th>
-                      <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المتاح للمرتجع', 'Remaining')}</th>
-                      <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكمية المرتجعة الآن', 'Return now')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draftLines.map((row, idx) => (
-                      <tr key={row.barcode}>
-                        <td className="py-2.5 px-3 font-semibold">{row.name}</td>
-                        <td className="py-2.5 px-3 tabular-nums">{formatQty(row.sold, row.isWeighed)}</td>
-                        <td className="py-2.5 px-3 tabular-nums" style={{ color: 'var(--text-muted)' }}>{formatQty(row.returned, row.isWeighed)}</td>
-                        <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--cyan)' }}>{formatQty(row.remaining, row.isWeighed)}</td>
-                        <td className="py-2.5 px-3">
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            value={row.returnNow}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              setPendingConfirm(false);
-                              setDraftLines((prev) => prev.map((line, i) => (i === idx ? { ...line, returnNow: v } : line)));
-                            }}
-                            className="w-24 rounded-lg px-2.5 py-1.5 text-xs outline-none text-center font-extrabold glass-input tabular-nums"
-                            style={{ color: 'var(--gold)' }}
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {!pendingConfirm ? (
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
-                >
-                  {tr(english, 'تنفيذ المرتجع', 'Confirm Return')}
-                </button>
-              ) : (
-                <div className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', backgroundColor: 'color-mix(in srgb, var(--status-error) 10%, transparent)' }}>
-                  <span style={{ color: 'var(--text-primary)' }}>
-                    {tr(english, 'هل تريد تنفيذ هذا المرتجع؟ سيتم إعادة الكمية للمخزون وخصم المبلغ من شيفت اليوم.', 'Confirm return? Quantities will return to stock and deduct from shift cash.')}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPendingConfirm(false)}
-                      className="px-3.5 py-1.5 rounded-lg cursor-pointer btn-glass"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {tr(english, 'تراجع', 'Cancel')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={submitReturn}
-                      className="inline-flex items-center gap-1 px-4 py-1.5 rounded-lg font-extrabold cursor-pointer disabled:opacity-50"
-                      style={{ backgroundColor: 'var(--status-error)', color: '#fff' }}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {submitting ? tr(english, 'جاري التنفيذ...', 'Submitting...') : tr(english, 'تأكيد نهائي', 'Yes, Confirm Return')}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </form>
-          )}
-        </div>
-      )}
-
       {message && (
-        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>
-          {message}
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>
+          <span>{message}</span>
+          <button type="button" onClick={() => setMessage(null)} className="p-1.5 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0" aria-label={tr(english, 'إغلاق', 'Dismiss')}>
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
       {error && (
-        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
-          {error}
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0" aria-label={tr(english, 'إغلاق', 'Dismiss')}>
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      {/* Returns Table */}
+      {/* Returns Log Table */}
       <div className="rounded-2xl border glass-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-start glass-table">
@@ -571,7 +502,7 @@ export const ReturnsView: React.FC<Props> = ({
                 <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'الأصناف والكميات المرتجعة', 'Returned Items')}</th>
                 <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'قيمة المرتجع', 'Return Value')}</th>
                 <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'التاريخ والوقت', 'Date & Time')}</th>
-                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'الموظف المنفذ', 'Employee')}</th>
+                <th className="py-3.5 px-4 text-start font-bold">{tr(english, 'المستخدم', 'User')}</th>
                 <th className="py-3.5 px-4 text-center font-bold">{tr(english, 'التفاصيل', 'Details')}</th>
               </tr>
             </thead>
@@ -598,8 +529,8 @@ export const ReturnsView: React.FC<Props> = ({
                     <td className="py-3 px-4 font-extrabold tabular-nums" style={{ color: 'var(--status-error)' }}>
                       - {money(Math.abs(r.total))} {tr(english, 'ج.م', 'EGP')}
                     </td>
-                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(r.createdAt)}</td>
-                    <td className="py-3 px-4">{r.cashier}</td>
+                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(r.createdAt, english)}</td>
+                    <td className="py-3 px-4 font-semibold">{r.cashier}</td>
                     <td className="py-3 px-4 text-center">
                       <button
                         type="button"
@@ -622,6 +553,176 @@ export const ReturnsView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Dedicated Return Overlay Modal with red X close button */}
+      {showForm && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
+          <div
+            className="w-full max-w-3xl rounded-3xl p-6 border mobile-modal space-y-4 max-h-[90vh] overflow-y-auto"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>
+                {tr(english, 'إضافة مرتجع مبيعات', 'Add Sales Return')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25"
+                aria-label={tr(english, 'إغلاق', 'Close')}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                value={invoiceSearch}
+                onChange={(e) => setInvoiceSearch(e.target.value)}
+                placeholder={tr(english, 'ابحث برقم الفاتورة الأصلية (مثال: INV-...) أو الكاشير', 'Search original invoice # or cashier')}
+                className="w-full rounded-xl ps-9 pe-3.5 py-2.5 text-xs outline-none glass-input"
+              />
+            </div>
+
+            <div className="max-h-56 overflow-y-auto rounded-xl glass-inset">
+              <table className="w-full text-xs glass-table">
+                <thead>
+                  <tr style={{ color: 'var(--text-muted)' }}>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'رقم الفاتورة', 'Invoice #')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الفرع', 'Branch')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'التاريخ', 'Date')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكاشير', 'Cashier')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الإجمالي', 'Total')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {searchableSales.length === 0 ? (
+                    <tr><td colSpan={5} className="py-6 text-center" style={{ color: 'var(--text-muted)' }}>{tr(english, 'لا توجد فواتير بيع', 'No sales invoices')}</td></tr>
+                  ) : (
+                    searchableSales.map((s) => {
+                      const active = selectedSale?.invoiceNo === s.invoiceNo && selectedSale.branchCode === s.branchCode;
+                      return (
+                        <tr
+                          key={s.eventId}
+                          onClick={() => selectSaleForReturn(s)}
+                          className="cursor-pointer"
+                          style={{
+                            backgroundColor: active ? 'color-mix(in srgb, var(--gold) 14%, transparent)' : undefined,
+                          }}
+                        >
+                          <td className="py-2.5 px-3 font-mono font-bold" style={{ color: 'var(--gold)' }}>{s.invoiceNo}</td>
+                          <td className="py-2.5 px-3">{branchNameMap.get(s.branchCode.toUpperCase()) || s.branchCode}</td>
+                          <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(s.createdAt, english)}</td>
+                          <td className="py-2.5 px-3">{s.cashier}</td>
+                          <td className="py-2.5 px-3 font-bold tabular-nums">{money(s.total)}</td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {selectedSale && draftLines.length > 0 && (
+              <form onSubmit={handleRequestConfirm} className="rounded-xl p-4 glass-inset space-y-3" style={{ borderColor: 'color-mix(in srgb, var(--cyan) 38%, transparent)' }}>
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-extrabold" style={{ color: 'var(--cyan)' }}>
+                    {tr(english, 'فاتورة', 'Invoice')} <span className="font-mono">{selectedSale.invoiceNo}</span> ({branchNameMap.get(selectedSale.branchCode.toUpperCase()) || selectedSale.branchCode})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSale(null);
+                      setDraftLines([]);
+                      setPendingConfirm(false);
+                    }}
+                    className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25"
+                    aria-label={tr(english, 'إلغاء تحديد الفاتورة', 'Deselect invoice')}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="rounded-xl overflow-x-auto border" style={{ borderColor: 'var(--hairline)' }}>
+                  <table className="w-full text-xs glass-table">
+                    <thead>
+                      <tr style={{ color: 'var(--text-muted)' }}>
+                        <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الصنف', 'Product')}</th>
+                        <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المباع', 'Sold')}</th>
+                        <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'مرتجع سابقًا', 'Returned')}</th>
+                        <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المتاح للمرتجع', 'Remaining')}</th>
+                        <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكمية المرتجعة الآن', 'Return now')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {draftLines.map((row, idx) => (
+                        <tr key={row.barcode}>
+                          <td className="py-2.5 px-3 font-semibold">{row.name}</td>
+                          <td className="py-2.5 px-3 tabular-nums">{formatQty(row.sold, row.isWeighed)}</td>
+                          <td className="py-2.5 px-3 tabular-nums" style={{ color: 'var(--text-muted)' }}>{formatQty(row.returned, row.isWeighed)}</td>
+                          <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--cyan)' }}>{formatQty(row.remaining, row.isWeighed)}</td>
+                          <td className="py-2.5 px-3">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={row.returnNow}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setPendingConfirm(false);
+                                setDraftLines((prev) => prev.map((line, i) => (i === idx ? { ...line, returnNow: v } : line)));
+                              }}
+                              className="w-24 rounded-lg px-2.5 py-1.5 text-xs outline-none text-center font-extrabold glass-input tabular-nums"
+                              style={{ color: 'var(--gold)' }}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {!pendingConfirm ? (
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+                  >
+                    {tr(english, 'تنفيذ المرتجع', 'Confirm Return')}
+                  </button>
+                ) : (
+                  <div className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', backgroundColor: 'color-mix(in srgb, var(--status-error) 10%, transparent)' }}>
+                    <span style={{ color: 'var(--text-primary)' }}>
+                      {tr(english, 'هل تريد تنفيذ هذا المرتجع؟ سيتم إعادة الكمية للمخزون وخصم المبلغ من شيفت اليوم.', 'Confirm return? Quantities will return to stock and deduct from shift cash.')}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPendingConfirm(false)}
+                        className="px-3.5 py-1.5 rounded-lg cursor-pointer btn-glass"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {tr(english, 'تراجع', 'Cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={submitReturn}
+                        className="inline-flex items-center gap-1 px-4 py-1.5 rounded-lg font-extrabold cursor-pointer disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--status-error)', color: '#fff' }}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {submitting ? tr(english, 'جاري التنفيذ...', 'Submitting...') : tr(english, 'تأكيد نهائي', 'Yes, Confirm Return')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Return Detail Modal */}
       {detailReturn && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setDetailReturn(null)}>
@@ -636,15 +737,20 @@ export const ReturnsView: React.FC<Props> = ({
                   {tr(english, 'تفاصيل المرتجع', 'Return Details')} <span className="font-mono">#{detailReturn.invoiceNo}</span>
                 </h3>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  {tr(english, 'مرتبط بالفاتورة الأصلية:', 'Original invoice:')} {detailReturn.originalInvoiceNo || '—'} · {formatDateTime(detailReturn.createdAt)}
+                  {tr(english, 'مرتبط بالفاتورة الأصلية:', 'Original invoice:')} {detailReturn.originalInvoiceNo || '—'} · {formatDateTime12(detailReturn.createdAt, english)}
                 </p>
               </div>
-              <button type="button" onClick={() => setDetailReturn(null)} className="p-1.5 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-                <X className="w-5 h-5" />
+              <button
+                type="button"
+                onClick={() => setDetailReturn(null)}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25"
+                aria-label={tr(english, 'إغلاق', 'Close')}
+              >
+                <X className="w-4 h-4" />
               </button>
             </div>
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {tr(english, 'الموظف:', 'Employee:')} <strong style={{ color: 'var(--text-primary)' }}>{detailReturn.cashier}</strong> ·{' '}
+              {tr(english, 'المستخدم:', 'User:')} <strong style={{ color: 'var(--text-primary)' }}>{detailReturn.cashier}</strong> ·{' '}
               {tr(english, 'الفرع:', 'Branch:')} <strong style={{ color: 'var(--text-primary)' }}>{branchNameMap.get(detailReturn.branchCode.toUpperCase()) || detailReturn.branchCode}</strong>
             </div>
             <div className="rounded-xl overflow-hidden glass-inset">
@@ -678,4 +784,5 @@ export const ReturnsView: React.FC<Props> = ({
     </div>
   );
 };
+
 

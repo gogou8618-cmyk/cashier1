@@ -1,0 +1,75 @@
+<Page x:Class="CashierGold.App.ExpensesLogPage"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="clr-namespace:CashierGold.App"
+ FlowDirection="RightToLeft">
+ <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+  <StackPanel Margin="4">
+   <Grid Margin="0,0,0,14">
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="*"/>
+     <ColumnDefinition Width="Auto"/>
+    </Grid.ColumnDefinitions>
+    <StackPanel>
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <Image Source="{local:Icon expenses_log}" Width="30" Height="30" Margin="0,0,10,0" VerticalAlignment="Center"/>
+      <TextBlock x:Name="PageTitle" Text="سجل المصروفات" FontSize="28" FontWeight="Bold"/>
+     </StackPanel>
+     <TextBlock x:Name="PageSubtitle" Text="السجل الكامل لمشتريات المحل ودفع فواتير التجار والمصروفات العامة حسب المستخدم والتاريخ والوقت." Foreground="{DynamicResource MutedTextBrush}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+    </StackPanel>
+    <Border Grid.Column="1" Style="{StaticResource GoldCardStyle}" Padding="14,10" VerticalAlignment="Center">
+     <StackPanel>
+      <TextBlock x:Name="TotalLabel" Text="إجمالي المصروفات" FontSize="12" Foreground="{DynamicResource MutedTextBrush}"/>
+      <TextBlock x:Name="TotalAmountText" Text="0 ج.م" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource GoldBrush}" Margin="0,2,0,0"/>
+     </StackPanel>
+    </Border>
+   </Grid>
+
+   <Border Style="{StaticResource PageCardStyle}" Margin="0,0,0,12">
+    <WrapPanel VerticalAlignment="Center">
+     <StackPanel Margin="0,2,8,4">
+      <TextBlock x:Name="UserLbl" Text="المستخدم" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="2,0,2,3"/>
+      <ComboBox x:Name="UserFilterBox" Width="175" SelectionChanged="Filter_Changed"/>
+     </StackPanel>
+     <StackPanel Margin="0,2,8,4">
+      <TextBlock x:Name="TypeLbl" Text="نوع المصروف" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="2,0,2,3"/>
+      <ComboBox x:Name="TypeFilterBox" Width="175" SelectionChanged="Filter_Changed">
+       <ComboBoxItem Tag="ALL" Content="الكل" IsSelected="True"/>
+       <ComboBoxItem Tag="SHOP" Content="شراء منتج للمحل"/>
+       <ComboBoxItem Tag="TRADER" Content="دفع فاتورة لتاجر"/>
+       <ComboBoxItem Tag="GENERAL" Content="مصروف عام"/>
+      </ComboBox>
+     </StackPanel>
+     <StackPanel Margin="0,2,8,4">
+      <TextBlock x:Name="FromLbl" Text="من تاريخ" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="2,0,2,3"/>
+      <DatePicker x:Name="FromDate" Width="150" SelectedDateChanged="Filter_Changed"/>
+     </StackPanel>
+     <StackPanel Margin="0,2,8,4">
+      <TextBlock x:Name="ToLbl" Text="إلى تاريخ" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="2,0,2,3"/>
+      <DatePicker x:Name="ToDate" Width="150" SelectedDateChanged="Filter_Changed"/>
+     </StackPanel>
+     <TextBox x:Name="SearchBox" Tag="بحث في التفاصيل أو المستخدم..." Width="210" Margin="0,18,8,4" TextChanged="Search_Changed"/>
+     <Button x:Name="ShowAllBtn" Content="عرض الكل" Click="ClearFilters_Click" Style="{StaticResource ActionButtonStyle}" Margin="0,18,8,4"/>
+     <Button x:Name="PrintBtn" Click="Print_Click" Style="{StaticResource GoldButtonStyle}" Margin="0,18,0,4">
+      <StackPanel Orientation="Horizontal">
+       <Image Source="{local:Icon print}" Width="18" Height="18" Margin="0,0,7,0"/>
+       <TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="طباعة التقرير" VerticalAlignment="Center"/>
+      </StackPanel>
+     </Button>
+    </WrapPanel>
+   </Border>
+
+   <Border Style="{StaticResource PageCardStyle}" Padding="0">
+    <DataGrid x:Name="Grid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" MinHeight="280" MaxHeight="560" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="نوع المصروف" Binding="{Binding CategoryLabel}" Width="155"/>
+      <DataGridTextColumn Header="التفاصيل" Binding="{Binding Details}" Width="*" MinWidth="200"/>
+      <DataGridTextColumn Header="المبلغ" Binding="{Binding AmountText}" Width="125"/>
+      <DataGridTextColumn Header="المستخدم" Binding="{Binding UserLabel}" Width="140"/>
+      <DataGridTextColumn Header="التاريخ والوقت" Binding="{Binding DateTimeText}" Width="190"/>
+     </DataGrid.Columns>
+    </DataGrid>
+   </Border>
+  </StackPanel>
+ </ScrollViewer>
+</Page>

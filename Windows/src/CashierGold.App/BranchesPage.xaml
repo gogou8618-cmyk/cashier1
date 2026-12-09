@@ -13,7 +13,7 @@
 
   <Border x:Name="BranchConnCard" Grid.Column="0" Style="{StaticResource PageCardStyle}" Margin="0,0,0,14"><StackPanel>
    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="إعدادات الاتصال بالخادم" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"/>
-    <Border x:Name="ConnBadge" Grid.Column="1" Margin="10,0,0,0" HorizontalAlignment="Right" CornerRadius="10" Padding="10,3" Background="#33888888"><StackPanel Orientation="Horizontal"><Ellipse x:Name="ConnLed" Width="10" Height="10" Fill="#9CA3AF" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock x:Name="ConnBadgeText" Text="غير مختبر" FontSize="12" VerticalAlignment="Center"/></StackPanel></Border></Grid>
+    <Border x:Name="ConnBadge" Grid.Column="1" Margin="10,0,0,0" HorizontalAlignment="Right" CornerRadius="12" Padding="10,4" Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1"><StackPanel Orientation="Horizontal"><Ellipse x:Name="ConnLed" Width="10" Height="10" Fill="#9CA3AF" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock x:Name="ConnBadgeText" Text="غير مختبر" FontSize="12" VerticalAlignment="Center"/></StackPanel></Border></Grid>
    <TextBlock Text="عنوان الخادم (API Endpoint)" Margin="0,10,0,0"/>
    <TextBox x:Name="ServerUrlBox" Tag="https://...workers.dev" FlowDirection="LeftToRight"/>
    <TextBlock Text="مفتاح الاتصال" Margin="0,8,0,0"/>
@@ -52,7 +52,7 @@
    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="المنتجات الجديدة" TextWrapping="Wrap"/></Grid>
    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="تعديلات المنتجات" TextWrapping="Wrap"/></Grid>
    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{local:Icon check}" Width="17" Height="17" Margin="0,2,7,0" VerticalAlignment="Top"/><TextBlock Grid.Column="1" Text="سجل تغييرات الأسعار (على الخادم)" TextWrapping="Wrap"/></Grid>
-   <Border Background="#22C9A24D" CornerRadius="8" Padding="10" Margin="0,12,0,0"><TextBlock Text="تعديل أسعار البيع الموحدة واعتماد المنتجات الجديدة — متاح فقط لصاحب الشركة. أي تعديل من فرع يبقى معلقًا حتى يعتمده المالك." TextWrapping="Wrap" FontSize="12"/></Border>
+   <Border Background="{DynamicResource GoldSoftBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,12,0,0"><TextBlock Text="تعديل أسعار البيع الموحدة واعتماد المنتجات الجديدة — متاح فقط لصاحب الشركة. أي تعديل من فرع يبقى معلقًا حتى يعتمده المالك." TextWrapping="Wrap" FontSize="12"/></Border>
   </StackPanel></Border>
  </Grid>
 
@@ -70,7 +70,7 @@
     <DataGridTemplateColumn Header="حالة الاتصال" Width="150"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0"><Ellipse Width="11" Height="11" Fill="{Binding Led}" Margin="0,0,7,0" VerticalAlignment="Center"/><TextBlock Text="{Binding State}" VerticalAlignment="Center"/></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
     <DataGridTextColumn Header="آخر مزامنة" Binding="{Binding LastSync}" Width="160"/>
     <DataGridTextColumn Header="البيانات" Binding="{Binding Data}" Width="200"/>
-    <DataGridTemplateColumn Header="الإجراءات" Width="220"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+    <DataGridTemplateColumn x:Name="BranchActionsCol" Header="الإجراءات" Width="220"><DataGridTemplateColumn.CellTemplate><DataTemplate>
      <StackPanel Orientation="Horizontal">
       <Button Style="{StaticResource SoftButtonStyle}" Tag="{Binding Code}" IsEnabled="{Binding CanSync}" ToolTip="{Binding SyncTip}" Click="RowSync_Click" Margin="2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="مزامنة الآن" VerticalAlignment="Center"/></StackPanel></Button>
       <Button Style="{StaticResource SoftButtonStyle}" Tag="{Binding Code}" IsEnabled="{Binding CanEdit}" Click="RowEdit_Click" Margin="2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon gear}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="إعدادات" VerticalAlignment="Center"/></StackPanel></Button>
@@ -88,7 +88,7 @@
     <DataGridTextColumn Header="السعر المعتمد" Binding="{Binding OldPrice}" Width="110"/>
     <DataGridTextColumn Header="السعر المطلوب" Binding="{Binding NewPrice}" Width="110"/>
     <DataGridTextColumn Header="الفرع" Binding="{Binding Branch}" Width="90"/>
-    <DataGridTemplateColumn Header="القرار" Width="190"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+    <DataGridTemplateColumn x:Name="PriceDecisionCol" Header="القرار" Width="190"><DataGridTemplateColumn.CellTemplate><DataTemplate>
      <StackPanel Orientation="Horizontal"><Button Style="{StaticResource SoftButtonStyle}" Tag="{Binding Id}" Click="Approve_Click" Margin="2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon check}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="اعتماد" VerticalAlignment="Center"/></StackPanel></Button><Button Style="{StaticResource SoftButtonStyle}" Tag="{Binding Id}" Click="Reject_Click" Margin="2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon cross}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="رفض" VerticalAlignment="Center"/></StackPanel></Button></StackPanel>
     </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
    </DataGrid.Columns></DataGrid>
@@ -109,7 +109,7 @@
  <Border Style="{StaticResource PageCardStyle}"><StackPanel>
   <Grid x:Name="BranchLogHeaderGrid"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <TextBlock Text="سجل المزامنة والأخطاء" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-   <WrapPanel x:Name="BranchLogActions" Grid.Column="1" Orientation="Horizontal"><Button Style="{StaticResource SoftButtonStyle}" Click="RetryFailed_Click" Margin="4,2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="إعادة محاولة الفاشل" VerticalAlignment="Center"/></StackPanel></Button><Button Style="{StaticResource SoftButtonStyle}" Click="RefreshLog_Click" Margin="2,2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="تحديث" VerticalAlignment="Center"/></StackPanel></Button></WrapPanel></Grid>
+   <WrapPanel x:Name="BranchLogActions" Grid.Column="1" Orientation="Horizontal"><Button x:Name="RetryFailedBtn" Style="{StaticResource SoftButtonStyle}" Click="RetryFailed_Click" Margin="4,2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="إعادة محاولة الفاشل" VerticalAlignment="Center"/></StackPanel></Button><Button Style="{StaticResource SoftButtonStyle}" Click="RefreshLog_Click" Margin="2,2"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon refresh}" Width="18" Height="18" Margin="0,0,7,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="تحديث" VerticalAlignment="Center"/></StackPanel></Button></WrapPanel></Grid>
   <DataGrid x:Name="LogGrid" AutoGenerateColumns="False" IsReadOnly="True" MinHeight="180" MaxHeight="340" Margin="0,10,0,0" CanUserAddRows="False" ScrollViewer.HorizontalScrollBarVisibility="Auto">
    <DataGrid.Columns>
     <DataGridTextColumn Header="التاريخ والوقت" Binding="{Binding Time}" Width="160"/>

@@ -210,6 +210,7 @@ public partial class DashboardPage : Page
                 LowStockBadgeText.Text = T($"تنبيهات المخزون: {lowAlertCount}", $"Stock alerts: {lowAlertCount}");
                 LowStockBadgeText.Foreground = (Brush)FindResource("DangerBrush");
                 LowStockBadgeBtn.BorderBrush = (Brush)FindResource("DangerBrush");
+                LowStockBadgeBtn.Background = (Brush)FindResource("DangerSoftBrush");
             }
             else
             {
@@ -217,6 +218,7 @@ public partial class DashboardPage : Page
                 LowStockBadgeText.Text = T("المخزون منتظم", "Stock healthy");
                 LowStockBadgeText.Foreground = (Brush)FindResource("SuccessBrush");
                 LowStockBadgeBtn.BorderBrush = (Brush)FindResource("SuccessBrush");
+                LowStockBadgeBtn.Background = (Brush)FindResource("SuccessSoftBrush");
             }
 
             // ---- top products: last 30 days ----
@@ -256,7 +258,7 @@ public partial class DashboardPage : Page
     // ---------- donut ----------
     static Geometry Arc(double startDeg, double sweepDeg)
     {
-        const double c = 63, r = 54.5;
+        const double c = 60, r = 53;
         if (sweepDeg <= 0.01) return Geometry.Empty;
         if (sweepDeg >= 359.9) sweepDeg = 359.9;
         double a0 = (startDeg - 90) * Math.PI / 180, a1 = (startDeg + sweepDeg - 90) * Math.PI / 180;
@@ -279,6 +281,12 @@ public partial class DashboardPage : Page
         double g = 360.0 * inS / total, y = 360.0 * lowS / total, rd = 360.0 * outS / total;
         StockArcGreen.Data = Arc(0, g); StockArcYellow.Data = Arc(g, y); StockArcRed.Data = Arc(g + y, rd);
         StockPctText.Text = $"{Math.Round(100.0 * inS / total)}%";
+    }
+
+    void RefreshDashboard_Click(object sender, RoutedEventArgs e)
+    {
+        LoadDashboard();
+        BuildSalesChart();
     }
 
     void AddSale_Click(object sender, RoutedEventArgs e) => (Window.GetWindow(this) as MainWindow)?.OpenDashboardAction("sale");
@@ -330,24 +338,24 @@ public partial class DashboardPage : Page
 
     void BuildSalesChart()
     {
-        if (SalesChart.ActualWidth < 140) return;
+        if (SalesChart.ActualWidth < 120) return;
         var month = SelectedMonth(SalesMonthBox);
         int days = DateTime.DaysInMonth(month.Year, month.Month);
         var values = GetMonthValues(month, days);
-        var width = Math.Max(140, SalesChart.ActualWidth - 32);
+        var width = Math.Max(120, SalesChart.ActualWidth - 16);
         var max = Math.Max(1m, values.Max());
         SalesChartBars.Children.Clear();
         SalesChartLabels.Children.Clear();
         double slot = width / days;
         for (int i = 0; i < days; i++)
         {
-            var barHeight = values[i] <= 0 ? 3 : Math.Max(5, (double)(values[i] / max) * 170d);
-            var col = new Grid { Width = slot, Height = 190, VerticalAlignment = VerticalAlignment.Bottom, Background = Brushes.Transparent };
-            var bar = new Border { Height = barHeight, Width = Math.Max(2.5, slot - 3), CornerRadius = new CornerRadius(4, 4, 0, 0), Background = values[i] > 0 ? (Brush)FindResource("ChartBarBrush") : (Brush)FindResource("ChartGridBrush"), VerticalAlignment = VerticalAlignment.Bottom };
+            var barHeight = values[i] <= 0 ? 3 : Math.Max(6, (double)(values[i] / max) * 165d);
+            var col = new Grid { Width = slot, Height = 186, VerticalAlignment = VerticalAlignment.Bottom, Background = Brushes.Transparent };
+            var bar = new Border { Height = barHeight, Width = Math.Max(2.5, slot - 3), CornerRadius = new CornerRadius(4, 4, 0, 0), Background = values[i] > 0 ? (Brush)FindResource("ChartBarBrush") : (Brush)FindResource("HairlineBrush"), VerticalAlignment = VerticalAlignment.Bottom };
             col.ToolTip = $"{new DateTime(month.Year, month.Month, i + 1):dd/MM/yyyy}: {values[i]:#,##0.##} {LanguageManager.Currency}";
             col.Children.Add(bar);
             SalesChartBars.Children.Add(col);
-            SalesChartLabels.Children.Add(new TextBlock { Text = (i + 1).ToString(), FontSize = slot < 12 ? 7.5 : 9, Foreground = (Brush)FindResource("MutedTextBrush"), Width = slot, TextAlignment = TextAlignment.Center });
+            SalesChartLabels.Children.Add(new TextBlock { Text = (i + 1).ToString(), FontSize = slot < 12 ? 7.5 : 8.5, Foreground = (Brush)FindResource("MutedTextBrush"), Width = slot, TextAlignment = TextAlignment.Center });
         }
     }
 

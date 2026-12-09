@@ -49,6 +49,7 @@ export const MANAGER_ROUTES = new Set<string>([
 
 export const OWNER_ROUTES = new Set<string>([
   ...MANAGER_ROUTES,
+  'expenses_log',
   'branches',
   'users',
   'settings',
@@ -60,7 +61,18 @@ export const ADMIN_ROUTES = new Set<string>([
   'branches',
 ]);
 
-export function canAccessRoute(role: string | undefined | null, route: string): boolean {
+export function isGoldAdmin(role?: string | null, username?: string | null): boolean {
+  return isAdminRole(role) && String(username || '').trim().toLowerCase() === 'gold';
+}
+
+export function canAccessRoute(
+  role: string | undefined | null,
+  route: string,
+  platform: 'windows' | 'mobile' = 'windows'
+): boolean {
+  if (platform === 'mobile' && (route === 'backup' || route === 'pos')) {
+    return false;
+  }
   const r = normalizeRole(role);
   if (r === 'admin') return ADMIN_ROUTES.has(route);
   if (r === 'owner') return OWNER_ROUTES.has(route);
@@ -75,7 +87,11 @@ export function getDefaultRoute(role?: string | null, platform: 'windows' | 'mob
   return 'dashboard';
 }
 
-export function canManageBranches(role?: string | null): boolean {
+export function canManageBranches(role?: string | null, username?: string | null): boolean {
+  return isGoldAdmin(role, username);
+}
+
+export function canViewBranches(role?: string | null): boolean {
   return isOwnerOrAdmin(role);
 }
 
@@ -87,7 +103,11 @@ export function canAccessSettings(role?: string | null): boolean {
   return isOwnerOrAdmin(role);
 }
 
-export function canAccessBackup(role?: string | null): boolean {
+export function canAccessBackup(
+  role?: string | null,
+  platform: 'windows' | 'mobile' = 'windows'
+): boolean {
+  if (platform === 'mobile') return false;
   return isOwnerOrAdmin(role);
 }
 

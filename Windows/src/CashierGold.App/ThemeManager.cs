@@ -3,16 +3,7 @@ using System.Windows.Media;
 
 namespace CashierGold.App;
 
-// FIX76: Visual redesign — "Neon Tech" direction, chosen by the user from 4 mockups.
-// Rules applied here:
-//  - Gold stays a FRAME/accent only (outer window border, logo, crown, signature) — never the
-//    overall fill color of the app.
-//  - The right-hand sidebar is ALWAYS a dark glass panel, in both dark and light app themes —
-//    so every Sidebar*/Nav* brush below is constant and does not change with `dark`.
-//  - Dark mode background is lighter than before (less "off/too dim").
-//  - The interactive accent colour across the app (links, selected states, highlights) is now
-//    cyan, distinct from the gold frame.
-//  - Existing hand-drawn colour icons (Icons.cs) are untouched — they are not theme-bound.
+// Obsidian Crystal Glass + Neon Tech design tokens aligned 1:1 with the Windows Preview theme.
 public static class ThemeManager
 {
     public static bool IsDark { get; private set; } = true;
@@ -21,101 +12,115 @@ public static class ThemeManager
     {
         IsDark = dark;
 
-        // ---- main content area (high-contrast crystal obsidian dark & frosted light themes) ----
-        Set("AppBackground", dark ? "#060A12" : "#EDF2F7");
-        Set("HeaderBrush", dark ? "#F2111B2E" : "#F2F8FAFC");
+        // ---- Main canvas & frosted crystal glass surfaces matching src/index.css ----
+        Set("AppBackground", dark ? "#05080F" : "#E4ECF6");
+        Set("HeaderBrush", dark ? "#D60B121E" : "#EDF2F7FC");
         SetGradient("CardBrush", dark
-            ? new[] { ("#C8131D30", 0d), ("#BE0F1727", 0.50d), ("#CC0A101C", 1d) }
-            : new[] { ("#E0FFFFFF", 0d), ("#D6F8FBFF", 0.52d), ("#CEE8F0F8", 1d) });
+            ? new[] { ("#94141F32", 0d), ("#7C0D1522", 0.48d), ("#A4080D16", 1d) }
+            : new[] { ("#E6FFFFFF", 0d), ("#D2F8FBFF", 0.55d), ("#C4E4ECF6", 1d) });
         SetGradient("CardGoldBrush", dark
-            ? new[] { ("#F0121A2C", 0d), ("#E80E1423", 0.50d), ("#F5090D16", 1d) }
-            : new[] { ("#F8FFFAEB", 0d), ("#EEF9EBC3", 0.55d), ("#F5FFFFFF", 1d) });
-        Set("InsetBrush", dark ? "#E8090F1A" : "#E8F1F5F9");
-        Set("TextBrush", dark ? "#F8FAFC" : "#0F172A");
-        Set("MutedTextBrush", dark ? "#B6C6D8" : "#475569");
-        Set("InputBrush", dark ? "#E6080D17" : "#F7FFFFFF");
-        Set("InputFocusBrush", dark ? "#F5101A2C" : "#FFFFFFFF");
-        Set("BorderBrush", dark ? "#384E6B" : "#CBD7E6");
-        Set("SpecularTopBrush", dark ? "#4AF4FAFF" : "#F8FFFFFF");
-        Set("ButtonBrush", dark ? "#EA152134" : "#F5F8FAFC");
-        Set("ButtonHoverBrush", dark ? "#FA1D2D46" : "#FFFFFFFF");
-        Set("ButtonPressedBrush", dark ? "#FF253A57" : "#FFE2ECF6");
-        Set("ButtonTextBrush", dark ? "#F8FAFC" : "#0F172A");
-        Set("UserCardBrush", dark ? "#DC0F1828" : "#EDF8FAFC");
-        Set("IconTileBrush", dark ? "#DC131E30" : "#EDEFF6FC");
-        Set("ProgressTrackBrush", dark ? "#243449" : "#DCE6F2");
-        Set("RowBrush", dark ? "#BF111A2B" : "#C8F3F7FC");
-        Set("ChartGridBrush", dark ? "#2B3E56" : "#D3E0EE");
-        Set("ChartAreaBrush", dark ? "#121B2B" : "#EAF3FC");
-        Set("DonutTrackBrush", dark ? "#223145" : "#DCE7F3");
+            ? new[] { ("#9C1C1B24", 0d), ("#84121622", 0.50d), ("#AA090D16", 1d) }
+            : new[] { ("#F2FFFAEB", 0d), ("#DCF7E5B2", 0.55d), ("#E6FFFFFF", 1d) });
+        Set("InsetBrush", dark ? "#76070C15" : "#D6EBF1F9");
+        Set("TextBrush", dark ? "#F4F7FB" : "#0F172A");
+        Set("MutedTextBrush", dark ? "#98A8B8" : "#334155");
+        Set("InputBrush", dark ? "#8C070B13" : "#EBFFFFFF");
+        Set("InputFocusBrush", dark ? "#CC0E1728" : "#FFFFFFFF");
+        Set("BorderBrush", dark ? "#24FFFFFF" : "#290F172A");
+        Set("HairlineBrush", dark ? "#16FFFFFF" : "#180F172A");
+        Set("SpecularTopBrush", dark ? "#38FFFFFF" : "#FAFFFFFF");
+        Set("ButtonBrush", dark ? "#8A121C2D" : "#E8FFFFFF");
+        Set("ButtonHoverBrush", dark ? "#BA1A2942" : "#FFFFFFFF");
+        Set("ButtonPressedBrush", dark ? "#DB233754" : "#FFE2ECF6");
+        Set("ButtonTextBrush", dark ? "#F4F7FB" : "#0F172A");
+        Set("UserCardBrush", dark ? "#8E0D1626" : "#DCF6F9FD");
+        Set("IconTileBrush", dark ? "#90111B2C" : "#E6EFF6FC");
+        Set("ProgressTrackBrush", dark ? "#203044" : "#D5E1EE");
+        Set("TableHeadBgBrush", dark ? "#12FFFFFF" : "#100F172A");
+        Set("RowBrush", dark ? "#0BFFFFFF" : "#0A0F172A");
+        Set("RowHoverBrush", dark ? "#16FFFFFF" : "#120F172A");
+        Set("ChartGridBrush", dark ? "#1E2D40" : "#CBD8E6");
+        Set("ChartAreaBrush", dark ? "#6809101C" : "#D9EAF3FC");
+        Set("DonutTrackBrush", dark ? "#68070C15" : "#DCE7F3");
 
-        // Fixed dark crystal chrome for title bar, footer & sidebar
-        Set("GlassTitleBrush", "#E6080D16");
-        Set("GlassTitleOverlayBrush", "#80060A12");
-        Set("GlassTitleReflectionBrush", "#18FFFFFF");
-        Set("GlassFooterBrush", "#F0080D16");
-        Set("GlassToolbarBrush", dark ? "#DC0B121E" : "#EEF8FAFC");
-        Set("SearchBrush", dark ? "#DC0B1320" : "#F5FFFFFF");
-        Set("UserToolbarBrush", dark ? "#DC101B2E" : "#F5FFFFFF");
+        // Ambient subtle 56px background grid brush matching body CSS grid
+        SetGridPattern("GridPatternBrush", dark ? "#07FFFFFF" : "#080F172A");
 
-        // Fixed dark smoked translucent glass for ALL messages & prompts (Dark + Light)
-        Set("GlassModalBrush", "#A60C1423");
-        Set("GlassModalTextBrush", "#F8FAFC");
+        // Header / Toolbar / Footer crystal glass chrome
+        Set("GlassTitleBrush", dark ? "#CC0A101B" : "#CCF8FAFC");
+        Set("GlassTitleOverlayBrush", dark ? "#4005080F" : "#30FFFFFF");
+        Set("GlassTitleReflectionBrush", dark ? "#10FFFFFF" : "#26FFFFFF");
+        Set("GlassFooterBrush", dark ? "#D60A101B" : "#D6F8FAFC");
+        Set("GlassToolbarBrush", dark ? "#92090F1A" : "#D1FFFFFF");
+        Set("SearchBrush", dark ? "#8A0A111D" : "#EBFFFFFF");
+        Set("UserToolbarBrush", dark ? "#940E1728" : "#EBFFFFFF");
+        Set("ChromeMutedTextBrush", dark ? "#98A8B8" : "#475569");
+        Set("ChromeTextBrush", dark ? "#F4F7FB" : "#0F172A");
+        SetGradient("ChromeEdgeBrush", dark
+            ? new[] { ("#405CE1F6", 0d), ("#30FFFFFF", 0.35d), ("#60EAB949", 0.65d), ("#405CE1F6", 1d) }
+            : new[] { ("#380369A1", 0d), ("#A0FFFFFF", 0.35d), ("#669A6700", 0.65d), ("#380369A1", 1d) });
+
+        // Fixed dark smoked translucent glass for ALL dialogs, flyouts & messages (Dark + Light)
+        Set("GlassModalBrush", "#BD0A111E");
+        Set("GlassModalTextBrush", "#F4F7FB");
         Set("GlassModalMutedBrush", "#CBD5E1");
-        Set("GlassModalInputBrush", "#AB060B15");
+        Set("GlassModalInputBrush", "#9E070C16");
 
-        // ---- interactive accent: crystal cyan & brushed gold ----
-        Set("CyanBrush", dark ? "#5CE1F6" : "#088296");
-        Set("LinkBrush", dark ? "#5CE1F6" : "#088296");
+        // ---- Interactive crystal accents: Neon Cyan & Brushed Gold ----
+        Set("CyanBrush", dark ? "#5CE1F6" : "#0369A1");
+        Set("LinkBrush", dark ? "#5CE1F6" : "#0369A1");
         Set("UserIconBrush", "#1CA9C9");
-        Set("DonutBrush", dark ? "#34D399" : "#0D9466");
-        Set("ChartBarBrush", dark ? "#5CE1F6" : "#0E85C8");
+        Set("DonutBrush", dark ? "#34D399" : "#047857");
+        Set("DonutGoldBrush", dark ? "#EAB949" : "#9A6700");
+        Set("DonutRedBrush", dark ? "#FB7185" : "#BE123C");
+        SetVerticalGradient("ChartBarBrush", dark
+            ? new[] { ("#5CE1F6", 0d), ("#167CF2", 1d) }
+            : new[] { ("#0369A1", 0d), ("#167CF2", 1d) });
 
-        // ---- KPI tile gradients ----
-        Set("KpiGreenBrush", dark ? "#073C32" : "#12A874");
-        Set("KpiBlueBrush", dark ? "#092E55" : "#1688F0");
-        Set("KpiPurpleBrush", dark ? "#2A1453" : "#8240E8");
-        Set("KpiOrangeBrush", dark ? "#4B2D0C" : "#F3A414");
-        Set("KpiCyanBrush", dark ? "#0A3A43" : "#0AA7B7");
-        Set("KpiBlue2Brush", dark ? "#0A2D52" : "#1479DB");
-        SetGradient("KpiBlueGradient", dark ? new[] { ("#1B6FD8", 0d), ("#0A2F63", 1d) } : new[] { ("#1696F7", 0d), ("#0972CF", 1d) });
-        SetGradient("KpiGreenGradient", dark ? new[] { ("#15A978", 0d), ("#08583D", 1d) } : new[] { ("#1DBF7F", 0d), ("#08925C", 1d) });
-        SetGradient("KpiOrangeGradient", dark ? new[] { ("#EAB949", 0d), ("#9B640E", 1d) } : new[] { ("#F7B928", 0d), ("#D98406", 1d) });
-        SetGradient("KpiPurpleGradient", dark ? new[] { ("#8B46E5", 0d), ("#491796", 1d) } : new[] { ("#9B4BFF", 0d), ("#6318C9", 1d) });
+        // ---- Vivid KPI tile gradients matching WindowsPreviewShell.tsx ----
+        Set("KpiGreenBrush", "#10B981");
+        Set("KpiBlueBrush", "#167CF2");
+        Set("KpiPurpleBrush", "#9333EA");
+        Set("KpiOrangeBrush", "#F59E0B");
+        Set("KpiCyanBrush", "#0891B2");
+        Set("KpiBlue2Brush", "#0E4DA4");
+        SetGradient("KpiBlueGradient", new[] { ("#167CF2", 0d), ("#0E4DA4", 1d) });
+        SetGradient("KpiGreenGradient", new[] { ("#10B981", 0d), ("#067A54", 1d) });
+        SetGradient("KpiOrangeGradient", new[] { ("#F59E0B", 0d), ("#B45309", 1d) });
+        SetGradient("KpiPurpleGradient", new[] { ("#9333EA", 0d), ("#581C87", 1d) });
 
-        // ---- status colours matching src/index.css ----
-        Set("DangerBrush", dark ? "#FB7185" : "#C81E3A");
-        Set("DangerSoftBrush", dark ? "#441524" : "#FEE2E8");
-        Set("WarningBrush", dark ? "#F59E0B" : "#C27803");
-        Set("SuccessBrush", dark ? "#34D399" : "#0D9466");
-        Set("SuccessSoftBrush", dark ? "#0E3F30" : "#E6F8F1");
+        // ---- Status colours matching src/index.css ----
+        Set("DangerBrush", dark ? "#FB7185" : "#BE123C");
+        Set("DangerSoftBrush", dark ? "#2E121D" : "#FEE2E8");
+        Set("WarningBrush", dark ? "#F59E0B" : "#B45309");
+        Set("SuccessBrush", dark ? "#34D399" : "#047857");
+        Set("SuccessSoftBrush", dark ? "#0E342A" : "#E6F8F1");
         Set("ConnectionBrush", dark ? "#0C2D25" : "#EAF9F3");
 
-        // ---- brushed gold accent & crystal specular edges ----
-        Set("GoldBrush", dark ? "#EAB949" : "#B07D19");
-        Set("GoldBrightBrush", dark ? "#F7D378" : "#C89122");
-        Set("GoldSoftBrush", dark ? "#3D2E10" : "#FEF3C7");
+        // ---- Brushed Gold & Crystal Specular Hairline Edges ----
+        Set("GoldBrush", dark ? "#EAB949" : "#9A6700");
+        Set("GoldBrightBrush", dark ? "#F7D378" : "#B87E0A");
+        Set("GoldSoftBrush", dark ? "#33260E" : "#FEF3C7");
         SetGradient("GlassEdgeBrush", dark
-            ? new[] { ("#CCF7D378", 0d), ("#AAEAB949", 0.5d), ("#88B8862E", 1d) }
-            : new[] { ("#C8C89122", 0d), ("#A0B07D19", 0.5d), ("#788A6112", 1d) });
+            ? new[] { ("#A8F7D378", 0d), ("#80EAB949", 0.55d), ("#60B8862E", 1d) }
+            : new[] { ("#B8B87E0A", 0d), ("#889A6700", 0.55d), ("#667A5100", 1d) });
 
         SetGradient("GlassEdgeSoftBrush", dark
-            ? new[] { ("#885CE1F6", 0d), ("#66FFFFFF", 0.35d), ("#88EAB949", 0.65d), ("#775CE1F6", 1d) }
-            : new[] { ("#80088296", 0d), ("#E6FFFFFF", 0.35d), ("#80B07D19", 0.65d), ("#70088296", 1d) });
+            ? new[] { ("#38FFFFFF", 0d), ("#22FFFFFF", 0.48d), ("#3A5CE1F6", 1d) }
+            : new[] { ("#F5FFFFFF", 0d), ("#2E0F172A", 0.52d), ("#440369A1", 1d) });
 
-        // ---- sidebar: ALWAYS translucent dark crystal glass ----
-        Set("SidebarBrush", "#DB0A0F18");
-        Set("SidebarBorderBrush", "#5CE1F6");
-        SetGradient("SidebarAccentBrush", new[] { ("#995CE1F6", 0d), ("#BBEAB949", 0.52d), ("#885CE1F6", 1d) });
-        Set("SidebarDividerBrush", "#243448");
-        Set("SidebarButtonBrush", "#B8111927");
-        Set("SidebarButtonTextBrush", "#EAF4FA");
-        Set("SidebarButtonBorderBrush", "#26384E");
-        Set("SidebarButtonHoverBrush", "#D616263A");
-        Set("NavSelectedBrush", "#E61B2B3F");
+        // ---- Sidebar: ALWAYS translucent dark crystal glass (.win-sidebar) ----
+        Set("SidebarBrush", dark ? "#B8080E18" : "#D6080E18");
+        Set("SidebarBorderBrush", "#665CE1F6");
+        SetGradient("SidebarAccentBrush", new[] { ("#665CE1F6", 0d), ("#50EAB949", 0.52d), ("#665CE1F6", 1d) });
+        Set("SidebarDividerBrush", "#24FFFFFF");
+        Set("SidebarButtonBrush", "#85070C15");
+        Set("SidebarButtonTextBrush", "#F4F7FB");
+        Set("SidebarButtonBorderBrush", "#24FFFFFF");
+        Set("SidebarButtonHoverBrush", "#9E18263A");
+        SetVerticalGradient("NavSelectedBrush", new[] { ("#305CE1F6", 0d), ("#B8162A40", 0.58d), ("#C4102032", 1d) });
+        Set("NavSelectedBorderBrush", "#B85CE1F6");
         Set("NavSelectedTextBrush", "#F7D378");
-        Set("ChromeMutedTextBrush", "#98A8B8");
-        Set("ChromeTextBrush", "#F4F7FB");
     }
 
     static void Set(string key, string hex)
@@ -134,5 +139,33 @@ public static class ThemeManager
         foreach (var stop in stops) brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(stop.color), stop.offset));
         brush.Freeze();
         Application.Current.Resources[key] = brush;
+    }
+
+    static void SetVerticalGradient(string key, (string color, double offset)[] stops)
+    {
+        if (Application.Current is null) return;
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        foreach (var stop in stops) brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(stop.color), stop.offset));
+        brush.Freeze();
+        Application.Current.Resources[key] = brush;
+    }
+
+    static void SetGridPattern(string key, string lineHex)
+    {
+        if (Application.Current is null) return;
+        var lineColor = (Color)ColorConverter.ConvertFromString(lineHex);
+        var pen = new Pen(new SolidColorBrush(lineColor), 1);
+        var geom = new GeometryGroup();
+        geom.Children.Add(new LineGeometry(new Point(0, 0), new Point(56, 0)));
+        geom.Children.Add(new LineGeometry(new Point(0, 0), new Point(0, 56)));
+        var drawing = new GeometryDrawing(null, pen, geom);
+        var db = new DrawingBrush(drawing)
+        {
+            TileMode = TileMode.Tile,
+            Viewport = new Rect(0, 0, 56, 56),
+            ViewportUnits = BrushMappingMode.Absolute
+        };
+        db.Freeze();
+        Application.Current.Resources[key] = db;
     }
 }

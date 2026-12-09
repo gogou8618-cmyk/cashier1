@@ -1,25 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  BarChart3,
   ChevronDown,
-  Package,
-  Plus,
-  Receipt,
   RefreshCw,
-  ShoppingCart,
-  Store,
-  Wallet,
-  TrendingUp,
   Wifi,
   WifiOff,
-  Clock,
+  X,
 } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileSummary, SessionData, StatusResponse } from '../types';
-import { formatDateTime, formatDateTime12, money } from '../utils/events';
+import { formatDateTime12, money } from '../utils/events';
 import { canAccessRoute } from '../utils/permissions';
+import { DesktopIcon, type DesktopIconName } from './DesktopIcon';
 
 interface Props {
   session: SessionData;
@@ -196,7 +188,7 @@ export const DashboardView: React.FC<Props> = ({
             className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 glass-inset"
             style={{ color: shiftOpen ? 'var(--status-online)' : 'var(--text-muted)' }}
           >
-            <Clock className="w-4 h-4" />
+            <DesktopIcon name="shift_timer" size={20} />
           </div>
           <div className="flex-1 min-w-0">
             <div className="font-bold leading-relaxed tabular-nums" style={{ color: 'var(--text-primary)' }}>
@@ -227,13 +219,18 @@ export const DashboardView: React.FC<Props> = ({
         </div>
 
         <div className="flex items-center justify-between gap-3 px-4 py-3.5 rounded-2xl border glass-card text-xs">
-          <div className="min-w-0">
-            <div className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-              {english ? 'Branch:' : 'الفرع الحالي:'} {activeBranchObj?.name || selectedBranch || '—'}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 glass-inset">
+              <DesktopIcon name="branch_hub" size={18} />
             </div>
-            <div className="mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
-              {english ? 'Last sync:' : 'آخر مزامنة:'}{' '}
-              {summary?.lastSync ? formatDateTime(summary.lastSync) : english ? 'Not synced yet' : 'لم يُزامن بعد'}
+            <div className="min-w-0">
+              <div className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                {english ? 'Branch:' : 'الفرع الحالي:'} {activeBranchObj?.name || selectedBranch || '—'}
+              </div>
+              <div className="mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                {english ? 'Last sync:' : 'آخر مزامنة:'}{' '}
+                {summary?.lastSync ? formatDateTime12(summary.lastSync, english) : english ? 'Not synced yet' : 'لم يُزامن بعد'}
+              </div>
             </div>
           </div>
           <span
@@ -253,13 +250,20 @@ export const DashboardView: React.FC<Props> = ({
 
       {error && (
         <div
-          className="p-4 rounded-2xl border text-xs glass-card"
+          className="p-4 rounded-2xl border text-xs glass-card flex items-center justify-between gap-2"
           style={{
             borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)',
             color: 'var(--status-error)',
           }}
         >
-          {error}
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -309,32 +313,31 @@ export const DashboardView: React.FC<Props> = ({
       {/* Quick Action Commands (full Windows actions minus POS) */}
       {onNavigate && (
         <div className="flex flex-wrap items-center gap-2">
-          {[
-            { route: 'sales', ar: 'فواتير المبيعات', en: 'Sales Invoices', icon: Receipt, gold: true },
-            { route: 'purchases', ar: 'إضافة مشتريات', en: 'Add Purchase', icon: ShoppingCart },
-            { route: 'expense', ar: 'إضافة مصروف', en: 'Add Expense', icon: Wallet },
-            { route: 'stock', opts: { addProduct: true }, ar: 'إضافة منتج', en: 'Add Product', icon: Plus },
-            { route: 'stock', opts: { lowStockOnly: true }, ar: 'نواقص المخزن', en: 'Low Stock Alerts', icon: AlertTriangle },
-            { route: 'analytics', ar: 'التقارير', en: 'Reports', icon: BarChart3 },
-          ]
+          {(
+            [
+              { route: 'sales', ar: 'فواتير المبيعات', en: 'Sales Invoices', icon: 'qa_sale' as DesktopIconName, gold: true },
+              { route: 'purchases', ar: 'إضافة مشتريات', en: 'Add Purchase', icon: 'qa_pur' as DesktopIconName },
+              { route: 'expense', ar: 'إضافة مصروف', en: 'Add Expense', icon: 'qa_exp' as DesktopIconName },
+              { route: 'stock', opts: { addProduct: true }, ar: 'إضافة منتج', en: 'Add Product', icon: 'qa_prod' as DesktopIconName },
+              { route: 'stock', opts: { lowStockOnly: true }, ar: 'نواقص المخزن', en: 'Low Stock Alerts', icon: 'qa_low' as DesktopIconName },
+              { route: 'analytics', ar: 'التقارير', en: 'Reports', icon: 'qa_rep' as DesktopIconName },
+            ]
+          )
             .filter((btn) => canAccessRoute(session.role, btn.route))
-            .map((btn) => {
-              const Icon = btn.icon;
-              return (
-                <button
-                  key={`${btn.route}-${btn.ar}`}
-                  type="button"
-                  onClick={() => onNavigate(btn.route, btn.opts)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap ${
-                    btn.gold ? 'btn-gold-gloss' : 'btn-glass'
-                  }`}
-                  style={btn.gold ? undefined : { color: 'var(--text-primary)' }}
-                >
-                  <Icon className="w-3.5 h-3.5" style={btn.gold ? undefined : { color: 'var(--cyan)' }} />
-                  <span>{english ? btn.en : btn.ar}</span>
-                </button>
-              );
-            })}
+            .map((btn) => (
+              <button
+                key={`${btn.route}-${btn.ar}`}
+                type="button"
+                onClick={() => onNavigate(btn.route, btn.opts)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap ${
+                  btn.gold ? 'btn-gold-gloss' : 'btn-glass'
+                }`}
+                style={btn.gold ? undefined : { color: 'var(--text-primary)' }}
+              >
+                <DesktopIcon name={btn.icon} size={15} />
+                <span>{english ? btn.en : btn.ar}</span>
+              </button>
+            ))}
         </div>
       )}
 
@@ -356,49 +359,50 @@ export const DashboardView: React.FC<Props> = ({
 
         {summary && (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
-            {[
-              {
-                label: tr(english, 'مبيعات اليوم', "Today's sales"),
-                value: `${money(summary.todayGrossSales ?? summary.todaySales ?? 0)}`,
-                sub: `${summary.todayInvoices ?? 0} ${tr(english, 'فاتورة', 'invoices')}`,
-                icon: TrendingUp,
-                accent: 'var(--cyan)',
-                targetRoute: 'sales',
-              },
-              {
-                label: tr(english, 'مشتريات اليوم', "Today's purchases"),
-                value: `${money(summary.todayPurchasesTotal ?? 0)}`,
-                sub: `${summary.purchaseInvoices ?? 0} ${tr(english, 'فواتير استلام', 'invoices')}`,
-                icon: Receipt,
-                accent: 'var(--gold)',
-                targetRoute: 'purchases',
-              },
-              {
-                label: tr(english, 'إجمالي المصروفات', 'Total expenses'),
-                value: money(summary.todayExpenses ?? 0),
-                sub: tr(english, 'مصروفات اليوم', "Today's entries"),
-                icon: Wallet,
-                accent: 'var(--status-error)',
-                targetRoute: 'expense',
-              },
-              {
-                label: tr(english, 'المنتجات', 'Products'),
-                value: String(summary.products ?? 0),
-                sub: tr(english, 'منتج نشط', 'active products'),
-                icon: Package,
-                accent: 'var(--cyan)',
-                targetRoute: 'stock',
-              },
-              {
-                label: tr(english, 'الفروع', 'Branches'),
-                value: String(branches.length),
-                sub: tr(english, `${status?.connected ?? 0} متصل`, `${status?.connected ?? 0} online`),
-                icon: Store,
-                accent: 'var(--status-online)',
-                targetRoute: 'branches',
-              },
-            ].map((tile) => {
-              const Icon = tile.icon;
+            {(
+              [
+                {
+                  label: tr(english, 'مبيعات اليوم', "Today's sales"),
+                  value: `${money(summary.todayGrossSales ?? summary.todaySales ?? 0)}`,
+                  sub: `${summary.todayInvoices ?? 0} ${tr(english, 'فاتورة', 'invoices')}`,
+                  icon: 'kpi_sales' as DesktopIconName,
+                  accent: 'var(--cyan)',
+                  targetRoute: 'sales',
+                },
+                {
+                  label: tr(english, 'مشتريات اليوم', "Today's purchases"),
+                  value: `${money(summary.todayPurchasesTotal ?? 0)}`,
+                  sub: `${summary.purchaseInvoices ?? 0} ${tr(english, 'فواتير استلام', 'invoices')}`,
+                  icon: 'kpi_pur' as DesktopIconName,
+                  accent: 'var(--gold)',
+                  targetRoute: 'purchases',
+                },
+                {
+                  label: tr(english, 'إجمالي المصروفات', 'Total expenses'),
+                  value: money(summary.todayExpenses ?? 0),
+                  sub: tr(english, 'مصروفات اليوم', "Today's entries"),
+                  icon: 'kpi_exp' as DesktopIconName,
+                  accent: 'var(--status-error)',
+                  targetRoute: 'expense',
+                },
+                {
+                  label: tr(english, 'المنتجات', 'Products'),
+                  value: String(summary.products ?? 0),
+                  sub: tr(english, 'منتج نشط', 'active products'),
+                  icon: 'kpi_prod' as DesktopIconName,
+                  accent: 'var(--cyan)',
+                  targetRoute: 'stock',
+                },
+                {
+                  label: tr(english, 'الفروع', 'Branches'),
+                  value: String(branches.length),
+                  sub: tr(english, `${status?.connected ?? 0} متصل`, `${status?.connected ?? 0} online`),
+                  icon: 'kpi_branches' as DesktopIconName,
+                  accent: 'var(--status-online)',
+                  targetRoute: 'branches',
+                },
+              ]
+            ).map((tile) => {
               const clickable = !!onNavigate && canAccessRoute(session.role, tile.targetRoute);
               return (
                 <div
@@ -413,7 +417,7 @@ export const DashboardView: React.FC<Props> = ({
                       borderColor: `color-mix(in srgb, ${tile.accent} 28%, transparent)`,
                     }}
                   >
-                    <Icon className="w-4 h-4" />
+                    <DesktopIcon name={tile.icon} size={18} />
                   </div>
                   <div className="text-xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
                     {tile.value}
@@ -435,8 +439,9 @@ export const DashboardView: React.FC<Props> = ({
       {summary && (
         <div>
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-              {tr(english, 'أحدث حركة', 'Latest activity')}
+            <h3 className="text-base font-bold inline-flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+              <DesktopIcon name="act_feed" size={18} />
+              <span>{tr(english, 'أحدث حركة', 'Latest activity')}</span>
             </h3>
             <button
               type="button"
@@ -467,7 +472,7 @@ export const DashboardView: React.FC<Props> = ({
                       color: sale?.isReturn ? 'var(--status-error)' : 'var(--status-online)',
                     }}
                   >
-                    <Receipt className="w-4 h-4" />
+                    <DesktopIcon name={sale?.isReturn ? 'returns' : 'receipt_list'} size={18} />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>

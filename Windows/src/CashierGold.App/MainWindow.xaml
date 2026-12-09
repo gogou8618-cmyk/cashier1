@@ -9,157 +9,167 @@
  <shell:WindowChrome.WindowChrome>
   <shell:WindowChrome CaptionHeight="0" CornerRadius="0" GlassFrameThickness="0" ResizeBorderThickness="6" UseAeroCaptionButtons="False"/>
  </shell:WindowChrome.WindowChrome>
- <Border CornerRadius="0" TextElement.Foreground="{DynamicResource TextBrush}" Background="{DynamicResource AppBackground}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.4" ClipToBounds="True" Padding="0">
+ <Border CornerRadius="0" TextElement.Foreground="{DynamicResource TextBrush}" Background="{DynamicResource AppBackground}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1" ClipToBounds="True" Padding="0">
   <Grid>
    <Grid.RowDefinitions>
-    <RowDefinition x:Name="TopBarRow" Height="46"/>
+    <RowDefinition x:Name="TopBarRow" Height="44"/>
     <RowDefinition Height="*"/>
-    <RowDefinition x:Name="FooterRow" Height="50"/>
+    <RowDefinition x:Name="FooterRow" Height="44"/>
    </Grid.RowDefinitions>
 
-   <!-- Slim glass top bar: fixed "dark glass" chrome in every app theme (does not follow light/dark) -->
+   <!-- 1. Slim Crystal Translucent Top Window Chrome Bar -->
    <Border Grid.Row="0" Background="{DynamicResource GlassTitleBrush}" BorderBrush="{DynamicResource ChromeEdgeBrush}" BorderThickness="0,0,0,1" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
     <Grid ClipToBounds="True">
      <Border IsHitTestVisible="False" Background="{DynamicResource GlassTitleOverlayBrush}"/>
-     <Border IsHitTestVisible="False"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#1CFFFFFF" Offset="0"/><GradientStop Color="#06FFFFFF" Offset="0.5"/><GradientStop Color="#00FFFFFF" Offset="0.51"/><GradientStop Color="#12F5B82E" Offset="1"/></LinearGradientBrush></Border.Background></Border><Border IsHitTestVisible="False" Height="1" VerticalAlignment="Bottom"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#00F5B82E" Offset="0"/><GradientStop Color="#FFF5B82E" Offset="0.5"/><GradientStop Color="#00F5B82E" Offset="1"/></LinearGradientBrush></Border.Background></Border>
-     <Path IsHitTestVisible="False" HorizontalAlignment="Left" Width="520" Stretch="Fill" Fill="{DynamicResource GlassTitleReflectionBrush}" Data="M0,0 L520,0 L478,58 L0,58 Z"/>
-     <Grid Margin="18,0">
+     <Border IsHitTestVisible="False"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#14FFFFFF" Offset="0"/><GradientStop Color="#04FFFFFF" Offset="0.5"/><GradientStop Color="#00FFFFFF" Offset="0.51"/></LinearGradientBrush></Border.Background></Border>
+     <Border IsHitTestVisible="False" Height="1" VerticalAlignment="Bottom"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#00EAB949" Offset="0"/><GradientStop Color="#88EAB949" Offset="0.5"/><GradientStop Color="#00EAB949" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+     <Grid Margin="16,0">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-       <Image Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Width="31" Height="31" Stretch="Uniform" Margin="0,0,8,0" SnapsToDevicePixels="True" UseLayoutRounding="True" RenderOptions.BitmapScalingMode="HighQuality"/>
+       <Image Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Width="28" Height="28" Stretch="Uniform" Margin="0,0,10,0" SnapsToDevicePixels="True" UseLayoutRounding="True" RenderOptions.BitmapScalingMode="HighQuality"/>
        <StackPanel VerticalAlignment="Center">
-        <TextBlock Text="Cashier Gold" Foreground="{DynamicResource GoldBrush}" FontSize="18" FontWeight="Bold"/>
-        <TextBlock x:Name="TitleBarSubtitle" Text="Business Management System" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="8" Margin="0,0,0,0"/>
+        <TextBlock Text="Cashier Gold" Foreground="{DynamicResource GoldBrush}" FontSize="14.5" FontWeight="ExtraBold"/>
+        <TextBlock x:Name="TitleBarSubtitle" Text="نظام إدارة الأعمال" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="9" Margin="0,0,0,0"/>
        </StackPanel>
       </StackPanel>
       <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-       <Button x:Name="HeaderThemeBtn" Width="34" Height="30" Content="" Foreground="#FFD34B" Style="{StaticResource IconButtonStyle}" Click="Theme_Click" ToolTip="Switch theme" Margin="0,0,6,0"/>
-       <Button x:Name="MenuButton" Width="34" Height="30" Content="{local:Ico menu}" Style="{StaticResource IconButtonStyle}" Click="Menu_Click" ToolTip="Menu" Margin="0,0,8,0"/>
-       <Button x:Name="MinimizeButton" Content="—" Width="34" Height="30" Foreground="{DynamicResource ChromeTextBrush}" FontWeight="Bold" Style="{StaticResource CaptionButtonStyle}" Click="Minimize_Click" ToolTip="Minimize"/>
-       <Button x:Name="MaximizeButton" Content="□" Width="34" Height="30" Foreground="{DynamicResource ChromeTextBrush}" FontWeight="Bold" Style="{StaticResource CaptionButtonStyle}" Click="Maximize_Click" ToolTip="Maximize"/>
-       <Button x:Name="CloseButton" Content="×" Width="34" Height="30" Style="{StaticResource CaptionButtonStyle}" Click="Close_Click" ToolTip="Close" Foreground="White" Background="#D92D3F" BorderBrush="#FF66707A" BorderThickness="1" FontFamily="Segoe UI Symbol" FontWeight="Bold"/>
+       <Button x:Name="HeaderThemeBtn" Width="32" Height="28" Content="" Foreground="{DynamicResource GoldBrush}" Style="{StaticResource IconButtonStyle}" Click="Theme_Click" ToolTip="Switch theme" Margin="0,0,4,0"/>
+       <Button x:Name="MenuButton" Width="32" Height="28" Content="{local:Ico menu}" Style="{StaticResource IconButtonStyle}" Click="Menu_Click" ToolTip="Menu" Margin="0,0,6,0"/>
+       <Button x:Name="MinimizeButton" Content="—" Width="30" Height="28" Foreground="{DynamicResource ChromeMutedTextBrush}" FontWeight="Bold" Style="{StaticResource CaptionButtonStyle}" Click="Minimize_Click" ToolTip="Minimize"/>
+       <Button x:Name="MaximizeButton" Content="□" Width="30" Height="28" Foreground="{DynamicResource ChromeMutedTextBrush}" FontWeight="Bold" Style="{StaticResource CaptionButtonStyle}" Click="Maximize_Click" ToolTip="Maximize"/>
+       <Button x:Name="CloseButton" Content="×" Width="32" Height="28" Style="{StaticResource CaptionButtonStyle}" Click="Close_Click" ToolTip="Close" Foreground="White" Background="#E11D48" BorderThickness="0" FontFamily="Segoe UI Symbol" FontWeight="Bold"/>
       </StackPanel>
      </Grid>
     </Grid>
    </Border>
 
-   <!-- Application body: workspace LEFT, navigation RIGHT in BOTH languages -->
-   <Grid Grid.Row="1" Margin="0">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="SidebarColumn" Width="236"/></Grid.ColumnDefinitions>
+   <!-- 2. Body: Subtle Grid + Ambient Cyan/Gold Glows + Centered Watermark behind Workspace & Frosted Sidebar -->
+   <Grid Grid.Row="1" Margin="0" Background="{DynamicResource AppBackground}" ClipToBounds="True">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="SidebarColumn" Width="240"/></Grid.ColumnDefinitions>
 
-    <Grid x:Name="WorkspacePanel" Grid.Column="0" Margin="0">
-     <Grid.RowDefinitions><RowDefinition x:Name="ToolbarRow" Height="68"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <!-- Subtle 56px crystal grid & soft ambient radial mesh across the entire workspace -->
+    <Border Grid.ColumnSpan="2" IsHitTestVisible="False" Background="{DynamicResource GridPatternBrush}"/>
+    <Canvas Grid.ColumnSpan="2" IsHitTestVisible="False">
+     <Ellipse Canvas.Left="-140" Canvas.Top="-140" Width="560" Height="560">
+      <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#225CE1F6" Offset="0"/><GradientStop Color="#005CE1F6" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+     </Ellipse>
+     <Ellipse Canvas.Right="-120" Canvas.Bottom="-120" Width="560" Height="560">
+      <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#20EAB949" Offset="0"/><GradientStop Color="#00EAB949" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+     </Ellipse>
+    </Canvas>
 
-     <!-- toolbar -->
-     <Border x:Name="ToolbarBorder" Grid.Row="0" Background="{DynamicResource GlassToolbarBrush}" BorderBrush="{DynamicResource GlassEdgeSoftBrush}" BorderThickness="0,0,0,1" Padding="14,0">
+    <!-- Left Workspace -->
+    <Grid x:Name="WorkspacePanel" Grid.Column="0" Margin="0" ClipToBounds="True">
+     <Grid.RowDefinitions><RowDefinition x:Name="ToolbarRow" Height="56"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+
+     <!-- Ambient center halo + faint logo watermark behind frosted cards (matching WindowsPreviewShell) -->
+     <Grid Grid.Row="1" IsHitTestVisible="False" Panel.ZIndex="0">
+      <Ellipse Width="520" Height="520" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.75">
+       <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#1C5CE1F6" Offset="0"/><GradientStop Color="#10EAB949" Offset="0.45"/><GradientStop Color="#003872C6" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+      </Ellipse>
+      <Image Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Width="360" Height="360" Stretch="Uniform" Opacity="0.055" HorizontalAlignment="Center" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+     </Grid>
+
+     <!-- Translucent Workspace Toolbar (Clock, Language, User Chip) -->
+     <Border x:Name="ToolbarBorder" Grid.Row="0" Background="{DynamicResource GlassToolbarBrush}" BorderBrush="{DynamicResource ChromeEdgeBrush}" BorderThickness="0,0,0,1" Padding="16,0" Panel.ZIndex="2">
       <Grid>
        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-        <TextBlock x:Name="ClockText" Text="--:--:--" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0,0,0"/>
+        <Image Source="{local:Icon clock_cyan}" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="ClockText" Text="--:--:--" FontSize="13.5" FontWeight="Bold" VerticalAlignment="Center"/>
        </StackPanel>
-       <ComboBox Grid.Column="2" x:Name="LanguageBox" Style="{StaticResource PillComboStyle}" Width="126" Height="38" SelectedIndex="0" SelectionChanged="LanguageBox_SelectionChanged" ToolTip="Language / اللغة" Margin="8,0,0,0">
+       <ComboBox Grid.Column="2" x:Name="LanguageBox" Style="{StaticResource PillComboStyle}" Width="122" Height="34" SelectedIndex="0" SelectionChanged="LanguageBox_SelectionChanged" ToolTip="Language / اللغة" Margin="8,0,0,0">
         <ComboBoxItem Content="العربية" Tag="ar"/><ComboBoxItem Content="English" Tag="en"/>
        </ComboBox>
-       <Button Grid.Column="3" x:Name="UserChip" Style="{StaticResource UserChipStyle}" Click="UserChip_Click" Margin="8,0,0,0">
+       <Button Grid.Column="3" x:Name="UserChip" Style="{StaticResource UserChipStyle}" Height="34" Click="UserChip_Click" Margin="8,0,0,0">
         <StackPanel Orientation="Horizontal">
-         <Border Width="30" Height="30" CornerRadius="15" Background="{DynamicResource UserIconBrush}" Margin="0,0,8,0"><Image Source="{local:Icon user}" Width="20" Height="20"/></Border>
-         <TextBlock x:Name="HeaderUserName" Text="Admin" MaxWidth="220" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" VerticalAlignment="Center"/>
-         <Path Data="M0,0 L5,5 L10,0" Stroke="{DynamicResource GoldBrush}" StrokeThickness="2" Margin="8,2,0,0" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+         <Border Width="24" Height="24" CornerRadius="12" Background="{DynamicResource UserIconBrush}" Margin="0,0,8,0"><Image Source="{local:Icon user}" Width="15" Height="15"/></Border>
+         <TextBlock x:Name="HeaderUserName" Text="Admin" MaxWidth="220" FontSize="12" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" VerticalAlignment="Center"/>
+         <Path Data="M0,0 L4.5,4.5 L9,0" Stroke="{DynamicResource GoldBrush}" StrokeThickness="1.8" Margin="8,2,0,0" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
         </StackPanel>
        </Button>
        <Popup Grid.Column="3" x:Name="UserPopup" PlacementTarget="{Binding ElementName=UserChip}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-        <Border TextElement.Foreground="{DynamicResource GlassModalTextBrush}" Margin="8" Padding="10" Width="230" CornerRadius="14" Background="{DynamicResource GlassModalBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.4" FlowDirection="RightToLeft">
+        <Border TextElement.Foreground="{DynamicResource GlassModalTextBrush}" Margin="8" Padding="8" Width="215" CornerRadius="14" Background="{DynamicResource GlassModalBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.2" FlowDirection="RightToLeft">
          <StackPanel>
-          <Button Style="{StaticResource GlassPopupButtonStyle}" Click="PopupLogout_Click" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon logout}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="PopupLogoutText" Text="تسجيل الخروج" VerticalAlignment="Center"/></StackPanel></Button>
+          <Button Style="{StaticResource GlassPopupButtonStyle}" Click="PopupLogout_Click" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon logout}" Width="20" Height="20" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="PopupLogoutText" Text="تسجيل الخروج" VerticalAlignment="Center"/></StackPanel></Button>
          </StackPanel>
         </Border>
        </Popup>
       </Grid>
      </Border>
 
-     <Border Grid.Row="1" Background="{DynamicResource AppBackground}" ClipToBounds="True">
-      <Grid>
-       <!-- Ambient cyan & gold radial glow behind crystal frosted cards -->
-       <Ellipse Width="520" Height="520" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-160,-160,0,0" IsHitTestVisible="False">
-        <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#245CE1F6" Offset="0"/><GradientStop Color="#005CE1F6" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
-       </Ellipse>
-       <Ellipse Width="520" Height="520" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-140,-140" IsHitTestVisible="False">
-        <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#22EAB949" Offset="0"/><GradientStop Color="#00EAB949" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
-       </Ellipse>
-       <Frame x:Name="MainFrame" Margin="14,12,14,14" NavigationUIVisibility="Hidden"/>
-      </Grid>
-     </Border>
+     <Frame x:Name="MainFrame" Grid.Row="1" Margin="14,12,14,14" NavigationUIVisibility="Hidden" Panel.ZIndex="1"/>
     </Grid>
 
-    <!-- RIGHT NAVIGATION: never moves when language changes -->
-    <Border x:Name="SidebarPanel" Grid.Column="1" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource SidebarAccentBrush}" BorderThickness="1,0,0,0" Padding="0" ClipToBounds="True">
+    <!-- RIGHT NAVIGATION: Fixed dark crystal sidebar (.win-sidebar) -->
+    <Border x:Name="SidebarPanel" Grid.Column="1" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource SidebarBorderBrush}" BorderThickness="1,0,0,0" Padding="0" ClipToBounds="True">
      <Grid>
-      <!-- decorative glass sheen: keeps the sidebar reading as dark glass regardless of app theme -->
-      <Border IsHitTestVisible="False"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#12FFFFFF" Offset="0"/><GradientStop Color="#00FFFFFF" Offset="0.45"/></LinearGradientBrush></Border.Background></Border>
-      <Grid FlowDirection="RightToLeft" Margin="8,10,8,8">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border IsHitTestVisible="False"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#0DFFFFFF" Offset="0"/><GradientStop Color="#03FFFFFF" Offset="0.48"/><GradientStop Color="#28000000" Offset="1"/></LinearGradientBrush></Border.Background></Border>
+      <Grid FlowDirection="RightToLeft" Margin="10,10,10,8">
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
-      <StackPanel>
-       <Border Height="74" CornerRadius="14" Background="{DynamicResource SidebarButtonBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1" Padding="6" >
-        <StackPanel Orientation="Horizontal">
-         <Image Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Width="54" Height="54" Stretch="Uniform" Margin="0,0,8,0" SnapsToDevicePixels="True" UseLayoutRounding="True" RenderOptions.BitmapScalingMode="HighQuality"/>
-         <StackPanel VerticalAlignment="Center">
-          <TextBlock Text="Cashier Gold" Foreground="{DynamicResource GoldBrush}" FontSize="18" FontWeight="Bold"/>
-          <TextBlock x:Name="BrandSubtitle" Text="Sales &amp; Inventory Management" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="8" Margin="0,2,0,0"/>
-         </StackPanel>
-        </StackPanel>
-       </Border>
-       <Button x:Name="MenuButtonDummy" Visibility="Collapsed"/>
-      </StackPanel>
-
-      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,10,0,8">
        <StackPanel>
-        <Button x:Name="HomeBtn" Tag="True" Style="{StaticResource PremiumNavButtonStyle}" Click="Home_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon home}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="الرئيسية" VerticalAlignment="Center"/></StackPanel></Button>
-        <Grid x:Name="CashierFlyoutHost" MouseEnter="CashierFlyoutHost_MouseEnter" MouseLeave="CashierFlyoutHost_MouseLeave">
-         <Button x:Name="PosBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="POS_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon cart}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="الكاشير" VerticalAlignment="Center"/></StackPanel></Button>
-         <Popup x:Name="CashierFlyout" PlacementTarget="{Binding ElementName=PosBtn}" Placement="Left" AllowsTransparency="True" StaysOpen="True" PopupAnimation="Slide">
-          <Border TextElement.Foreground="{DynamicResource GlassModalTextBrush}" Background="{DynamicResource GlassModalBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.4" CornerRadius="14" Padding="8" Width="195" FlowDirection="RightToLeft">
-           <StackPanel>
-            <Button Click="StartShiftFlyout_Click" Style="{StaticResource GlassPopupButtonStyle}" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon play}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="FlyStartText" Text="بدء شفت جديد" VerticalAlignment="Center"/></StackPanel></Button>
-            <Button Click="CloseShiftFlyout_Click" Style="{StaticResource GlassPopupButtonStyle}" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon stop}" Width="22" Height="22" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="FlyCloseText" Text="تقفيل الشفت" VerticalAlignment="Center"/></StackPanel></Button>
-           </StackPanel>
-          </Border>
-         </Popup>
-        </Grid>
-        <Button x:Name="ReturnsBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Returns_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon returns}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المرتجعات" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="StockBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Stock_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon stock}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المخزن" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="PurchasesBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Purchases_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon purchases}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المشتريات" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="TransfersBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Transfers_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon transfers}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="التحويلات" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="ShopPurchaseBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="ShopPurchase_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon bag}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="شراء منتج للمحل" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="TraderPaymentBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="TraderPayment_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon card}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="دفع فاتورة لتاجر" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="SalesBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Sales_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon chart}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المبيعات" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="ReportsBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Reports_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon report}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="التقارير" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="BranchesBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Branches_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon store}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="الفروع" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="UsersBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Users_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon users}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المستخدمون والصلاحيات" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="SettingsBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Settings_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon gear}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="الإعدادات والمزامنة" VerticalAlignment="Center"/></StackPanel></Button>
-        <Button x:Name="BackupBtn" Visibility="Collapsed" Style="{StaticResource PremiumNavButtonStyle}" Click="Backup_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon cloud}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="النسخة الاحتياطية" VerticalAlignment="Center"/></StackPanel></Button>
-
+        <Border CornerRadius="13" Background="{DynamicResource CardGoldBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1" Padding="8">
+         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Image Source="/CashierGold.App;component/Assets/cashier-gold-logo.png" Width="44" Height="44" Stretch="Uniform" Margin="0,0,10,0" SnapsToDevicePixels="True" UseLayoutRounding="True" RenderOptions.BitmapScalingMode="HighQuality"/>
+          <StackPanel VerticalAlignment="Center">
+           <TextBlock Text="Cashier Gold" Foreground="{DynamicResource GoldBrush}" FontSize="16" FontWeight="Bold"/>
+           <TextBlock x:Name="BrandSubtitle" Text="نظام إدارة المبيعات والمخازن" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="9" Margin="0,2,0,0"/>
+          </StackPanel>
+         </StackPanel>
+        </Border>
+        <Button x:Name="MenuButtonDummy" Visibility="Collapsed"/>
        </StackPanel>
-      </ScrollViewer>
 
-      <StackPanel Grid.Row="2">
-       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,4"><TextBlock x:Name="BrandSmall" Text="Cashier Gold" Foreground="{DynamicResource GoldBrush}" FontSize="15" FontWeight="Bold"/><Image Source="{local:Icon crown}" Width="20" Height="20" Margin="6,0,0,0"/></StackPanel>
-       <TextBlock x:Name="BrandFooterSmall" Text="Designed by Abdulrahman" Foreground="{DynamicResource GoldBrush}" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
-       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,5,0,5"><Ellipse x:Name="SyncLed" Width="9" Height="9" Fill="#22C55E" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock x:Name="SyncStatus" Text="متصل" Foreground="{DynamicResource SuccessBrush}" FontSize="9" VerticalAlignment="Center"/></StackPanel>
-       <Button x:Name="ThemeBtn" Visibility="Collapsed" Style="{StaticResource PremiumNavButtonStyle}" Content="☀️  الوضع الفاتح" Click="Theme_Click"/>
-       <Button x:Name="LogoutBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Logout_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon logout}" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="تسجيل الخروج" VerticalAlignment="Center"/></StackPanel></Button>
-      </StackPanel>
+       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,10,0,8">
+        <StackPanel>
+         <Button x:Name="HomeBtn" Tag="True" Style="{StaticResource PremiumNavButtonStyle}" Click="Home_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon home}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="الرئيسية" VerticalAlignment="Center"/></StackPanel></Button>
+         <Grid x:Name="CashierFlyoutHost" MouseEnter="CashierFlyoutHost_MouseEnter" MouseLeave="CashierFlyoutHost_MouseLeave">
+          <Button x:Name="PosBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="POS_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon cart}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="الكاشير" VerticalAlignment="Center"/></StackPanel></Button>
+          <Popup x:Name="CashierFlyout" PlacementTarget="{Binding ElementName=PosBtn}" Placement="Left" AllowsTransparency="True" StaysOpen="True" PopupAnimation="Slide">
+           <Border TextElement.Foreground="{DynamicResource GlassModalTextBrush}" Background="{DynamicResource GlassModalBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1.2" CornerRadius="14" Padding="8" Width="195" FlowDirection="RightToLeft">
+            <StackPanel>
+             <Button Click="StartShiftFlyout_Click" Style="{StaticResource GlassPopupButtonStyle}" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon play}" Width="20" Height="20" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="FlyStartText" Text="بدء شفت جديد" VerticalAlignment="Center"/></StackPanel></Button>
+             <Button Click="CloseShiftFlyout_Click" Style="{StaticResource GlassPopupButtonStyle}" HorizontalContentAlignment="Right"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon stop}" Width="20" Height="20" Margin="0,0,9,0"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" x:Name="FlyCloseText" Text="تقفيل الشفت" VerticalAlignment="Center"/></StackPanel></Button>
+            </StackPanel>
+           </Border>
+          </Popup>
+         </Grid>
+         <Button x:Name="ReturnsBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Returns_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon returns}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المرتجعات" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="StockBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Stock_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon stock}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المخزن" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="PurchasesBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Purchases_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon purchases}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المشتريات" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="TransfersBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Transfers_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon transfers}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="التحويلات" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="ShopPurchaseBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="ShopPurchase_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon bag}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="شراء منتج للمحل" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="TraderPaymentBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="TraderPayment_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon card}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="دفع فاتورة لتاجر" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="ExpensesLogBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="ExpensesLog_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon expenses_log}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="سجل المصروفات" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="SalesBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Sales_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon chart}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المبيعات" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="ReportsBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Reports_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon report}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="التقارير" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="BranchesBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Branches_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon store}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="الفروع" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="UsersBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Users_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon users}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="المستخدمون والصلاحيات" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="SettingsBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Settings_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon gear}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="الإعدادات والمزامنة" VerticalAlignment="Center"/></StackPanel></Button>
+         <Button x:Name="BackupBtn" Visibility="Collapsed" Style="{StaticResource PremiumNavButtonStyle}" Click="Backup_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon cloud}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="النسخة الاحتياطية" VerticalAlignment="Center"/></StackPanel></Button>
+        </StackPanel>
+       </ScrollViewer>
+
+       <StackPanel Grid.Row="2">
+        <Border Height="1" Background="{DynamicResource SidebarDividerBrush}" Margin="0,2,0,8"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,3"><Image Source="{local:Icon crown}" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock x:Name="BrandSmall" Text="Cashier Gold" Foreground="#EAB949" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/></StackPanel>
+        <TextBlock x:Name="BrandFooterSmall" Text="Designed by Abdulrahman" Foreground="#EAB949" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,4,0,6"><Ellipse x:Name="SyncLed" Width="8" Height="8" Fill="#34D399" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock x:Name="SyncStatus" Text="متصل" Foreground="#34D399" FontSize="10" VerticalAlignment="Center"/></StackPanel>
+        <Button x:Name="ThemeBtn" Visibility="Collapsed" Style="{StaticResource PremiumNavButtonStyle}" Content="☀️  الوضع الفاتح" Click="Theme_Click"/>
+        <Button x:Name="LogoutBtn" Style="{StaticResource PremiumNavButtonStyle}" Click="Logout_Click"><StackPanel Orientation="Horizontal"><Image Source="{local:Icon logout}" Width="19" Height="19" Margin="0,0,10,0" VerticalAlignment="Center"/><TextBlock Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Text="تسجيل الخروج" VerticalAlignment="Center"/></StackPanel></Button>
+       </StackPanel>
+      </Grid>
      </Grid>
-    </Grid>
     </Border>
    </Grid>
 
-   <Border x:Name="MainFooter" Grid.Row="2" Grid.RowSpan="1" Panel.ZIndex="2147483647" MinHeight="40" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" Margin="0,0,0,0" Background="{DynamicResource GlassFooterBrush}" IsHitTestVisible="True" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1,1,1,0" SnapsToDevicePixels="True" >
+   <Border x:Name="MainFooter" Grid.Row="2" Grid.RowSpan="1" Panel.ZIndex="2147483647" MinHeight="38" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" Margin="0" Background="{DynamicResource GlassFooterBrush}" IsHitTestVisible="True" BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="0,1,0,0" SnapsToDevicePixels="True">
     <Grid Margin="16,0">
      <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
-     <TextBlock x:Name="FooterTagline" Grid.Column="0" Text="نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير" Foreground="{DynamicResource ChromeTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center"><Image Source="{local:Icon crown}" Width="22" Height="22" Margin="0,0,8,0" VerticalAlignment="Center"/><TextBlock x:Name="BrandFooter" Text="Designed by Abdulrahman" Foreground="{DynamicResource GoldBrightBrush}" FontSize="15" FontWeight="ExtraBold" VerticalAlignment="Center"/></StackPanel>
-     <TextBlock x:Name="FooterAppName" Grid.Column="2" Text="Cashier Gold" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+     <TextBlock x:Name="FooterTagline" Grid.Column="0" Text="نظام متكامل لإدارة المبيعات والمخزون والعملاء والتقارير" Foreground="{DynamicResource TextBrush}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center"><Image Source="{local:Icon crown}" Width="18" Height="18" Margin="0,0,7,0" VerticalAlignment="Center"/><TextBlock x:Name="BrandFooter" Text="Designed by Abdulrahman" Foreground="{DynamicResource GoldBrush}" FontSize="13.5" FontWeight="ExtraBold" VerticalAlignment="Center"/></StackPanel>
+     <TextBlock x:Name="FooterAppName" Grid.Column="2" Text="Cashier Gold" Foreground="{DynamicResource ChromeMutedTextBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
     </Grid>
    </Border>
 

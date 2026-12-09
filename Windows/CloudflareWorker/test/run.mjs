@@ -573,4 +573,100 @@ const restoreSafety = await worker.fetch(new Request("https://x/api/admin/backup
 }), env);
 ok(restoreSafety.status === 200 && (await restoreSafety.json()).ok === true, "فك تشفير واستعادة النسخ القديمة بعد تدوير مفتاح BACKUP_KEY باستخدام BACKUP_KEY_OLD");
 
+// Gold Bearer JWT has full branch control while Owner gets read-only status & 403 on mutations
+await env.DB.prepare("INSERT OR REPLACE INTO companies(code,name,active,created_at) VALUES('SYSTEM','SYSTEM',1,?)").bind(new Date().toISOString()).run();
+await env.DB.prepare("DELETE FROM owner_users WHERE lower(username)='gold'").run();
+await env.DB.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,NULL,1,?)")
+  .bind("gold", "SYSTEM", hash100k, "Admin", "مدير النظام الأساسي", new Date().toISOString()).run();
+const goldLogin = await call("POST", "/api/auth/login", "", { username: "gold", password, companyCode: "MAIN" });
+ok(goldLogin.s === 200 && goldLogin.j.role === "Admin" && !!goldLogin.j.accessToken, "دخول حساب gold مع إرجاع دور Admin حتى عند تحديد شركة MAIN");
+const goldJwt = goldLogin.j.accessToken;
+const goldCreateBranch = await worker.fetch(new Request("https://x/api/admin/branches", {
+  method: "POST", headers: { Authorization: `Bearer ${goldJwt}`, "content-type": "application/json" },
+  body: JSON.stringify({ code: "GLD1", name: "فرع جولد" })
+}), env);
+ok(goldCreateBranch.status === 200 && !!(await goldCreateBranch.json()).key, "حساب gold عبر JWT يضيف فرعًا بنجاح");
+const ownerPatchBranch = await worker.fetch(new Request("https://x/api/admin/branches/GLD1", {
+  method: "PATCH", headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  body: JSON.stringify({ name: "محاولة تعديل المالك" })
+}), env);
+const ownerRotateBranch = await worker.fetch(new Request("https://x/api/admin/branches/GLD1/rotate-key", {
+  method: "POST", headers: { Authorization: `Bearer ${ownerBearer}` }
+}), env);
+const ownerStatusReadOnly = await worker.fetch(new Request("https://x/api/admin/status", {
+  headers: { Authorization: `Bearer ${ownerBearer}` }
+}), env);
+ok(ownerPatchBranch.status === 403 && ownerRotateBranch.status === 403 && ownerStatusReadOnly.status === 200, "المالك يرى بيانات الفروع قراءة فقط ويُمنع من التعديل أو تدوير المفتاح");
+const goldPatchBranch = await worker.fetch(new Request("https://x/api/admin/branches/GLD1", {
+  method: "PATCH", headers: { Authorization: `Bearer ${goldJwt}`, "content-type": "application/json" },
+  body: JSON.stringify({ name: "فرع جولد محدث" })
+}), env);
+ok(goldPatchBranch.status === 200, "حساب gold عبر JWT يعدّل بيانات الفرع");
+
+// Shift/user scoping for Return, ShopPurchase, TraderPayment vs Owner full historical log + userName filter
+const freshCashierLogin = await call("POST", "/api/auth/login", "", { username: "cashier-br1", password: "Cashier-Pass-123!" });
+const br1CashierToken = freshCashierLogin.j.accessToken;
+const freshMgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
+const br1MgrToken = freshMgrLogin.j.accessToken;
+
+const shiftStartRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sh-c-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: today + "T08:00:00" }, UserName: "cashier-br1" } })
+}), env);
+ok(shiftStartRes.status === 201, "الكاشير يفتح شفت للتحقق من نطاق المرتجعات والمصاريف");
+
+await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sp-c-1", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "أكياس", Quantity: 10, Price: 5, Total: 50, EmployeeName: "cashier-br1", CreatedAt: today + "T09:00:00" } })
+}), env);
+await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "tp-c-1", branchCode: "BR1", entityType: "TraderPayment", operation: "Create", payload: { TraderName: "تاجر الذهب", Amount: 300, EmployeeName: "cashier-br1", CreatedAt: today + "T09:05:00" } })
+}), env);
+await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ret-c-1", branchCode: "BR1", entityType: "Return", operation: "Create", payload: { Sale: { InvoiceNo: "R-C1", Total: 100, CashierName: "cashier-br1", CreatedAt: today + "T09:10:00", IsReturn: true }, OriginalInvoiceNo: "BR1-900", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] } })
+}), env);
+await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: today + "T08:30:00" }, UserName: "desktopmgr" } })
+}), env);
+await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ret-m-1", branchCode: "BR1", entityType: "Return", operation: "Create", payload: { Sale: { InvoiceNo: "R-M1", Total: 200, CashierName: "desktopmgr", CreatedAt: today + "T09:15:00", IsReturn: true }, OriginalInvoiceNo: "BR1-900", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] } })
+}), env);
+
+const cOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
+const mOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
+const cOpenShop = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=ShopPurchase", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
+ok(
+  cOpenRet.events.length === 1 && cOpenRet.events[0].payload?.Sale?.InvoiceNo === "R-C1" &&
+  mOpenRet.events.length === 1 && mOpenRet.events[0].payload?.Sale?.InvoiceNo === "R-M1" &&
+  cOpenShop.events.length >= 1,
+  "كل مستخدم (كاشير/مدير) يرى مرتجعاته الخاصة فقط ومشتريات المحل في الشفت المفتوح"
+);
+
+// Close cashier shift -> cashier returns, shop purchases, trader payments disappear for cashier
+const shiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sh-c-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: today + "T17:00:00" }, UserName: "cashier-br1" } })
+}), env);
+ok(shiftCloseRes.status === 201, "إغلاق شفت الكاشير بنجاح");
+
+const cClosedRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
+const cClosedShop = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=ShopPurchase", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
+const cClosedTrader = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=TraderPayment", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
+ok(cClosedRet.events.length === 0 && cClosedShop.events.length === 0 && cClosedTrader.events.length === 0, "بعد تقفيل الشفت تختفي المرتجعات ومشتريات المحل ودفع التجار عن الكاشير");
+
+// Owner still sees ALL historical returns & can filter by single user
+const ownerAllRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+const ownerFilteredRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return&userName=cashier-br1", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+const ownerFilteredShop = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=ShopPurchase&userName=cashier-br1", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+ok(
+  ownerAllRet.events.length >= 2 &&
+  ownerFilteredRet.events.length === 1 && ownerFilteredRet.events[0].userName === "cashier-br1" &&
+  ownerFilteredShop.events.length >= 1,
+  "صاحب الشركة يرى السجل الكامل للمرتجعات والمصاريف بعد إغلاق الشفت مع التصفية باسم المستخدم"
+);
+
 console.log(`\n${pass} checks passed`);

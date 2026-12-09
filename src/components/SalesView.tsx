@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Clock, Eye, Printer, RefreshCw, Search, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Eye, Printer, RefreshCw, Search, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { asRec, formatDateTime, formatDateTime12, getNum, getStr, money, parseSaleEvent, type ParsedSale } from '../utils/events';
+import { asRec, formatDateTime12, getNum, getStr, money, parseSaleEvent, type ParsedSale } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { triggerCleanPrint } from '../utils/posHardware';
+import { DesktopIcon, type DesktopIconName } from './DesktopIcon';
 import { loadReceiptSettings } from './windows/receiptConfig';
 
 interface Props {
@@ -182,7 +183,7 @@ export const SalesView: React.FC<Props> = ({
   // Previous shift lookup matching desktop SalesPage.xaml.cs
   const shiftComparison = useMemo(() => {
     if (!detailShift) return null;
-    const actualCash = Math.max(0, detailShift.cashSales - detailShift.traderPayments - detailShift.shopPurchases);
+    const actualCash = Math.max(0, (detailShift.cashSales + detailShift.cardSales) - detailShift.traderPayments - detailShift.shopPurchases);
     const prev = parsedShifts
       .filter(
         (x) =>
@@ -192,7 +193,7 @@ export const SalesView: React.FC<Props> = ({
       )
       .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0];
     const previousActualCash = prev
-      ? Math.max(0, prev.cashSales - prev.traderPayments - prev.shopPurchases)
+      ? Math.max(0, (prev.cashSales + prev.cardSales) - prev.traderPayments - prev.shopPurchases)
       : 0;
     const change =
       previousActualCash === 0
@@ -229,7 +230,7 @@ export const SalesView: React.FC<Props> = ({
               }`}
               style={subTab === 'shifts' ? undefined : { color: 'var(--text-muted)' }}
             >
-              <Clock className="w-3.5 h-3.5" />
+              <DesktopIcon name="shift_timer" size={14} />
               {tr(english, 'تقارير الشفتات', 'Shift Reports')}
             </button>
             <button
@@ -240,6 +241,7 @@ export const SalesView: React.FC<Props> = ({
               }`}
               style={subTab === 'invoices' ? undefined : { color: 'var(--text-muted)' }}
             >
+              <DesktopIcon name="receipt_list" size={14} />
               {tr(english, 'فواتير المبيعات', 'Sales Invoices')}
             </button>
           </div>
@@ -250,7 +252,7 @@ export const SalesView: React.FC<Props> = ({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass whitespace-nowrap"
             style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))', color: 'var(--gold)' }}
           >
-            <BarChart3 className="w-4 h-4" />
+            <DesktopIcon name="analytics_wave" size={15} />
             {tr(english, 'فتح التقارير', 'Open reports')}
           </button>
 
@@ -350,8 +352,11 @@ export const SalesView: React.FC<Props> = ({
       </div>
 
       {error && (
-        <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
-          {error}
+        <div className="p-3.5 rounded-2xl border text-xs glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -382,7 +387,7 @@ export const SalesView: React.FC<Props> = ({
                 ) : (
                   parsedShifts.map((sh) => {
                     const isOpen = sh.status.toLowerCase() === 'open';
-                    const actualCash = Math.max(0, sh.cashSales - sh.traderPayments - sh.shopPurchases);
+                    const actualCash = Math.max(0, (sh.cashSales + sh.cardSales) - sh.traderPayments - sh.shopPurchases);
                     return (
                       <tr key={sh.key} onClick={() => setDetailShift(sh)} className="cursor-pointer">
                         <td className="py-3 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>{sh.userName}</td>
@@ -423,16 +428,23 @@ export const SalesView: React.FC<Props> = ({
         <>
           {/* KPI Strip */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
-            {[
-              { label: tr(english, 'عدد الفواتير', 'Invoices'), val: String(totals.count), color: 'var(--cyan)' },
-              { label: tr(english, 'إجمالي المبيعات', 'Gross Total'), val: `${money(totals.gross)}`, color: 'var(--gold)' },
-              { label: tr(english, 'إجمالي الخصومات', 'Discounts'), val: `${money(totals.discount)}`, color: 'var(--status-error)' },
-              { label: tr(english, 'مبيعات نقدي', 'Cash Sales'), val: `${money(totals.cash)}`, color: 'var(--status-online)' },
-              { label: tr(english, 'مبيعات بطاقة', 'Card Sales'), val: `${money(totals.card)}`, color: 'var(--cyan)' },
-            ].map((k) => (
-              <div key={k.label} className="rounded-2xl p-4 border glass-card">
-                <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>{k.label}</div>
-                <div className="text-xl font-extrabold mt-1 tabular-nums" style={{ color: k.color }}>{k.val}</div>
+            {(
+              [
+                { label: tr(english, 'عدد الفواتير', 'Invoices'), val: String(totals.count), color: 'var(--cyan)', icon: 'rep_count' as DesktopIconName },
+                { label: tr(english, 'إجمالي المبيعات', 'Gross Total'), val: `${money(totals.gross)}`, color: 'var(--gold)', icon: 'kpi_sales' as DesktopIconName },
+                { label: tr(english, 'إجمالي الخصومات', 'Discounts'), val: `${money(totals.discount)}`, color: 'var(--status-error)', icon: 'kpi_exp' as DesktopIconName },
+                { label: tr(english, 'مبيعات نقدي', 'Cash Sales'), val: `${money(totals.cash)}`, color: 'var(--status-online)', icon: 'pay_cash' as DesktopIconName },
+                { label: tr(english, 'مبيعات بطاقة', 'Card Sales'), val: `${money(totals.card)}`, color: 'var(--cyan)', icon: 'pay_card' as DesktopIconName },
+              ]
+            ).map((k) => (
+              <div key={k.label} className="rounded-2xl p-4 border glass-card flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>{k.label}</div>
+                  <div className="text-xl font-extrabold mt-1 tabular-nums" style={{ color: k.color }}>{k.val}</div>
+                </div>
+                <div className="w-9 h-9 rounded-xl glass-inset flex items-center justify-center shrink-0">
+                  <DesktopIcon name={k.icon} size={18} />
+                </div>
               </div>
             ))}
           </div>
@@ -469,7 +481,7 @@ export const SalesView: React.FC<Props> = ({
                           {branchNameMap.get(s.branchCode.toUpperCase()) || s.branchCode}
                         </td>
                         <td className="py-3 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>
-                          {formatDateTime(s.createdAt)}
+                          {formatDateTime12(s.createdAt, english)}
                         </td>
                         <td className="py-3 px-3" style={{ color: 'var(--text-primary)' }}>{s.cashier}</td>
                         <td className="py-3 px-3" style={{ color: 'var(--text-muted)' }}>
@@ -551,32 +563,38 @@ export const SalesView: React.FC<Props> = ({
                   <Printer className="w-3.5 h-3.5" />
                   <span>{tr(english, 'طباعة', 'Print')}</span>
                 </button>
-                <button type="button" onClick={() => setDetailShift(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+                <button type="button" onClick={() => setDetailShift(null)} className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors">
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
             <div className="space-y-2 text-xs">
-              {[
-                { label: tr(english, 'إجمالي البيع النقدي', 'Total Cash Sales'), value: detailShift.cashSales, strong: false },
-                { label: tr(english, 'إجمالي البيع بالبطاقة', 'Total Card Sales'), value: detailShift.cardSales, strong: false },
-                { label: tr(english, 'دفع فاتورة لتاجر', 'Trader Payments'), value: detailShift.traderPayments, strong: false },
-                { label: tr(english, 'شراء منتج للمحل', 'Shop Purchases'), value: detailShift.shopPurchases, strong: false },
-                {
-                  label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual Cash After Expenses'),
-                  value: shiftComparison.actualCash,
-                  strong: true,
-                },
-              ].map((row) => (
+              {(
+                [
+                  { label: tr(english, 'إجمالي البيع النقدي', 'Total Cash Sales'), value: detailShift.cashSales, strong: false, icon: 'pay_cash' as DesktopIconName },
+                  { label: tr(english, 'إجمالي البيع بالبطاقة', 'Total Card Sales'), value: detailShift.cardSales, strong: false, icon: 'pay_card' as DesktopIconName },
+                  { label: tr(english, 'دفع فاتورة لتاجر', 'Trader Payments'), value: detailShift.traderPayments, strong: false, icon: 'trader_bill' as DesktopIconName },
+                  { label: tr(english, 'شراء منتج للمحل', 'Shop Purchases'), value: detailShift.shopPurchases, strong: false, icon: 'shop_cost' as DesktopIconName },
+                  {
+                    label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual Cash After Expenses'),
+                    value: shiftComparison.actualCash,
+                    strong: true,
+                    icon: 'shift_net' as DesktopIconName,
+                  },
+                ]
+              ).map((row) => (
                 <div
                   key={row.label}
-                  className={`p-3.5 rounded-2xl flex items-center justify-between ${row.strong ? 'glass-card-gold border' : 'glass-inset'}`}
+                  className={`p-3.5 rounded-2xl flex items-center justify-between gap-2 ${row.strong ? 'glass-card-gold border' : 'glass-inset'}`}
                 >
-                  <span style={{ color: row.strong ? 'var(--text-primary)' : 'var(--text-muted)', fontWeight: row.strong ? 700 : 500 }}>
-                    {row.label}
-                  </span>
-                  <span className="text-sm font-extrabold tabular-nums" style={{ color: row.strong ? 'var(--gold)' : 'var(--text-primary)' }}>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <DesktopIcon name={row.icon} size={18} />
+                    <span style={{ color: row.strong ? 'var(--text-primary)' : 'var(--text-muted)', fontWeight: row.strong ? 700 : 500 }}>
+                      {row.label}
+                    </span>
+                  </div>
+                  <span className="text-sm font-extrabold tabular-nums shrink-0" style={{ color: row.strong ? 'var(--gold)' : 'var(--text-primary)' }}>
                     {money(row.value)} {tr(english, 'ج.م', 'EGP')}
                   </span>
                 </div>
@@ -633,7 +651,7 @@ export const SalesView: React.FC<Props> = ({
                   {tr(english, 'تفاصيل الفاتورة', 'Invoice Details')} #{detailSale.invoiceNo}
                 </h3>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  {branchNameMap.get(detailSale.branchCode.toUpperCase()) || detailSale.branchCode} · {formatDateTime(detailSale.createdAt)}
+                  {branchNameMap.get(detailSale.branchCode.toUpperCase()) || detailSale.branchCode} · {formatDateTime12(detailSale.createdAt, english)}
                 </p>
               </div>
               <div className="flex items-center gap-1.5 cg-no-print">
@@ -645,7 +663,7 @@ export const SalesView: React.FC<Props> = ({
                   <Printer className="w-3.5 h-3.5" />
                   <span>{tr(english, 'طباعة الفاتورة', 'Print Invoice')}</span>
                 </button>
-                <button type="button" onClick={() => setDetailSale(null)} className="p-2 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+                <button type="button" onClick={() => setDetailSale(null)} className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors">
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -662,7 +680,7 @@ export const SalesView: React.FC<Props> = ({
               </div>
               <div className="p-3 rounded-2xl glass-inset">
                 <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'تاريخ الفاتورة', 'Timestamp')}</div>
-                <div className="font-bold font-mono mt-0.5" style={{ color: 'var(--text-primary)' }}>{formatDateTime(detailSale.createdAt)}</div>
+                <div className="font-bold font-mono mt-0.5" style={{ color: 'var(--text-primary)' }}>{formatDateTime12(detailSale.createdAt, english)}</div>
               </div>
             </div>
 

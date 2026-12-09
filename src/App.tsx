@@ -87,18 +87,17 @@ interface MainPage {
 
 const MAIN_PAGES: MainPage[] = [
   { route: 'dashboard', arabic: 'الرئيسية', english: 'Home', iconName: 'home' },
-  { route: 'sales', arabic: 'المبيعات', english: 'Sales', iconName: 'chart' },
   { route: 'returns', arabic: 'المرتجعات', english: 'Returns', iconName: 'returns' },
   { route: 'stock', arabic: 'المخزن', english: 'Inventory', iconName: 'stock' },
   { route: 'purchases', arabic: 'المشتريات', english: 'Purchases', iconName: 'purchases' },
   { route: 'transfers', arabic: 'التحويلات', english: 'Transfers', iconName: 'transfers' },
-  { route: 'shop_purchases', arabic: 'شراء منتج للمحل', english: 'Shop Purchases', iconName: 'tag' },
-  { route: 'trader_payments', arabic: 'دفع فاتورة لتاجر', english: 'Trader Payments', iconName: 'cash' },
-  { route: 'expense', arabic: 'المصروفات', english: 'Expenses', iconName: 'cash' },
-  { route: 'branches', arabic: 'الفروع', english: 'Branches', iconName: 'store' },
+  { route: 'shop_purchases', arabic: 'شراء منتج للمحل', english: 'Shop Purchases', iconName: 'shop_purchases' },
+  { route: 'trader_payments', arabic: 'دفع فاتورة لتاجر', english: 'Trader Payments', iconName: 'trader_payments' },
+  { route: 'expense', arabic: 'المصروفات', english: 'Expenses Log', iconName: 'expense_log' },
+  { route: 'sales', arabic: 'المبيعات', english: 'Sales', iconName: 'chart' },
   { route: 'analytics', arabic: 'التقارير', english: 'Reports', iconName: 'report' },
+  { route: 'branches', arabic: 'الفروع', english: 'Branches', iconName: 'store' },
   { route: 'users', arabic: 'المستخدمون والصلاحيات', english: 'Users & Permissions', iconName: 'users' },
-  { route: 'backup', arabic: 'النسخة الاحتياطية', english: 'Backup & Restore', iconName: 'cloud' },
   { route: 'settings', arabic: 'الإعدادات والمزامنة', english: 'Settings & Sync', iconName: 'gear' },
 ];
 
@@ -156,9 +155,34 @@ export function App() {
     setSession(next);
   };
 
-  // Global app-level scheduled auto-backup runner (works regardless of active route)
   useEffect(() => {
-    if (!session || !canAccessBackup(session.role)) return;
+    if (!session?.accessToken || !session?.serverUrl) return;
+    let cancelled = false;
+    createClient(session, handleSessionUpdate)
+      .whoami()
+      .then((info) => {
+        if (cancelled) return;
+        const nextRole = info.role || session.role;
+        const nextUser = info.username || session.username;
+        const nextDisplay = info.displayName || session.displayName;
+        if (nextRole !== session.role || nextUser !== session.username || nextDisplay !== session.displayName) {
+          handleSessionUpdate({
+            ...session,
+            role: nextRole,
+            username: nextUser,
+            displayName: nextDisplay,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.accessToken, session?.serverUrl]);
+
+  // Global app-level scheduled auto-backup runner (desktop/Windows mode only — disabled on mobile)
+  useEffect(() => {
+    if (!session || previewMode === 'mobile' || isNative || !canAccessBackup(session.role, 'windows')) return;
     const runScheduledTick = async () => {
       if (autoBackupBusyRef.current) return;
       const isOnline = typeof navigator === 'undefined' || navigator.onLine;
@@ -231,7 +255,7 @@ export function App() {
     };
     const timer = window.setInterval(runScheduledTick, 60 * 1000);
     return () => window.clearInterval(timer);
-  }, [session, english]);
+  }, [session, english, previewMode, isNative]);
 
   const handleSelectBranch = (code: string, persist = true) => {
     setSelectedBranch(code);
@@ -298,14 +322,14 @@ export function App() {
     );
   }
 
-  const visiblePages = MAIN_PAGES.filter((p) => canAccessRoute(session.role, p.route));
+  const visiblePages = MAIN_PAGES.filter((p) => canAccessRoute(session.role, p.route, 'mobile'));
   const currentPage =
     visiblePages.find((p) => p.route === route) ??
     visiblePages.find((p) => p.route === getDefaultRoute(session.role, 'mobile')) ??
     visiblePages[0];
 
   const navigate = (nextRoute: string, opts?: { lowStockOnly?: boolean; addProduct?: boolean }) => {
-    if (!canAccessRoute(session.role, nextRoute)) return;
+    if (!canAccessRoute(session.role, nextRoute, 'mobile')) return;
     if (nextRoute === 'stock') {
       setStockNavOpts({ lowStockOnly: opts?.lowStockOnly, addProduct: opts?.addProduct, nonce: Date.now() });
     }
@@ -351,9 +375,8 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                className="p-2 rounded-xl cursor-pointer btn-glass shrink-0"
-                style={{ color: 'var(--text-muted)' }}
-                aria-label="Close menu"
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0"
+                aria-label={tr(english, 'إغلاق', 'Close menu')}
               >
                 <X className="w-4 h-4" />
               </button>

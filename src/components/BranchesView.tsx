@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Check, CheckCircle2, Copy, FolderOpen, KeyRound, Pencil, Plus, RefreshCw, Search, Wifi, WifiOff, X, XCircle } from 'lucide-react';
+import { BarChart3, Check, CheckCircle2, Copy, FolderOpen, KeyRound, Pencil, Plus, RefreshCw, Search, ShieldAlert, Wifi, WifiOff, X, XCircle } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, SessionData, StatusResponse, SyncLogEntry } from '../types';
-import { formatDateTime, money } from '../utils/events';
-import { isAdminRole } from '../utils/permissions';
+import { formatDateTime12, money } from '../utils/events';
+import { canManageBranches, canViewBranches } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -56,11 +56,12 @@ export const BranchesView: React.FC<Props> = ({
   const [editingCode, setEditingCode] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
 
-  const isAdmin = isAdminRole(session.role);
+  const canManage = canManageBranches(session.role, session.username);
+  const canView = canViewBranches(session.role);
   const baseServerUrl = (session.serverUrl || window.location.origin).replace(/\/+$/, '');
 
   const load = useCallback(async () => {
-    if (!isAdmin) {
+    if (!canView) {
       setLoading(false);
       return;
     }
@@ -77,14 +78,14 @@ export const BranchesView: React.FC<Props> = ({
         const data = await client.pendingPrices('pending');
         setPrices(data.changes || []);
       } catch {
-        // ignore if unavailable
+        // ignore if unavailable for read-only
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
     } finally {
       setLoading(false);
     }
-  }, [client, english, isAdmin]);
+  }, [client, english, canView]);
 
   useEffect(() => {
     load();
@@ -99,6 +100,7 @@ export const BranchesView: React.FC<Props> = ({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage) return;
     setSaving(true);
     setError(null);
     try {
@@ -122,6 +124,7 @@ export const BranchesView: React.FC<Props> = ({
   };
 
   const handleToggleActive = async (branch: BranchStatus) => {
+    if (!canManage) return;
     try {
       await client.updateBranch(branch.code, { active: !branch.active });
       await load();
@@ -131,6 +134,7 @@ export const BranchesView: React.FC<Props> = ({
   };
 
   const handleRename = async (code: string) => {
+    if (!canManage) return;
     const clean = editName.trim();
     if (!clean) return;
     try {
@@ -144,6 +148,7 @@ export const BranchesView: React.FC<Props> = ({
   };
 
   const handleRotate = async (branch: BranchStatus) => {
+    if (!canManage) return;
     try {
       const res = await client.rotateBranchKey(branch.code);
       const pairing = encodePairingCode(baseServerUrl, session.companyCode, res.key, branch.code, branch.name);
@@ -160,6 +165,7 @@ export const BranchesView: React.FC<Props> = ({
   };
 
   const decidePrice = async (id: number, verb: 'approve' | 'reject') => {
+    if (!canManage) return;
     setError(null);
     setMessage(null);
     try {
@@ -185,15 +191,15 @@ export const BranchesView: React.FC<Props> = ({
     }
   };
 
-  if (!isAdmin) {
+  if (!canView) {
     return (
       <div className="max-w-3xl mx-auto p-6">
         <div className="rounded-2xl p-6 border glass-card text-center space-y-2">
           <h2 className="text-lg font-extrabold" style={{ color: 'var(--gold)' }}>
-            {tr(english, 'صفحة الفروع خاصة بمدير النظام فقط', 'Branches are restricted to System Admin only')}
+            {tr(english, 'صفحة الفروع لصاحب الشركة أو مدير النظام فقط', 'Branches page is restricted to Owner and System Admin')}
           </h2>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'إدارة الفروع واعتماد الأسعار متاحة لحساب مدير النظام (Admin) فقط.', 'Branch management and price approvals are only available to System Admin.')}
+            {tr(english, 'صلاحية عرض الفروع متاحة لصاحب الشركة (للقراءة فقط)، والتحكم الكامل لمدير النظام الأساسي فقط.', 'Viewing branches is available to Owner (read-only), and full management to System Admin only.')}
           </p>
         </div>
       </div>
@@ -209,7 +215,9 @@ export const BranchesView: React.FC<Props> = ({
             <span style={{ color: 'var(--gold)' }}>{status?.companyName || session.companyCode}</span>
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'إدارة الفروع، توليد أكواد الربط السريع، اعتماد الأسعار ومراقبة المزامنة', 'Manage branches, quick pairing codes, pending price approvals & sync health')}
+            {canManage
+              ? tr(english, 'إدارة الفروع، توليد أكواد الربط السريع، اعتماد الأسعار ومراقبة المزامنة', 'Manage branches, quick pairing codes, pending price approvals & sync health')
+              : tr(english, 'عرض بيانات الفروع وحالة المزامنة وطلبات الأسعار (للقراءة فقط)', 'View branch metrics, sync status and price requests (Read-only)')}
           </p>
         </div>
 
@@ -224,14 +232,16 @@ export const BranchesView: React.FC<Props> = ({
               className="rounded-xl ps-8 pe-3 py-2 text-xs outline-none glass-input w-40"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAdd((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            {tr(english, 'إضافة فرع', 'Add branch')}
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setShowAdd(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              {tr(english, 'إضافة فرع', 'Add branch')}
+            </button>
+          )}
           <button
             type="button"
             onClick={load}
@@ -244,27 +254,43 @@ export const BranchesView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Add branch form */}
-      {showAdd && (
-        <form onSubmit={handleCreate} className="rounded-2xl p-5 border glass-card-gold space-y-3.5">
-          <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'إضافة فرع جديد للشركة', 'Add New Company Branch')}</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input required value={newCode} onChange={(e) => setNewCode(e.target.value)} placeholder={tr(english, 'كود الفرع (مثال: BR4)', 'Branch code (e.g. BR4)')} className="rounded-xl px-3.5 py-2.5 text-sm outline-none glass-input font-mono" />
-            <input required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={tr(english, 'اسم الفرع', 'Branch name')} className="rounded-xl px-3.5 py-2.5 text-sm outline-none glass-input" />
+      {!canManage && (
+        <div
+          className="rounded-2xl p-4 border glass-card-gold flex items-center gap-3 text-xs"
+          style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, transparent)' }}
+        >
+          <ShieldAlert className="w-5 h-5 shrink-0" style={{ color: 'var(--gold)' }} />
+          <div>
+            <strong style={{ color: 'var(--gold)' }}>
+              {tr(english, 'وضع العرض فقط:', 'Read-Only View:')}
+            </strong>{' '}
+            <span style={{ color: 'var(--text-primary)' }}>
+              {tr(
+                english,
+                'يمكنك متابعة بيانات وأداء الفروع فقط. إضافة الفروع أو تعديلها أو تفعيلها أو اعتماد الأسعار متاح لحساب مدير النظام الأساسي (gold) فقط.',
+                'You can view branch metrics and status only. Adding, editing, toggling branches, rotating keys, or approving prices is restricted to the gold System Admin.'
+              )}
+            </span>
           </div>
-          <div className="flex gap-2">
-            <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
-              {tr(english, 'إنشاء الفرع', 'Create Branch')}
-            </button>
-            <button type="button" onClick={() => setShowAdd(false)} className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
-              {tr(english, 'إلغاء', 'Cancel')}
-            </button>
-          </div>
-        </form>
+        </div>
       )}
 
-      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3.5 rounded-2xl border text-xs glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
+      {message && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>
+          <span>{message}</span>
+          <button type="button" onClick={() => setMessage(null)} className="p-1.5 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0" aria-label={tr(english, 'إغلاق', 'Dismiss')}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="p-3.5 rounded-2xl border text-xs glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0" aria-label={tr(english, 'إغلاق', 'Dismiss')}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Branch Performance Comparison */}
       {branches.length > 0 && (
@@ -323,7 +349,7 @@ export const BranchesView: React.FC<Props> = ({
                 <div className="space-y-3.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      {editingCode === branch.code ? (
+                      {canManage && editingCode === branch.code ? (
                         <div className="flex items-center gap-1.5">
                           <input
                             value={editName}
@@ -334,7 +360,7 @@ export const BranchesView: React.FC<Props> = ({
                           <button type="button" onClick={() => handleRename(branch.code)} className="p-1.5 rounded-lg cursor-pointer btn-glass" style={{ color: 'var(--status-online)' }}>
                             <Check className="w-3.5 h-3.5" />
                           </button>
-                          <button type="button" onClick={() => setEditingCode(null)} className="p-1.5 rounded-lg cursor-pointer btn-glass" style={{ color: 'var(--text-muted)' }}>
+                          <button type="button" onClick={() => setEditingCode(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25">
                             <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
@@ -344,18 +370,20 @@ export const BranchesView: React.FC<Props> = ({
                           <span className="text-xs font-mono font-bold" style={{ color: 'var(--cyan)' }}>
                             {branch.code}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingCode(branch.code);
-                              setEditName(branch.name || branch.code);
-                            }}
-                            className="p-1 rounded-lg cursor-pointer opacity-75 hover:opacity-100"
-                            style={{ color: 'var(--gold)' }}
-                            title={tr(english, 'تعديل اسم الفرع', 'Rename branch')}
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
+                          {canManage && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCode(branch.code);
+                                setEditName(branch.name || branch.code);
+                              }}
+                              className="p-1 rounded-lg cursor-pointer opacity-75 hover:opacity-100"
+                              style={{ color: 'var(--gold)' }}
+                              title={tr(english, 'تعديل اسم الفرع', 'Rename branch')}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       )}
                       <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]">
@@ -371,14 +399,16 @@ export const BranchesView: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleToggleActive(branch)}
-                      className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${branch.active ? 'bg-emerald-500' : 'bg-zinc-600'}`}
-                      title={branch.active ? tr(english, 'إيقاف الفرع', 'Stop branch') : tr(english, 'تفعيل الفرع', 'Activate branch')}
-                    >
-                      <span className={`block w-4 h-4 rounded-full bg-white absolute top-1 transition-all ${branch.active ? 'end-1' : 'start-1'}`} />
-                    </button>
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleActive(branch)}
+                        className={`w-11 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${branch.active ? 'bg-emerald-500' : 'bg-zinc-600'}`}
+                        title={branch.active ? tr(english, 'إيقاف الفرع', 'Stop branch') : tr(english, 'تفعيل الفرع', 'Activate branch')}
+                      >
+                        <span className={`block w-4 h-4 rounded-full bg-white absolute top-1 transition-all ${branch.active ? 'end-1' : 'start-1'}`} />
+                      </button>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -396,7 +426,7 @@ export const BranchesView: React.FC<Props> = ({
                     <div>
                       {tr(english, 'آخر مزامنة:', 'Last sync:')}{' '}
                       <span className="font-mono" style={{ color: 'var(--text-primary)' }}>
-                        {branch.lastSyncOk ? formatDateTime(branch.lastSyncOk) : '—'}
+                        {branch.lastSyncOk ? formatDateTime12(branch.lastSyncOk, english) : '—'}
                       </span>
                     </div>
                     <div>
@@ -418,15 +448,17 @@ export const BranchesView: React.FC<Props> = ({
                     <FolderOpen className="w-3.5 h-3.5" />
                     {tr(english, 'فتح بيانات الفرع', 'Open branch data')}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRotate(branch)}
-                    className="p-2 rounded-xl cursor-pointer btn-glass"
-                    style={{ color: 'var(--cyan)' }}
-                    title={tr(english, 'تدوير مفتاح الفرع', 'Rotate key')}
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => handleRotate(branch)}
+                      className="p-2 rounded-xl cursor-pointer btn-glass"
+                      style={{ color: 'var(--cyan)' }}
+                      title={tr(english, 'تدوير مفتاح الفرع', 'Rotate key')}
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -448,13 +480,13 @@ export const BranchesView: React.FC<Props> = ({
                 <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'الحالي', 'Old')}</th>
                 <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'المطلوب', 'Requested')}</th>
                 <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'الفرع', 'Branch')}</th>
-                <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'القرار', 'Decision')}</th>
+                {canManage && <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'القرار', 'Decision')}</th>}
               </tr>
             </thead>
             <tbody>
               {prices.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-5 text-center" style={{ color: 'var(--text-muted)' }}>
+                  <td colSpan={canManage ? 6 : 5} className="py-5 text-center" style={{ color: 'var(--text-muted)' }}>
                     {tr(english, 'لا توجد طلبات اعتماد معلّقة.', 'No pending requests.')}
                   </td>
                 </tr>
@@ -466,16 +498,18 @@ export const BranchesView: React.FC<Props> = ({
                     <td className="py-2.5 px-3 text-center">{pr.old_price || tr(english, 'جديد', 'New')}</td>
                     <td className="py-2.5 px-3 text-center font-bold" style={{ color: 'var(--gold)' }}>{pr.new_price}</td>
                     <td className="py-2.5 px-3 text-center font-mono">{pr.branch_code}</td>
-                    <td className="py-2.5 px-3 text-center">
-                      <div className="inline-flex gap-1.5">
-                        <button type="button" onClick={() => decidePrice(pr.id, 'approve')} className="px-2.5 py-1 rounded-lg font-bold cursor-pointer btn-glass" style={{ color: 'var(--status-online)' }}>
-                          ✓ {tr(english, 'اعتماد', 'Approve')}
-                        </button>
-                        <button type="button" onClick={() => decidePrice(pr.id, 'reject')} className="px-2.5 py-1 rounded-lg font-bold cursor-pointer btn-glass" style={{ color: 'var(--status-error)' }}>
-                          ✕ {tr(english, 'رفض', 'Reject')}
-                        </button>
-                      </div>
-                    </td>
+                    {canManage && (
+                      <td className="py-2.5 px-3 text-center">
+                        <div className="inline-flex gap-1.5">
+                          <button type="button" onClick={() => decidePrice(pr.id, 'approve')} className="px-2.5 py-1 rounded-lg font-bold cursor-pointer btn-glass" style={{ color: 'var(--status-online)' }}>
+                            ✓ {tr(english, 'اعتماد', 'Approve')}
+                          </button>
+                          <button type="button" onClick={() => decidePrice(pr.id, 'reject')} className="px-2.5 py-1 rounded-lg font-bold cursor-pointer btn-glass" style={{ color: 'var(--status-error)' }}>
+                            ✕ {tr(english, 'رفض', 'Reject')}
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -503,7 +537,7 @@ export const BranchesView: React.FC<Props> = ({
             <tbody>
               {logs.slice(0, 20).map((l) => (
                 <tr key={l.id}>
-                  <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(l.ts)}</td>
+                  <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(l.ts, english)}</td>
                   <td className="py-2 px-3 font-mono">{l.branch_code || '—'}</td>
                   <td className="py-2 px-3">{l.entity_type || l.direction}</td>
                   <td className="py-2 px-3 font-bold" style={{ color: l.result === 'ok' ? 'var(--status-online)' : 'var(--status-error)' }}>{l.result}</td>
@@ -514,11 +548,54 @@ export const BranchesView: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* Dedicated Add Branch Overlay Modal (gold only) */}
+      {canManage && showAdd && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowAdd(false)}>
+          <form
+            onSubmit={handleCreate}
+            className="w-full max-w-md rounded-3xl p-6 border mobile-modal space-y-4"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>
+                {tr(english, 'إضافة فرع جديد للشركة', 'Add New Company Branch')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAdd(false)}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25"
+                aria-label={tr(english, 'إغلاق', 'Close')}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <input required value={newCode} onChange={(e) => setNewCode(e.target.value)} placeholder={tr(english, 'كود الفرع (مثال: BR4)', 'Branch code (e.g. BR4)')} className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none glass-input font-mono" />
+              <input required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={tr(english, 'اسم الفرع', 'Branch name')} className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none glass-input" />
+            </div>
+            <button type="submit" disabled={saving} className="w-full py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+              {saving ? tr(english, 'جاري الإنشاء...', 'Creating...') : tr(english, 'إنشاء الفرع', 'Create Branch')}
+            </button>
+          </form>
+        </div>
+      )}
+
       {/* Solid Android Key + Quick Pairing Modal */}
       {keyModal && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setKeyModal(null)}>
           <div className="w-full max-w-lg rounded-3xl p-6 border mobile-modal space-y-3.5" style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{keyModal.title}</h3>
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{keyModal.title}</h3>
+              <button
+                type="button"
+                onClick={() => setKeyModal(null)}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0"
+                aria-label={tr(english, 'إغلاق', 'Close')}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             {keyModal.note && <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{keyModal.note}</p>}
             <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
               {tr(english, '① كود الربط السريع:', '1) Quick Pairing Code:')}
@@ -539,9 +616,6 @@ export const BranchesView: React.FC<Props> = ({
                 <Copy className="w-3.5 h-3.5" />
                 {copied === 'key' ? tr(english, 'تم النسخ', 'Copied') : tr(english, 'نسخ المفتاح فقط', 'Copy key only')}
               </button>
-              <button type="button" onClick={() => setKeyModal(null)} className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass">
-                {tr(english, 'إغلاق', 'Close')}
-              </button>
             </div>
           </div>
         </div>
@@ -549,3 +623,4 @@ export const BranchesView: React.FC<Props> = ({
     </div>
   );
 };
+

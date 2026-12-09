@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, Search } from 'lucide-react';
+import { Plus, RefreshCw, Search, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { asRec, formatDateTime, getNum, getStr, money } from '../utils/events';
+import { asRec, formatDateTime12, getNum, getStr, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
+import { isOwnerOrAdmin } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -22,6 +23,7 @@ export const TraderPaymentsView: React.FC<Props> = ({
   onSessionUpdate,
 }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
+  const isOwner = isOwnerOrAdmin(session.role);
 
   const [branches, setBranches] = useState<BranchStatus[]>([]);
   const [branchFilter, setBranchFilter] = useState<string>(selectedBranch || 'ALL');
@@ -89,12 +91,12 @@ export const TraderPaymentsView: React.FC<Props> = ({
             ? `دفع فاتورة لتاجر: ${trader}${company ? ` | ${company}` : ''}`
             : '—';
         const amt = getNum(exp, 'Amount', 'amount') || getNum(p, 'Amount', 'amount');
-        const employee = getStr(p, 'EmployeeName', 'employeeName', 'UserName', 'userName') || session.displayName || '—';
+        const employee = getStr(p, 'UserName', 'userName', 'EmployeeName', 'employeeName') || session.displayName || session.username || '—';
         const createdAt = getStr(exp, 'CreatedAt', 'createdAt') || getStr(p, 'CreatedAt', 'createdAt') || ev.createdAt;
         return { id: ev.eventId, branchCode: ev.branchCode, detail, phoneVal, amt, employee, createdAt };
       })
       .filter((r) => !q || r.detail.toLowerCase().includes(q) || r.phoneVal.toLowerCase().includes(q) || r.employee.toLowerCase().includes(q));
-  }, [events, search, session.displayName]);
+  }, [events, search, session.displayName, session.username]);
 
   const totalPaid = useMemo(() => rows.reduce((a, b) => a + b.amt, 0), [rows]);
 
@@ -119,7 +121,7 @@ export const TraderPaymentsView: React.FC<Props> = ({
     try {
       const nowIso = new Date().toISOString();
       const staff = session.displayName || session.username;
-      const desc = `دفع فاتورة لتاجر: ${cleanTrader} | ${cleanCompany}`;
+      const desc = `دفع فاتورة لتاجر: ${cleanTrader}${cleanCompany ? ` | ${cleanCompany}` : ''}`;
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),
         branchCode: formBranch,
@@ -136,6 +138,7 @@ export const TraderPaymentsView: React.FC<Props> = ({
           TraderName: cleanTrader,
           CompanyName: cleanCompany,
           Phone: cleanPhone,
+          UserName: staff,
           EmployeeName: staff,
         },
       });
@@ -161,18 +164,20 @@ export const TraderPaymentsView: React.FC<Props> = ({
             {tr(english, 'دفع فاتورة لتاجر', 'Trader Payments')}
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'تسجيل بيانات التاجر والمبلغ الذي دفعه الكاشير.', 'Record trader details and amount paid by cashier.')}
+            {isOwner
+              ? tr(english, 'تسجيل بيانات التاجر والمبلغ الذي دفعه الكاشير — ويظهر كاملاً في سجل المصروفات.', 'Record trader details and amount paid — full history preserved in Expenses Log.')
+              : tr(english, 'معاملات الشفت الحالي فقط — تختفي تلقائياً بعد تقفيل الشفت وتبقى مسجلة لدى المالك.', 'Current open-shift transactions only — cleared automatically once the shift is closed.')}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowForm((v) => !v)}
+            onClick={() => setShowForm(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            {tr(english, 'تسجيل دفعة لتاجر', 'Record trader payment')}
+            {tr(english, 'دفع فاتورة لتاجر', 'Add trader payment')}
           </button>
           <button type="button" onClick={load} disabled={loading} className="p-2.5 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--cyan)' }}>
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -208,26 +213,22 @@ export const TraderPaymentsView: React.FC<Props> = ({
         </div>
       </div>
 
-      {showForm && (
-        <form onSubmit={submit} className="rounded-2xl p-5 border glass-card-gold space-y-3.5">
-          <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'بيانات التاجر', 'Trader Details')}</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-            <select value={formBranch} onChange={(e) => setFormBranch(e.target.value)} className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
-              {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
-            </select>
-            <input required value={traderName} onChange={(e) => setTraderName(e.target.value)} placeholder={tr(english, 'اسم التاجر (إجباري)', 'Trader name (required)')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
-            <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder={tr(english, 'اسم الشركة (اختياري)', 'Company name (optional)')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={tr(english, 'رقم الهاتف (اختياري)', 'Phone (optional)')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input font-mono" />
-            <input required type="number" min="0.01" step="any" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={tr(english, 'المبلغ', 'Amount')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums" />
-          </div>
-          <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
-            {tr(english, 'حفظ دفعة التاجر', 'Save Trader Payment')}
+      {message && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>
+          <span>{message}</span>
+          <button type="button" onClick={() => setMessage(null)} className="p-1.5 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0" aria-label={tr(english, 'إغلاق', 'Dismiss')}>
+            <X className="w-3.5 h-3.5" />
           </button>
-        </form>
+        </div>
       )}
-
-      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
+      {error && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0" aria-label={tr(english, 'إغلاق', 'Dismiss')}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <div className="rounded-2xl border glass-card overflow-hidden">
         <div className="overflow-x-auto">
@@ -252,8 +253,8 @@ export const TraderPaymentsView: React.FC<Props> = ({
                     <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{r.phoneVal}</td>
                     <td className="py-3 px-4">{branchNameMap.get(r.branchCode.toUpperCase()) || r.branchCode}</td>
                     <td className="py-3 px-4 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.amt)} {tr(english, 'ج.م', 'EGP')}</td>
-                    <td className="py-3 px-4">{r.employee}</td>
-                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(r.createdAt)}</td>
+                    <td className="py-3 px-4 font-semibold">{r.employee}</td>
+                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(r.createdAt, english)}</td>
                   </tr>
                 ))
               )}
@@ -261,6 +262,41 @@ export const TraderPaymentsView: React.FC<Props> = ({
           </table>
         </div>
       </div>
+
+      {showForm && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
+          <form
+            onSubmit={submit}
+            className="w-full max-w-md rounded-3xl p-6 border mobile-modal space-y-4"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'دفع فاتورة لتاجر', 'Add Trader Payment')}</h3>
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25"
+                aria-label={tr(english, 'إغلاق', 'Close')}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <select value={formBranch} onChange={(e) => setFormBranch(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
+                {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
+              </select>
+              <input required value={traderName} onChange={(e) => setTraderName(e.target.value)} placeholder={tr(english, 'اسم التاجر (إجباري)', 'Trader name (required)')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
+              <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder={tr(english, 'اسم الشركة (اختياري)', 'Company name (optional)')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
+              <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={tr(english, 'رقم الهاتف (اختياري)', 'Phone (optional)')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input font-mono" />
+              <input required type="number" min="0.01" step="any" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={tr(english, 'المبلغ', 'Amount')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums" />
+            </div>
+            <button type="submit" disabled={submitting} className="w-full py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+              {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ دفعة التاجر', 'Save Trader Payment')}
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

@@ -3,7 +3,7 @@ import { Eye, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { formatDateTime, formatQty, getNum, getStr, parsePurchaseEvent, type ParsedPurchase } from '../utils/events';
+import { formatDateTime12, formatQty, getNum, getStr, parsePurchaseEvent, type ParsedPurchase } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { isOwnerOrAdmin } from '../utils/permissions';
 
@@ -60,7 +60,7 @@ export const PurchasesView: React.FC<Props> = ({
   const [editQtys, setEditQtys] = useState<number[]>([]);
 
   // Desktop PurchasesPage multi-line invoice builder
-  const [showForm, setShowForm] = useState(true);
+  const [showForm, setShowForm] = useState(false);
   const [formBranch, setFormBranch] = useState(selectedBranch || '');
   const [barcodeInput, setBarcodeInput] = useState('');
   const [qtyInput, setQtyInput] = useState('');
@@ -370,11 +370,11 @@ export const PurchasesView: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            onClick={() => setShowForm((v) => !v)}
+            onClick={() => setShowForm(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            {showForm ? tr(english, 'إخفاء الفاتورة الجديدة', 'Hide builder') : tr(english, 'فاتورة مشتريات جديدة', 'New purchase invoice')}
+            {tr(english, 'إضافة مشتريات', 'Add purchases')}
           </button>
           <button
             type="button"
@@ -388,15 +388,30 @@ export const PurchasesView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Desktop PurchasesPage Invoice Builder */}
+      {/* Desktop PurchasesPage Invoice Builder Overlay Modal */}
       {showForm && (
-        <div className="rounded-2xl p-5 border glass-card-gold space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'إدخال أصناف فاتورة المشتريات', 'Purchase Invoice Items')}</h3>
-            <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {tr(english, 'اضغط Enter أو "إضافة" لإدراج الصنف ثم اضغط "حفظ الفاتورة"', 'Press Enter or Add to append line, then Save Invoice')}
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
+          <div
+            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 border mobile-modal space-y-4"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b pb-3.5" style={{ borderColor: 'var(--hairline)' }}>
+              <div>
+                <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'إضافة مشتريات — فاتورة جديدة', 'Add Purchases — New Invoice')}</h3>
+                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {tr(english, 'اضغط Enter أو "إضافة صنف" لإدراج الصنف ثم اضغط "حفظ الفاتورة"', 'Press Enter or Add item to append line, then Save invoice')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                aria-label={tr(english, 'إغلاق', 'Close')}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
             <div>
@@ -487,11 +502,26 @@ export const PurchasesView: React.FC<Props> = ({
               </table>
             </div>
           )}
+          </div>
         </div>
       )}
 
-      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
+      {message && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>
+          <span>{message}</span>
+          <button type="button" onClick={() => setMessage(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* History Filters */}
       <div className="rounded-2xl p-4 border glass-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -568,7 +598,7 @@ export const PurchasesView: React.FC<Props> = ({
                     className="cursor-pointer"
                   >
                     <td className="py-3 px-4 font-bold font-mono" style={{ color: 'var(--cyan)' }}>{p.invoiceNo}</td>
-                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(p.createdAt)}</td>
+                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(p.createdAt, english)}</td>
                     <td className="py-3 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>{p.user}</td>
                     <td className="py-3 px-4">{branchNameMap.get(p.branchCode.toUpperCase()) || p.branchCode}</td>
                     <td className="py-3 px-4 tabular-nums">{p.items.length}</td>
@@ -609,11 +639,11 @@ export const PurchasesView: React.FC<Props> = ({
                   {tr(english, 'فاتورة رقم:', 'Invoice:')} <span className="font-mono">{detailPurchase.invoiceNo}</span>
                 </h3>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  {formatDateTime(detailPurchase.createdAt)} · {branchNameMap.get(detailPurchase.branchCode.toUpperCase()) || detailPurchase.branchCode} · {detailPurchase.user}
+                  {formatDateTime12(detailPurchase.createdAt, english)} · {branchNameMap.get(detailPurchase.branchCode.toUpperCase()) || detailPurchase.branchCode} · {detailPurchase.user}
                 </p>
               </div>
-              <button type="button" onClick={() => setDetailPurchase(null)} className="p-1.5 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-                <X className="w-5 h-5" />
+              <button type="button" onClick={() => setDetailPurchase(null)} className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors">
+                <X className="w-4 h-4" />
               </button>
             </div>
             <div className="rounded-xl overflow-hidden glass-inset">
@@ -650,9 +680,6 @@ export const PurchasesView: React.FC<Props> = ({
               </table>
             </div>
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" onClick={() => setDetailPurchase(null)} className="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer btn-glass">
-                {tr(english, 'إغلاق', 'Close')}
-              </button>
               <button type="button" disabled={submitting} onClick={savePurchaseQtyEdits} className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss disabled:opacity-50">
                 {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ تعديل الكميات', 'Save qty edits')}
               </button>
@@ -663,7 +690,7 @@ export const PurchasesView: React.FC<Props> = ({
 
       {/* Solid Android Quick Add New Product Modal */}
       {showAddProd && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
+        <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4" onClick={() => setShowAddProd(false)}>
           <form
             onSubmit={saveNewProduct}
             className="w-full max-w-md rounded-3xl p-6 border mobile-modal space-y-3.5"
@@ -672,7 +699,7 @@ export const PurchasesView: React.FC<Props> = ({
           >
             <div className="flex items-center justify-between border-b pb-3.5" style={{ borderColor: 'var(--hairline)' }}>
               <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'إضافة منتج', 'Add Product')}</h3>
-              <button type="button" onClick={() => setShowAddProd(false)} className="p-1.5 rounded-xl btn-glass cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+              <button type="button" onClick={() => setShowAddProd(false)} className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors">
                 <X className="w-4 h-4" />
               </button>
             </div>

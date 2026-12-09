@@ -142,6 +142,7 @@ public partial class MainWindow : Window
         ReturnsBtn.Visibility = Session.Can("Returns") ? Visibility.Visible : Visibility.Collapsed;
         ShopPurchaseBtn.Visibility = Session.Can("ShopPurchase") ? Visibility.Visible : Visibility.Collapsed;
         TraderPaymentBtn.Visibility = Session.Can("TraderPayment") ? Visibility.Visible : Visibility.Collapsed;
+        ExpensesLogBtn.Visibility = Session.Can("ExpensesLog") ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void Navigate(Button button, Page page, string title)
@@ -224,6 +225,7 @@ public partial class MainWindow : Window
     }
     void ShopPurchase_Click(object s, RoutedEventArgs e) { if (RequireFeature("ShopPurchase")) Navigate(ShopPurchaseBtn, new ShopPurchasePage(), LanguageManager.IsArabic ? "شراء منتج للمحل" : "Shop purchase"); }
     void TraderPayment_Click(object s, RoutedEventArgs e) { if (RequireFeature("TraderPayment")) Navigate(TraderPaymentBtn, new TraderPaymentPage(), LanguageManager.IsArabic ? "دفع فاتورة لتاجر" : "Trader payment"); }
+    void ExpensesLog_Click(object s, RoutedEventArgs e) { if (RequireFeature("ExpensesLog")) Navigate(ExpensesLogBtn, new ExpensesLogPage(), LanguageManager.IsArabic ? "سجل المصروفات" : "Expenses log"); }
 
     void UpdateClock()
     {
@@ -309,13 +311,13 @@ public partial class MainWindow : Window
         bool shortScreen = h <= 780;
         bool ultraShort = h < 620;
         bool narrowScreen = w < 980;
-        double footerH = ultraShort ? 36 : (shortScreen ? 40 : 50);
+        double footerH = ultraShort ? 36 : (shortScreen ? 40 : 44);
 
         FooterRow.Height = new GridLength(footerH);
-        ToolbarRow.Height = new GridLength(ultraShort ? 48 : (shortScreen ? 54 : 68));
-        TopBarRow.Height = new GridLength(ultraShort ? 38 : (shortScreen ? 42 : 46));
+        ToolbarRow.Height = new GridLength(ultraShort ? 46 : (shortScreen ? 52 : 56));
+        TopBarRow.Height = new GridLength(ultraShort ? 36 : (shortScreen ? 40 : 44));
         MainFrame.Margin = shortScreen || narrowScreen ? new Thickness(10, 8, 10, 8) : new Thickness(14, 12, 14, 14);
-        ToolbarBorder.Padding = narrowScreen ? new Thickness(10, 0, 10, 0) : new Thickness(14, 0, 14, 0);
+        ToolbarBorder.Padding = narrowScreen ? new Thickness(12, 0, 12, 0) : new Thickness(16, 0, 16, 0);
         HeaderUserName.MaxWidth = w < 860 ? 120 : 220;
         TitleBarSubtitle.Visibility = w < 780 ? Visibility.Collapsed : Visibility.Visible;
         FooterTagline.Visibility = w < 860 ? Visibility.Collapsed : Visibility.Visible;
@@ -325,11 +327,11 @@ public partial class MainWindow : Window
         {
             bool autoShow = w >= 920;
             SidebarPanel.Visibility = autoShow ? Visibility.Visible : Visibility.Collapsed;
-            SidebarColumn.Width = autoShow ? new GridLength(w < 1200 ? 202 : 236) : new GridLength(0);
+            SidebarColumn.Width = autoShow ? new GridLength(w < 1200 ? 206 : 240) : new GridLength(0);
         }
         else if (SidebarPanel.Visibility == Visibility.Visible)
         {
-            SidebarColumn.Width = new GridLength(w < 1200 ? 202 : 236);
+            SidebarColumn.Width = new GridLength(w < 1200 ? 206 : 240);
         }
 
         MainFooter.Visibility = Visibility.Visible;
@@ -435,6 +437,7 @@ public partial class MainWindow : Window
         if (MainFrame.Content is DashboardPage dashboard) dashboard.ApplyLanguage();
         if (MainFrame.Content is StockPage stock) stock.ApplyLanguage();
         if (MainFrame.Content is SalesPage sales) sales.ApplyLanguage();
+        if (MainFrame.Content is ExpensesLogPage expLog) expLog.ApplyLanguage();
         // Re-apply shell text after page-specific refreshes and keep navigation on the left.
         ApplyLanguage();
         UpdateClock();
@@ -482,6 +485,7 @@ public partial class MainWindow : Window
         SetNavText(TransfersBtn, ar ? "التحويلات" : "Transfers");
         SetNavText(ShopPurchaseBtn, ar ? "شراء منتج للمحل" : "Shop purchase");
         SetNavText(TraderPaymentBtn, ar ? "دفع فاتورة لتاجر" : "Trader payment");
+        SetNavText(ExpensesLogBtn, ar ? "سجل المصروفات" : "Expenses log");
         SetNavText(BranchesBtn, ar ? "الفروع" : "Branches");
         SetNavText(ReportsBtn, ar ? "التقارير" : "Reports");
         SetNavText(UsersBtn, ar ? "المستخدمون والصلاحيات" : "Users & Permissions");
@@ -514,6 +518,7 @@ public partial class MainWindow : Window
             if (MainFrame.Content is PosPage pos) pos.ApplyLanguage();
             if (MainFrame.Content is StockPage stockPage) stockPage.ApplyLanguage();
             if (MainFrame.Content is SalesPage salesPage) salesPage.ApplyLanguage();
+            if (MainFrame.Content is ExpensesLogPage expLogPage) expLogPage.ApplyLanguage();
             // Page-specific text is authoritative; translate any remaining static elements after it.
             LanguageManager.ApplyToTree(pageRoot);
             PlaceholderService.RefreshAll(pageRoot);
@@ -526,6 +531,7 @@ public partial class MainWindow : Window
                 : activeButton == TransfersBtn ? (ar ? "التحويلات" : "Transfers")
                 : activeButton == ShopPurchaseBtn ? (ar ? "شراء منتج للمحل" : "Shop purchase")
                 : activeButton == TraderPaymentBtn ? (ar ? "دفع فاتورة لتاجر" : "Trader payment")
+                : activeButton == ExpensesLogBtn ? (ar ? "سجل المصروفات" : "Expenses log")
                 : activeButton == BranchesBtn ? (ar ? "الفروع" : "Branches")
                 : activeButton == ReportsBtn ? (ar ? "التقارير" : "Reports")
                 : activeButton == UsersBtn ? (ar ? "المستخدمون والصلاحيات" : "Users & Permissions")

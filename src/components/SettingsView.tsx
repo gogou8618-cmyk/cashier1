@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, FileUp, FolderOpen, Moon, RefreshCw, RotateCcw, Sun, Wifi, WifiOff } from 'lucide-react';
+import { CheckCircle2, FileUp, FolderOpen, Moon, RefreshCw, RotateCcw, Sun, Wifi, WifiOff, X } from 'lucide-react';
 import { createClient, logout } from '../api';
 import { tr } from '../i18n';
 import type { SessionData, StatusResponse, SyncLogEntry } from '../types';
-import { formatDateTime, formatDateTime12 } from '../utils/events';
+import { formatDateTime12 } from '../utils/events';
 import { canAccessSettings } from '../utils/permissions';
 import { connectSerialCashDrawer, isWebSerialSupported, openCashDrawerAfterSale } from '../utils/posHardware';
 import { DesktopIcon } from './DesktopIcon';
@@ -224,8 +224,9 @@ export const SettingsView: React.FC<Props> = ({
 
         {/* Quick Pairing Box */}
         <div className="rounded-2xl p-5 border glass-card space-y-3">
-          <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>
-            ⚡ {tr(english, 'ربط سريع من فرع آخر', 'Quick Branch Pairing')}
+          <h3 className="text-sm font-extrabold flex items-center gap-1.5" style={{ color: 'var(--gold)' }}>
+            <DesktopIcon name="cloud" size={16} />
+            <span>{tr(english, 'ربط سريع من فرع آخر', 'Quick Branch Pairing')}</span>
           </h3>
           <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
             {tr(english, 'الصق كود الربط (CGPAIR1:...) المنسوخ من صفحة الفروع واضغط ربط تلقائي.', 'Paste a CGPAIR1: pairing code from the Branches page and tap Auto-link.')}
@@ -420,8 +421,22 @@ export const SettingsView: React.FC<Props> = ({
         </div>
       </div>
 
-      {statusText && <div className="p-3.5 rounded-2xl border text-xs font-bold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{statusText}</div>}
-      {error && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
+      {statusText && (
+        <div className="p-3.5 rounded-2xl border text-xs font-bold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>
+          <span>{statusText}</span>
+          <button type="button" onClick={() => setStatusText(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-lg cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Sync Log & Errors Table */}
       <div className="rounded-2xl border glass-card overflow-hidden">
@@ -450,7 +465,7 @@ export const SettingsView: React.FC<Props> = ({
                   const isErr = entry.result !== 'ok';
                   return (
                     <tr key={entry.id}>
-                      <td className="py-2.5 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(entry.ts)}</td>
+                      <td className="py-2.5 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(entry.ts, english)}</td>
                       <td className="py-2.5 px-4 font-mono">{entry.branch_code || '—'}</td>
                       <td className="py-2.5 px-4">{entry.direction} {entry.entity_type ? `· ${entry.entity_type}` : ''}</td>
                       <td className="py-2.5 px-4 font-bold" style={{ color: isErr ? 'var(--status-error)' : 'var(--status-online)' }}>
@@ -486,9 +501,14 @@ export const SettingsView: React.FC<Props> = ({
       {resetReceiptConfirm && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setResetReceiptConfirm(false)}>
           <div className="w-full max-w-sm rounded-3xl p-6 border mobile-modal space-y-4" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>
-              {tr(english, 'استعادة الإعدادات الافتراضية', 'Reset Receipt Defaults')}
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>
+                {tr(english, 'استعادة الإعدادات الافتراضية', 'Reset Receipt Defaults')}
+              </h3>
+              <button type="button" onClick={() => setResetReceiptConfirm(false)} className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 transition-colors">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <p className="text-xs leading-relaxed">
               {tr(english, 'هل تريد إرجاع إعدادات الفاتورة والطابعة إلى الوضع الافتراضي؟', 'Reset receipt and printer settings to defaults?')}
             </p>

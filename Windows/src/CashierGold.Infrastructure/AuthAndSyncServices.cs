@@ -25,6 +25,7 @@ public static class Session
         "Transfers" => IsManager,
         "ShopPurchase" => IsLoggedIn,
         "TraderPayment" => IsLoggedIn,
+        "ExpensesLog" => IsOwner,
         "Branches" => IsOwner,
         "Sales" => IsManager,
         "Reports" => IsManager,

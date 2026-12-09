@@ -1659,7 +1659,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
 
   const openShiftReport = (r: ShiftRow, idx: number) => {
     const prev = shifts.slice(idx + 1).find((x) => x.userName === r.userName);
-    const prevActualCash = prev ? Math.max(0, prev.cashSales - prev.traderPayments - prev.shopPurchases) : 0;
+    const prevActualCash = prev ? Math.max(0, (prev.cashSales + prev.cardSales) - prev.traderPayments - prev.shopPurchases) : 0;
     setActiveReport({ row: r, prevActualCash });
   };
 
@@ -1717,7 +1717,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
       {/* Exact تقرير الشفت modal matching SalesPage.xaml.cs lines 35-72 */}
       {activeReport && (() => {
         const r = activeReport.row;
-        const actualCash = Math.max(0, r.cashSales - r.traderPayments - r.shopPurchases);
+        const actualCash = Math.max(0, (r.cashSales + r.cardSales) - r.traderPayments - r.shopPurchases);
         const prevCash = activeReport.prevActualCash;
         const change = prevCash === 0 ? (actualCash > 0 ? 100 : 0) : ((actualCash - prevCash) / prevCash) * 100;
         const up = change >= 0;
@@ -1737,21 +1737,24 @@ export const DesktopSalesShiftsPanel: React.FC<{
                     {r.startedText} — {r.closedText}
                   </div>
                 </div>
-                <button type="button" onClick={() => setActiveReport(null)} className="cursor-pointer opacity-75 hover:opacity-100 cg-no-print">
-                  <X className="w-4 h-4" />
+                <button type="button" onClick={() => setActiveReport(null)} className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer cg-no-print" aria-label={tr(english, 'إغلاق', 'Close')}>
+                  ✕
                 </button>
               </div>
 
               <div className="space-y-2 text-xs">
                 {[
-                  { label: tr(english, 'إجمالي البيع النقدي', 'Total cash sales'), val: r.cashSales, strong: false },
-                  { label: tr(english, 'إجمالي البيع بالبطاقة', 'Total card sales'), val: r.cardSales, strong: false },
-                  { label: tr(english, 'دفع فاتورة لتاجر', 'Trader payments'), val: r.traderPayments, strong: false },
-                  { label: tr(english, 'شراء منتج للمحل', 'Shop purchases'), val: r.shopPurchases, strong: false },
-                  { label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual cash net of expenses'), val: actualCash, strong: true },
+                  { icon: 'pay_cash', label: tr(english, 'إجمالي البيع النقدي', 'Total cash sales'), val: r.cashSales, strong: false },
+                  { icon: 'pay_card', label: tr(english, 'إجمالي البيع بالبطاقة', 'Total card sales'), val: r.cardSales, strong: false },
+                  { icon: 'trader_bill', label: tr(english, 'دفع فاتورة لتاجر', 'Trader payments'), val: r.traderPayments, strong: false },
+                  { icon: 'shop_cost', label: tr(english, 'شراء منتج للمحل', 'Shop purchases'), val: r.shopPurchases, strong: false },
+                  { icon: 'shift_net', label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual cash net of expenses'), val: actualCash, strong: true },
                 ].map((m) => (
                   <div key={m.label} className="rounded-xl px-4 py-3 flex items-center justify-between glass-inset">
-                    <span className="font-semibold">{m.label}</span>
+                    <span className="inline-flex items-center gap-2 font-semibold">
+                      <DesktopIcon name={m.icon} size={18} />
+                      <span>{m.label}</span>
+                    </span>
                     <span className="text-base font-extrabold tabular-nums" style={{ color: m.strong ? 'var(--gold)' : undefined }}>
                       {money(m.val)} {tr(english, 'ج.م', 'EGP')}
                     </span>
@@ -1803,7 +1806,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
 };
 
 // =========================================================================
-// 3. WINDOWS RETURNS PAGE (ReturnsPage.xaml & .cs exact parity)
+// 3. WINDOWS RETURNS PAGE (ReturnsPage.xaml + سجل المرتجعات scoped by role/shift)
 // =========================================================================
 interface ReturnSaleRow {
   eventId: string;
@@ -1812,6 +1815,49 @@ interface ReturnSaleRow {
   total: number;
   paymentLabel: string;
   items: Array<{ barcode: string; name: string; soldQty: number; returnedQty: number; unitPrice: number }>;
+}
+
+interface ReturnLogRow {
+  id: string;
+  returnNo: string;
+  originalInvoiceNo: string;
+  userName: string;
+  branchCode: string;
+  total: number;
+  createdAt: string;
+  dateText: string;
+  items: Array<{ barcode: string; name: string; qty: number; unitPrice: number }>;
+}
+
+function getActiveShiftStartForReturn(
+  events: MobileEvent[],
+  latestStatus?: string,
+  latestStartedAt?: string,
+  targetUser?: string
+): number | null {
+  const userLow = (targetUser || '').trim().toLowerCase();
+  const shiftEvs = events
+    .filter((ev) => ev.entityType === 'Shift')
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  for (const ev of shiftEvs) {
+    const p = ev.payload as Record<string, unknown>;
+    const sh = (p.Shift ?? p.shift ?? p) as Record<string, unknown>;
+    const evUser = getStr(sh, 'UserName', 'userName', 'CashierName', 'cashierName', 'EmployeeName', 'employeeName').trim().toLowerCase();
+    if (userLow && evUser && evUser !== userLow) continue;
+    const action = getStr(sh, 'Action', 'action', 'Status', 'status', 'State', 'state').trim().toLowerCase();
+    const isClosed = action.includes('close') || action.includes('end') || action.includes('closed') || Boolean(getStr(sh, 'EndedAt', 'endedAt', 'ClosedAt', 'closedAt'));
+    if (isClosed) return null;
+    if (action.includes('open') || action.includes('start') || ev.operation.toLowerCase() === 'start') {
+      const t = new Date(getStr(sh, 'StartedAt', 'startedAt') || ev.createdAt).getTime();
+      return Number.isFinite(t) ? t : Date.now();
+    }
+  }
+  if (latestStatus === 'Open' && latestStartedAt) {
+    const t = new Date(latestStartedAt).getTime();
+    return Number.isFinite(t) ? t : null;
+  }
+  return null;
 }
 
 export const DesktopReturnsPanel: React.FC<{
@@ -1823,11 +1869,25 @@ export const DesktopReturnsPanel: React.FC<{
 }> = ({ session, english, darkTheme, selectedBranch, onSessionUpdate }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
   const [sales, setSales] = useState<ReturnSaleRow[]>([]);
+  const [returnLogs, setReturnLogs] = useState<ReturnLogRow[]>([]);
+  const [activeTab, setActiveTab] = useState<'create' | 'log'>('create');
   const [search, setSearch] = useState('');
   const [selectedSale, setSelectedSale] = useState<ReturnSaleRow | null>(null);
   const [returnQtys, setReturnQtys] = useState<Record<string, string>>({});
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  // Log filters (Owner gets user selector + date/time filters across all history)
+  const [logSearch, setLogSearch] = useState('');
+  const [logUserFilter, setLogUserFilter] = useState('ALL');
+  const [logFromDate, setLogFromDate] = useState('');
+  const [logFromTime, setLogFromTime] = useState('');
+  const [logToDate, setLogToDate] = useState('');
+  const [logToTime, setLogToTime] = useState('');
+  const [selectedLog, setSelectedLog] = useState<ReturnLogRow | null>(null);
+
+  const isOwner = isOwnerOrAdmin(session.role);
+  void darkTheme;
 
   const loadSales = useCallback(
     async (filterText = '') => {
@@ -1835,21 +1895,81 @@ export const DesktopReturnsPanel: React.FC<{
         const st = await client.status();
         const real = filterRealBranches(st.branches);
         const branch = selectedBranch || real[0]?.code || 'MAIN';
-        const ops = await fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 1000 });
+        const [ops, summary] = await Promise.all([
+          fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 1200 }),
+          client.mobileSummary(branch).catch(() => null),
+        ]);
 
         const returnedByInvoice = new Map<string, Map<string, number>>();
+        const meUser = (session.username || '').trim().toLowerCase();
+        const meDisplay = (session.displayName || '').trim().toLowerCase();
+        const openStart = getActiveShiftStartForReturn(
+          ops.events,
+          summary?.latestShift?.status,
+          summary?.latestShift?.startedAt,
+          isOwner ? undefined : session.displayName || session.username
+        );
+
+        const logs: ReturnLogRow[] = [];
+
         for (const ev of ops.events) {
           if (ev.entityType !== 'Return') continue;
-          const invRef = getStr(ev.payload, 'OriginalInvoiceNo', 'originalInvoiceNo', 'InvoiceNo', 'invoiceNo').trim();
-          if (!invRef) continue;
-          if (!returnedByInvoice.has(invRef)) returnedByInvoice.set(invRef, new Map());
-          const inner = returnedByInvoice.get(invRef)!;
-          for (const it of extractItems(ev.payload)) {
-            const bc = it.barcode.trim();
-            if (!bc) continue;
-            inner.set(bc, Math.round(((inner.get(bc) ?? 0) + Math.abs(it.quantity) + Number.EPSILON) * 1000) / 1000);
+          const p = ev.payload as Record<string, unknown>;
+          const rObj = (p.Return ?? p.return ?? p) as Record<string, unknown>;
+          const invRef = getStr(rObj, 'OriginalInvoiceNo', 'originalInvoiceNo', 'InvoiceNo', 'invoiceNo').trim();
+          const retItems = extractItems(ev.payload);
+
+          if (invRef) {
+            if (!returnedByInvoice.has(invRef)) returnedByInvoice.set(invRef, new Map());
+            const inner = returnedByInvoice.get(invRef)!;
+            for (const it of retItems) {
+              const bc = it.barcode.trim();
+              if (!bc) continue;
+              inner.set(bc, Math.round(((inner.get(bc) ?? 0) + Math.abs(it.quantity) + Number.EPSILON) * 1000) / 1000);
+            }
           }
+
+          const evUser =
+            getStr(p, 'UserName', 'userName', 'EmployeeName', 'employeeName', 'CashierName', 'cashierName', 'CreatedBy', 'createdBy') ||
+            getStr(rObj, 'UserName', 'userName', 'EmployeeName', 'employeeName', 'CashierName', 'cashierName') ||
+            tr(english, 'غير محدد', 'Unknown');
+
+          const evUserLow = evUser.trim().toLowerCase();
+          const created = ev.createdAt || getStr(rObj, 'CreatedAt', 'createdAt');
+          const evMs = new Date(created).getTime();
+
+          // Role + shift scoping for Returns Log:
+          // Owner sees all chronological returns; Cashier/Manager sees only their own open-shift returns
+          if (!isOwner) {
+            if (openStart === null) continue;
+            if (Number.isFinite(evMs) && evMs < openStart) continue;
+            if (evUserLow && evUserLow !== meUser && evUserLow !== meDisplay) continue;
+          }
+
+          const totalVal =
+            Math.abs(getNum(rObj, 'Total', 'total', 'RefundTotal', 'refundTotal')) ||
+            retItems.reduce((acc, it) => acc + Math.abs(it.quantity) * it.unitPrice, 0);
+
+          logs.push({
+            id: ev.eventId,
+            returnNo: getStr(rObj, 'ReturnNo', 'returnNo') || `RET-${ev.eventId.slice(0, 6)}`,
+            originalInvoiceNo: invRef || '—',
+            userName: evUser,
+            branchCode: ev.branchCode || branch,
+            total: totalVal,
+            createdAt: created,
+            dateText: formatDateTime12(created, english),
+            items: retItems.map((it) => ({
+              barcode: it.barcode,
+              name: it.name,
+              qty: Math.abs(it.quantity),
+              unitPrice: it.unitPrice,
+            })),
+          });
         }
+
+        logs.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setReturnLogs(logs);
 
         const q = filterText.trim().toLowerCase();
         const rows: ReturnSaleRow[] = [];
@@ -1892,7 +2012,7 @@ export const DesktopReturnsPanel: React.FC<{
         // ignore
       }
     },
-    [client, english, selectedBranch]
+    [client, english, isOwner, selectedBranch, session.displayName, session.username]
   );
 
   useEffect(() => {
@@ -1937,6 +2057,7 @@ export const DesktopReturnsPanel: React.FC<{
     try {
       const reqId = crypto.randomUUID();
       const targetBranch = selectedBranch || 'MAIN';
+      const userLabel = session.displayName || session.username;
       let retNo = '';
       try {
         const res = await client.createMobileReturn({
@@ -1961,6 +2082,8 @@ export const DesktopReturnsPanel: React.FC<{
             InvoiceNo: selectedSale.invoiceNo,
             OriginalInvoiceNo: selectedSale.invoiceNo,
             ReturnNo: retNo,
+            UserName: userLabel,
+            EmployeeName: userLabel,
             Total: tot,
             CreatedAt: new Date().toISOString(),
             Items: picked.map((p) => ({
@@ -1983,144 +2106,305 @@ export const DesktopReturnsPanel: React.FC<{
     }
   };
 
+  const logUserOptions = useMemo(() => {
+    const s = new Set<string>();
+    returnLogs.forEach((r) => {
+      if (r.userName) s.add(r.userName);
+    });
+    return [...s];
+  }, [returnLogs]);
+
+  const filteredLogs = useMemo(() => {
+    const q = logSearch.trim().toLowerCase();
+    return returnLogs.filter((r) => {
+      if (isOwner && logUserFilter !== 'ALL' && r.userName !== logUserFilter) return false;
+      if (q && !r.returnNo.toLowerCase().includes(q) && !r.originalInvoiceNo.toLowerCase().includes(q) && !r.userName.toLowerCase().includes(q)) return false;
+      if (isOwner) {
+        const ms = new Date(r.createdAt).getTime();
+        if (logFromDate) {
+          const bound = new Date(`${logFromDate}T${logFromTime || '00:00'}:00`).getTime();
+          if (Number.isFinite(bound) && ms < bound) return false;
+        }
+        if (logToDate) {
+          const bound = new Date(`${logToDate}T${logToTime || '23:59'}:59`).getTime();
+          if (Number.isFinite(bound) && ms > bound) return false;
+        }
+      }
+      return true;
+    });
+  }, [isOwner, logFromDate, logFromTime, logSearch, logToDate, logToTime, logUserFilter, returnLogs]);
+
   const cardBorder = 'var(--border)';
   const mutedColor = 'var(--text-muted)';
 
   return (
     <div className="p-4 space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold">{tr(english, 'المرتجعات', 'Returns')}</h1>
-        <p className="text-xs mt-1" style={{ color: mutedColor }}>
-          {tr(english, 'إرجاع جزئي أو كلي لأصناف فاتورة بيع، متاح لكل الحسابات', 'Partial or full return of sale items')}
-        </p>
-      </div>
-
-      <div className="rounded-2xl border p-4 space-y-3 glass-card">
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={tr(english, 'ابحث برقم الفاتورة...', 'Search by invoice number...')}
-            className="w-72 h-10 rounded-xl px-3 text-xs outline-none glass-input"
-          />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold">{tr(english, 'المرتجعات', 'Returns')}</h1>
+          <p className="text-xs mt-1" style={{ color: mutedColor }}>
+            {tr(english, 'إرجاع جزئي أو كلي لأصناف فاتورة بيع مع سجل المرتجعات.', 'Partial or full return of sale items with returns log.')}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => loadSales(search)}
-            className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+            onClick={() => setActiveTab('create')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer ${activeTab === 'create' ? 'btn-gold-gloss' : 'btn-glass'}`}
           >
-            <Search className="w-3.5 h-3.5" />
-            <span>{tr(english, 'بحث', 'Search')}</span>
+            {tr(english, 'تنفيذ مرتجع', 'Process return')}
           </button>
           <button
             type="button"
-            onClick={() => {
-              setSearch('');
-              loadSales('');
-            }}
-            className="px-4 h-10 rounded-xl text-xs font-bold cursor-pointer btn-glass"
+            onClick={() => setActiveTab('log')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer ${activeTab === 'log' ? 'btn-gold-gloss' : 'btn-glass'}`}
           >
-            {tr(english, 'عرض الكل', 'Show all')}
+            {tr(english, `سجل المرتجعات (${returnLogs.length})`, `Returns log (${returnLogs.length})`)}
           </button>
         </div>
+      </div>
 
-        <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
-          <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
-            <span className="col-span-4">{tr(english, 'رقم الفاتورة', 'Invoice no.')}</span>
-            <span className="col-span-4">{tr(english, 'التاريخ', 'Date')}</span>
-            <span className="col-span-2">{tr(english, 'الإجمالي', 'Total')}</span>
-            <span className="col-span-2 text-end">{tr(english, 'طريقة الدفع', 'Payment')}</span>
-          </div>
-          <div className="divide-y max-h-52 overflow-y-auto" style={{ borderColor: cardBorder }}>
-            {sales.map((r) => (
+      {activeTab === 'create' ? (
+        <>
+          <div className="rounded-2xl border p-4 space-y-3 glass-card">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={tr(english, 'ابحث برقم الفاتورة...', 'Search by invoice number...')}
+                className="w-72 h-10 rounded-xl px-3 text-xs outline-none glass-input"
+              />
               <button
-                key={r.eventId}
                 type="button"
-                onClick={() => selectSale(r)}
-                className="w-full grid grid-cols-12 px-3 py-2 text-xs text-start cursor-pointer hover:bg-[var(--row-hover)]"
-                style={selectedSale?.eventId === r.eventId ? { backgroundColor: 'color-mix(in srgb, var(--gold) 15%, transparent)' } : undefined}
+                onClick={() => loadSales(search)}
+                className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
               >
-                <span className="col-span-4 font-mono font-semibold">{r.invoiceNo}</span>
-                <span className="col-span-4" style={{ color: mutedColor }}>{r.dateText}</span>
-                <span className="col-span-2 font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.total)}</span>
-                <span className="col-span-2 text-end">{r.paymentLabel}</span>
+                <Search className="w-3.5 h-3.5" />
+                <span>{tr(english, 'بحث', 'Search')}</span>
               </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {selectedSale && selectedSale.items.some((it) => it.soldQty - it.returnedQty > 0) && (
-        <div className="rounded-2xl border p-4 space-y-3 glass-card-gold">
-          <div className="text-base font-bold">{tr(english, `فاتورة ${selectedSale.invoiceNo}`, `Invoice ${selectedSale.invoiceNo}`)}</div>
-          <div className="text-xs" style={{ color: mutedColor }}>
-            {tr(english, 'حدد كمية المرتجع لكل صنف (صفر يعني لا يوجد مرتجع لهذا الصنف)', 'Set return quantity per item (0 = no return)')}
-          </div>
-
-          <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
-            <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
-              <span className="col-span-4">{tr(english, 'الصنف', 'Item')}</span>
-              <span className="col-span-2 text-center">{tr(english, 'الكمية المباعة', 'Sold qty')}</span>
-              <span className="col-span-2 text-center">{tr(english, 'مرتجع سابقًا', 'Prev returned')}</span>
-              <span className="col-span-2 text-center">{tr(english, 'المتاح للإرجاع', 'Remaining')}</span>
-              <span className="col-span-2 text-end">{tr(english, 'كمية المرتجع الآن', 'Return now')}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  loadSales('');
+                }}
+                className="px-4 h-10 rounded-xl text-xs font-bold cursor-pointer btn-glass"
+              >
+                {tr(english, 'عرض الكل', 'Show all')}
+              </button>
             </div>
-            <div className="divide-y max-h-56 overflow-y-auto" style={{ borderColor: cardBorder }}>
-              {selectedSale.items
-                .filter((it) => it.soldQty - it.returnedQty > 0)
-                .map((it) => {
-                  const rem = it.soldQty - it.returnedQty;
-                  return (
-                    <div key={it.barcode} className="grid grid-cols-12 px-3 py-2 text-xs items-center">
-                      <span className="col-span-4 font-bold truncate">{it.name}</span>
-                      <span className="col-span-2 text-center tabular-nums">{it.soldQty}</span>
-                      <span className="col-span-2 text-center tabular-nums" style={{ color: mutedColor }}>{it.returnedQty}</span>
-                      <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: 'var(--status-online)' }}>{rem}</span>
-                      <div className="col-span-2 text-end">
-                        <input
-                          type="number"
-                          min="0"
-                          max={rem}
-                          step="any"
-                          value={returnQtys[it.barcode] ?? '0'}
-                          onChange={(e) => setReturnQtys((prev) => ({ ...prev, [it.barcode]: e.target.value }))}
-                          className="w-24 h-8 rounded-lg px-2 text-center text-xs font-bold outline-none glass-input"
-                        />
-                      </div>
+
+            <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
+              <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
+                <span className="col-span-4">{tr(english, 'رقم الفاتورة', 'Invoice no.')}</span>
+                <span className="col-span-4">{tr(english, 'التاريخ', 'Date')}</span>
+                <span className="col-span-2">{tr(english, 'الإجمالي', 'Total')}</span>
+                <span className="col-span-2 text-end">{tr(english, 'طريقة الدفع', 'Payment')}</span>
+              </div>
+              <div className="divide-y max-h-52 overflow-y-auto" style={{ borderColor: cardBorder }}>
+                {sales.map((r) => (
+                  <button
+                    key={r.eventId}
+                    type="button"
+                    onClick={() => selectSale(r)}
+                    className="w-full grid grid-cols-12 px-3 py-2 text-xs text-start cursor-pointer hover:bg-[var(--row-hover)]"
+                    style={selectedSale?.eventId === r.eventId ? { backgroundColor: 'color-mix(in srgb, var(--gold) 15%, transparent)' } : undefined}
+                  >
+                    <span className="col-span-4 font-mono font-semibold">{r.invoiceNo}</span>
+                    <span className="col-span-4" style={{ color: mutedColor }}>{r.dateText}</span>
+                    <span className="col-span-2 font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.total)}</span>
+                    <span className="col-span-2 text-end">{r.paymentLabel}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {selectedSale && selectedSale.items.some((it) => it.soldQty - it.returnedQty > 0) && (
+            <div className="rounded-2xl border p-4 space-y-3 glass-card-gold">
+              <div className="flex items-center justify-between">
+                <div className="text-base font-bold">{tr(english, `فاتورة ${selectedSale.invoiceNo}`, `Invoice ${selectedSale.invoiceNo}`)}</div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSale(null);
+                    setStatusMsg('');
+                  }}
+                  className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer"
+                  aria-label={tr(english, 'إغلاق', 'Close')}
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="text-xs" style={{ color: mutedColor }}>
+                {tr(english, 'حدد كمية المرتجع لكل صنف (صفر يعني لا يوجد مرتجع لهذا الصنف)', 'Set return quantity per item (0 = no return)')}
+              </div>
+
+              <div className="rounded-xl border overflow-hidden" style={{ borderColor: cardBorder }}>
+                <div className="grid grid-cols-12 px-3 py-2 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
+                  <span className="col-span-4">{tr(english, 'الصنف', 'Item')}</span>
+                  <span className="col-span-2 text-center">{tr(english, 'الكمية المباعة', 'Sold qty')}</span>
+                  <span className="col-span-2 text-center">{tr(english, 'مرتجع سابقًا', 'Prev returned')}</span>
+                  <span className="col-span-2 text-center">{tr(english, 'المتاح للإرجاع', 'Remaining')}</span>
+                  <span className="col-span-2 text-end">{tr(english, 'كمية المرتجع الآن', 'Return now')}</span>
+                </div>
+                <div className="divide-y max-h-56 overflow-y-auto" style={{ borderColor: cardBorder }}>
+                  {selectedSale.items
+                    .filter((it) => it.soldQty - it.returnedQty > 0)
+                    .map((it) => {
+                      const rem = it.soldQty - it.returnedQty;
+                      return (
+                        <div key={it.barcode} className="grid grid-cols-12 px-3 py-2 text-xs items-center">
+                          <span className="col-span-4 font-bold truncate">{it.name}</span>
+                          <span className="col-span-2 text-center tabular-nums">{it.soldQty}</span>
+                          <span className="col-span-2 text-center tabular-nums" style={{ color: mutedColor }}>{it.returnedQty}</span>
+                          <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: 'var(--status-online)' }}>{rem}</span>
+                          <div className="col-span-2 text-end">
+                            <input
+                              type="number"
+                              min="0"
+                              max={rem}
+                              step="any"
+                              value={returnQtys[it.barcode] ?? '0'}
+                              onChange={(e) => setReturnQtys((prev) => ({ ...prev, [it.barcode]: e.target.value }))}
+                              className="w-24 h-8 rounded-lg px-2 text-center text-xs font-bold outline-none glass-input"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmOpen(true)}
+                  className="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
+                >
+                  {tr(english, 'تنفيذ المرتجع', 'Execute return')}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="space-y-3">
+          <div className="rounded-2xl border p-4 glass-card space-y-2.5" style={{ borderColor: cardBorder }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold" style={{ color: mutedColor }}>
+                {isOwner
+                  ? tr(english, 'سجل المرتجعات الكامل — يعرض جميع المرتجعات بالترتيب مع التصفية حسب المستخدم أو التاريخ والوقت.', 'Full chronological returns log with single-user & date/time filters.')
+                  : tr(english, 'سجل مرتجعاتك في الشفت المفتوح حالياً — يختفي بمجرد تقفيل الشفت.', 'Your returns during current open shift — cleared automatically on shift close.')}
+              </div>
+            </div>
+
+            <div className={`grid grid-cols-1 ${isOwner ? 'md:grid-cols-6' : 'md:grid-cols-2'} gap-2 text-xs`}>
+              <input
+                type="text"
+                value={logSearch}
+                onChange={(e) => setLogSearch(e.target.value)}
+                placeholder={tr(english, 'بحث برقم المرتجع أو الفاتورة...', 'Search return or invoice no...')}
+                className="h-9 rounded-xl px-3 outline-none glass-input"
+              />
+              {isOwner && (
+                <>
+                  <select value={logUserFilter} onChange={(e) => setLogUserFilter(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input">
+                    <option value="ALL">{tr(english, 'كل المستخدمين (بالترتيب)', 'All users (chronological)')}</option>
+                    {logUserOptions.map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
+                  </select>
+                  <input type="date" value={logFromDate} onChange={(e) => setLogFromDate(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input" title={tr(english, 'من تاريخ', 'From date')} />
+                  <input type="time" value={logFromTime} onChange={(e) => setLogFromTime(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input" title={tr(english, 'من وقت', 'From time')} />
+                  <input type="date" value={logToDate} onChange={(e) => setLogToDate(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input" title={tr(english, 'إلى تاريخ', 'To date')} />
+                  <input type="time" value={logToTime} onChange={(e) => setLogToTime(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input" title={tr(english, 'إلى وقت', 'To time')} />
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
+            <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
+              <span className="col-span-2">{tr(english, 'رقم المرتجع', 'Return no.')}</span>
+              <span className="col-span-2">{tr(english, 'الفاتورة الأصلية', 'Original invoice')}</span>
+              <span className="col-span-2">{tr(english, 'المستخدم', 'User')}</span>
+              <span className="col-span-2 text-center">{tr(english, 'الإجمالي', 'Refund')}</span>
+              <span className="col-span-3">{tr(english, 'التاريخ والوقت', 'Date & Time')}</span>
+              <span className="col-span-1 text-end">{tr(english, 'التفاصيل', 'View')}</span>
+            </div>
+            <div className="divide-y divide-slate-400/15 max-h-[440px] overflow-y-auto">
+              {filteredLogs.length === 0 ? (
+                <div className="py-10 text-center text-xs" style={{ color: mutedColor }}>
+                  {isOwner
+                    ? tr(english, 'لا توجد مرتجعات مطابقة.', 'No matching return records.')
+                    : tr(english, 'لا توجد مرتجعات لك في الشفت الحالي.', 'No returns for your account in current open shift.')}
+                </div>
+              ) : (
+                filteredLogs.map((r) => (
+                  <div key={r.id} className="grid grid-cols-12 px-4 py-2.5 text-xs items-center gap-1">
+                    <span className="col-span-2 font-mono font-semibold truncate">{r.returnNo}</span>
+                    <span className="col-span-2 font-mono truncate">{r.originalInvoiceNo}</span>
+                    <span className="col-span-2 font-semibold truncate">{r.userName}</span>
+                    <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.total)}</span>
+                    <span className="col-span-3 text-[11px]" style={{ color: mutedColor }}>{r.dateText}</span>
+                    <div className="col-span-1 text-end">
+                      <button type="button" onClick={() => setSelectedLog(r)} className="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer btn-glass">
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                  );
-                })}
+                  </div>
+                ))
+              )}
             </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setConfirmOpen(true)}
-              className="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
-            >
-              {tr(english, 'تنفيذ المرتجع', 'Execute return')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedSale(null);
-                setStatusMsg('');
-              }}
-              className="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass"
-            >
-              {tr(english, 'إلغاء', 'Cancel')}
-            </button>
           </div>
         </div>
       )}
 
-      {statusMsg && <div className="text-xs font-bold" style={{ color: 'var(--cyan)' }}>{statusMsg}</div>}
+      {statusMsg && (
+        <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-bold glass-inset" style={{ color: 'var(--cyan)' }}>
+          <span>{statusMsg}</span>
+          <button type="button" onClick={() => setStatusMsg('')} className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer" aria-label={tr(english, 'إغلاق', 'Close')}>✕</button>
+        </div>
+      )}
+
+      {selectedLog && (
+        <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setSelectedLog(null)}>
+          <div className="w-full max-w-lg rounded-2xl border p-5 space-y-3 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold" style={{ color: 'var(--gold)' }}>
+                {tr(english, `تفاصيل المرتجع ${selectedLog.returnNo}`, `Return details ${selectedLog.returnNo}`)}
+              </h3>
+              <button type="button" onClick={() => setSelectedLog(null)} className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer" aria-label={tr(english, 'إغلاق', 'Close')}>
+                ✕
+              </button>
+            </div>
+            <div className="text-xs space-y-1" style={{ color: mutedColor }}>
+              <div>{tr(english, `الفاتورة الأصلية: ${selectedLog.originalInvoiceNo}`, `Original Invoice: ${selectedLog.originalInvoiceNo}`)}</div>
+              <div>{tr(english, `بواسطة: ${selectedLog.userName} · ${selectedLog.dateText}`, `By: ${selectedLog.userName} · ${selectedLog.dateText}`)}</div>
+            </div>
+            <div className="divide-y divide-slate-400/15 max-h-60 overflow-y-auto rounded-xl border p-2 glass-inset" style={{ borderColor: cardBorder }}>
+              {selectedLog.items.map((it, idx) => (
+                <div key={`${it.barcode}-${idx}`} className="py-2 flex items-center justify-between text-xs">
+                  <span className="font-semibold truncate">{it.name} × {it.qty}</span>
+                  <span className="font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(it.qty * it.unitPrice)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmOpen && (
         <div className="fixed inset-0 z-50 bg-black/38 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setConfirmOpen(false)}>
           <div className="w-full max-w-md rounded-2xl border p-5 space-y-4 glass-modal" style={{ borderColor: 'color-mix(in srgb, var(--gold) 65%, var(--border))' }} onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-base font-bold" style={{ color: 'var(--gold)' }}>Cashier Gold</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold" style={{ color: 'var(--gold)' }}>Cashier Gold</h3>
+              <button type="button" onClick={() => setConfirmOpen(false)} className="w-7 h-7 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer" aria-label={tr(english, 'إغلاق', 'Close')}>
+                ✕
+              </button>
+            </div>
             <p className="text-sm">
               {tr(english, 'هل تريد تنفيذ هذا المرتجع؟ سيتم إعادة الكمية للمخزون وخصم المبلغ من شيفت اليوم.', 'Confirm return? Stock will be restored and deducted from shift.')}
             </p>

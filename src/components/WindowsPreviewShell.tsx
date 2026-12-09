@@ -41,6 +41,7 @@ import { canAccessBackup, canAccessRoute, getDefaultRoute } from '../utils/permi
 import { DesktopIcon } from './DesktopIcon';
 import { DesktopPosPanel, DesktopReturnsPanel, DesktopSalesShiftsPanel } from './windows/WindowsPosAndSales';
 import {
+  DesktopExpensesLogPanel,
   DesktopPurchasesPanel,
   DesktopShopPurchasePanel,
   DesktopStockPanel,
@@ -61,7 +62,7 @@ interface WindowsNavItem {
   icon: string;
 }
 
-// Exact 14-item navigation order from MainWindow.xaml
+// Navigation order with Expenses Log directly under Trader Payment and unique icon keys
 const WINDOWS_NAV: WindowsNavItem[] = [
   { route: 'dashboard', arabic: 'الرئيسية', english: 'Dashboard', icon: 'home' },
   { route: 'pos', arabic: 'الكاشير', english: 'Cashier', icon: 'pos' },
@@ -69,8 +70,9 @@ const WINDOWS_NAV: WindowsNavItem[] = [
   { route: 'stock', arabic: 'المخزن', english: 'Inventory', icon: 'stock' },
   { route: 'purchases', arabic: 'المشتريات', english: 'Purchases', icon: 'purchases' },
   { route: 'transfers', arabic: 'التحويلات', english: 'Transfers', icon: 'transfers' },
-  { route: 'shop_purchases', arabic: 'شراء منتج للمحل', english: 'Shop purchase', icon: 'tag' },
-  { route: 'trader_payments', arabic: 'دفع فاتورة لتاجر', english: 'Trader payment', icon: 'cash' },
+  { route: 'shop_purchases', arabic: 'شراء منتج للمحل', english: 'Shop purchase', icon: 'shop_purchases' },
+  { route: 'trader_payments', arabic: 'دفع فاتورة لتاجر', english: 'Trader payment', icon: 'trader_payments' },
+  { route: 'expenses_log', arabic: 'سجل المصروفات', english: 'Expenses Log', icon: 'expenses_log' },
   { route: 'sales', arabic: 'المبيعات', english: 'Sales', icon: 'chart' },
   { route: 'analytics', arabic: 'التقارير', english: 'Reports', icon: 'report' },
   { route: 'branches', arabic: 'الفروع', english: 'Branches', icon: 'store' },
@@ -364,7 +366,7 @@ const DesktopDashboardPanel: React.FC<{
           style={{ background: 'linear-gradient(135deg, #167CF2 0%, #0E4DA4 100%)', borderColor: '#43B7FF' }}
         >
           <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0" style={{ backgroundColor: '#1489F4', border: '1px solid #72D1FF' }}>
-            <DesktopIcon name="pos" size={28} />
+            <DesktopIcon name="kpi_sales" size={28} />
           </div>
           <div className="min-w-0">
             <div className="text-xs font-semibold opacity-95">{tr(english, 'إجمالي مبيعات اليوم', "Today's Sales")}</div>
@@ -378,7 +380,7 @@ const DesktopDashboardPanel: React.FC<{
           style={{ background: 'linear-gradient(135deg, #10B981 0%, #067A54 100%)', borderColor: '#43E0AA' }}
         >
           <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0" style={{ backgroundColor: '#10B97A', border: '1px solid #75F3C6' }}>
-            <DesktopIcon name="purchases" size={28} />
+            <DesktopIcon name="kpi_pur" size={28} />
           </div>
           <div className="min-w-0">
             <div className="text-xs font-semibold opacity-95">{tr(english, 'إجمالي مشتريات اليوم', "Today's Purchases")}</div>
@@ -392,7 +394,7 @@ const DesktopDashboardPanel: React.FC<{
           style={{ background: 'linear-gradient(135deg, #F59E0B 0%, #B45309 100%)', borderColor: '#FFD35A' }}
         >
           <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0" style={{ backgroundColor: '#F2A411', border: '1px solid #FFE79B' }}>
-            <DesktopIcon name="cash" size={28} />
+            <DesktopIcon name="kpi_exp" size={28} />
           </div>
           <div className="min-w-0">
             <div className="text-xs font-semibold opacity-95">{tr(english, 'إجمالي مصروفات اليوم', "Today's Expenses")}</div>
@@ -406,7 +408,7 @@ const DesktopDashboardPanel: React.FC<{
           style={{ background: 'linear-gradient(135deg, #9333EA 0%, #581C87 100%)', borderColor: '#D08BFF' }}
         >
           <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0" style={{ backgroundColor: '#8C43E9', border: '1px solid #E5B7FF' }}>
-            <DesktopIcon name="chart" size={28} />
+            <DesktopIcon name="kpi_net" size={28} />
           </div>
           <div className="min-w-0">
             <div className="text-xs font-semibold opacity-95">{tr(english, 'صافي اليوم', "Today's Net")}</div>
@@ -420,7 +422,7 @@ const DesktopDashboardPanel: React.FC<{
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
         <div className="lg:col-span-7 rounded-2xl border p-3.5 flex items-center gap-3 glass-card-gold">
           <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 glass-inset">
-            <DesktopIcon name="clock" size={24} />
+            <DesktopIcon name="shift_timer" size={24} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-sm font-bold truncate">{shiftLabel}</div>
@@ -441,7 +443,7 @@ const DesktopDashboardPanel: React.FC<{
         <div className="lg:col-span-5 rounded-2xl border p-3.5 flex items-center justify-between gap-3 glass-card">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 glass-inset">
-              <DesktopIcon name="store" size={24} />
+              <DesktopIcon name="branch_hub" size={24} />
             </div>
             <div className="min-w-0">
               <div className="text-sm font-bold truncate">
@@ -478,7 +480,7 @@ const DesktopDashboardPanel: React.FC<{
         <div className="lg:col-span-5 rounded-2xl border p-4 flex flex-col justify-between glass-card">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
-              <DesktopIcon name="chart" size={22} />
+              <DesktopIcon name="analytics_wave" size={22} />
               <h3 className="text-base font-bold">{tr(english, 'نظرة عامة على المبيعات', 'Sales Overview')}</h3>
             </div>
             <select
@@ -517,7 +519,7 @@ const DesktopDashboardPanel: React.FC<{
         {/* Top Products (30 days) */}
         <div className="lg:col-span-3 rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2 mb-3">
-            <span className="text-lg">👑</span>
+            <DesktopIcon name="trophy" size={22} />
             <h3 className="text-sm font-bold">{tr(english, 'أفضل المنتجات (آخر 30 يوم)', 'Top Products (30 days)')}</h3>
           </div>
           <div className="rounded-lg px-2.5 py-1.5 text-xs font-bold grid grid-cols-12 glass-inset">
@@ -544,7 +546,7 @@ const DesktopDashboardPanel: React.FC<{
         <div className="lg:col-span-4 rounded-2xl border p-4 glass-card">
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
-              <DesktopIcon name="clock" size={22} />
+              <DesktopIcon name="receipt_list" size={22} />
               <h3 className="text-base font-bold">{tr(english, 'أحدث المبيعات', 'Recent Sales')}</h3>
             </div>
             <select
@@ -588,7 +590,7 @@ const DesktopDashboardPanel: React.FC<{
           className="h-14 rounded-2xl border font-extrabold text-sm text-white flex items-center justify-center gap-2.5 cursor-pointer hover:brightness-110"
           style={{ background: 'linear-gradient(180deg, #2794FF 0%, #1556D6 100%)', borderColor: '#69B8FF' }}
         >
-          <DesktopIcon name="pos" size={24} />
+          <DesktopIcon name="btn_sale" size={24} />
           <span>{tr(english, 'إضافة مبيعات', 'Add Sale')}</span>
         </button>
         <button
@@ -597,7 +599,7 @@ const DesktopDashboardPanel: React.FC<{
           className="h-14 rounded-2xl border font-extrabold text-sm text-white flex items-center justify-center gap-2.5 cursor-pointer hover:brightness-110"
           style={{ background: 'linear-gradient(180deg, #16C784 0%, #0C8357 100%)', borderColor: '#5AF0B8' }}
         >
-          <DesktopIcon name="purchases" size={24} />
+          <DesktopIcon name="btn_pur" size={24} />
           <span>{tr(english, 'إضافة مشتريات', 'Add Purchase')}</span>
         </button>
         <button
@@ -606,7 +608,7 @@ const DesktopDashboardPanel: React.FC<{
           className="h-14 rounded-2xl border font-extrabold text-sm text-white flex items-center justify-center gap-2.5 cursor-pointer hover:brightness-110"
           style={{ background: 'linear-gradient(180deg, #FFAC26 0%, #D47800 100%)', borderColor: '#FFD673' }}
         >
-          <DesktopIcon name="cash" size={24} />
+          <DesktopIcon name="btn_exp" size={24} />
           <span>{tr(english, 'إضافة مصروف', 'Add Expense')}</span>
         </button>
         <button
@@ -615,7 +617,7 @@ const DesktopDashboardPanel: React.FC<{
           className="h-14 rounded-2xl border font-extrabold text-sm text-white flex items-center justify-center gap-2.5 cursor-pointer hover:brightness-110"
           style={{ background: 'linear-gradient(180deg, #A355F7 0%, #6D28D9 100%)', borderColor: '#D6ACFF' }}
         >
-          <DesktopIcon name="chart" size={24} />
+          <DesktopIcon name="btn_rep" size={24} />
           <span>{tr(english, 'التقارير', 'Reports')}</span>
         </button>
       </div>
@@ -633,7 +635,7 @@ const DesktopDashboardPanel: React.FC<{
               onClick={() => onNavigate('pos')}
               className="rounded-xl px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass hover:border-[var(--gold)]"
             >
-              <DesktopIcon name="pos" size={18} />
+              <DesktopIcon name="qa_sale" size={18} />
               <span>{tr(english, 'فاتورة جديدة', 'New invoice')}</span>
             </button>
             <button
@@ -641,7 +643,7 @@ const DesktopDashboardPanel: React.FC<{
               onClick={() => onNavigate('purchases')}
               className="rounded-xl px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass hover:border-[var(--gold)]"
             >
-              <DesktopIcon name="purchases" size={18} />
+              <DesktopIcon name="qa_pur" size={18} />
               <span>{tr(english, 'إضافة مشتريات', 'Add purchase')}</span>
             </button>
             <button
@@ -649,7 +651,7 @@ const DesktopDashboardPanel: React.FC<{
               onClick={() => onNavigate('stock', { addProduct: true })}
               className="rounded-xl px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass hover:border-[var(--gold)]"
             >
-              <DesktopIcon name="stock" size={18} />
+              <DesktopIcon name="qa_prod" size={18} />
               <span>{tr(english, 'إضافة منتج', 'Add product')}</span>
             </button>
             <button
@@ -657,7 +659,7 @@ const DesktopDashboardPanel: React.FC<{
               onClick={() => onNavigate('analytics')}
               className="rounded-xl px-3 py-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass hover:border-[var(--gold)]"
             >
-              <DesktopIcon name="chart" size={18} />
+              <DesktopIcon name="qa_rep" size={18} />
               <span>{tr(english, 'عرض التقارير', 'View reports')}</span>
             </button>
           </div>
@@ -665,7 +667,7 @@ const DesktopDashboardPanel: React.FC<{
 
         <div className="lg:col-span-4 rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2.5 mb-3">
-            <DesktopIcon name="report" size={22} />
+            <DesktopIcon name="act_feed" size={22} />
             <h3 className="text-base font-bold">{tr(english, 'آخر النشاط', 'Recent Activities')}</h3>
           </div>
           <div className="divide-y" style={{ borderColor: cardBorder }}>
@@ -684,7 +686,7 @@ const DesktopDashboardPanel: React.FC<{
 
         <div className="lg:col-span-4 rounded-2xl border p-4 glass-card">
           <div className="flex items-center gap-2.5 mb-3">
-            <DesktopIcon name="stock" size={22} />
+            <DesktopIcon name="inv_donut" size={22} />
             <h3 className="text-base font-bold">{tr(english, 'حالة المخزون', 'Inventory Status')}</h3>
           </div>
           <div className="flex items-center justify-center gap-5">
@@ -2087,6 +2089,15 @@ export const WindowsPreviewShell: React.FC<Props> = ({
             )}
             {activeRoute === 'trader_payments' && (
               <DesktopTraderPaymentPanel
+                session={session}
+                english={english}
+                darkTheme={darkTheme}
+                selectedBranch={selectedBranch}
+                onSessionUpdate={onSessionUpdate}
+              />
+            )}
+            {activeRoute === 'expenses_log' && (
+              <DesktopExpensesLogPanel
                 session={session}
                 english={english}
                 darkTheme={darkTheme}

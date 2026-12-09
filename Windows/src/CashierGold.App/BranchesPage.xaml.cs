@@ -113,7 +113,14 @@ public partial class BranchesPage : Page
         LastOkText.Text = string.IsNullOrWhiteSpace(s.LastSuccessfulSync) ? T("آخر اتصال/مزامنة ناجحة: لم يحدث بعد") : T("آخر اتصال/مزامنة ناجحة: ") + s.LastSuccessfulSync;
         var canConfigure = Session.IsAdmin;
         SaveBtn.IsEnabled = canConfigure;
+        SaveBtn.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
         AddBranchBtn.IsEnabled = AdminCanAddBranch;
+        AddBranchBtn.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
+        TestBtn.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
+        SyncNowBtn.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
+        RetryFailedBtn.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
+        BranchActionsCol.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
+        PriceDecisionCol.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
         UpdateBranchAccessNote();
         foreach (var c in new Control[] { ServerUrlBox, KeyBox, KeyPlain, TimeoutCombo, RetryCombo, IntervalCombo, AutoCheck, StartupCheck, CloseCheck, NotifyCheck }) c.IsEnabled = canConfigure;
     }
@@ -157,7 +164,7 @@ public partial class BranchesPage : Page
     void UpdateBranchAccessNote()
     {
         if (AdminCanAddBranch) BranchNote.Text = "";
-        else if (!Session.IsAdmin) BranchNote.Text = T("إضافة الفروع متاحة لحساب مدير النظام فقط.");
+        else if (!Session.IsAdmin) BranchNote.Text = T("للعرض فقط — التحكم الكامل في الفروع وإعداداتها متاح لحساب مدير النظام (gold) فقط.");
         else if (!_online) BranchNote.Text = T("لإضافة فرع، اتصل بالخادم أولًا بمفتاح الإدارة المركزي.");
         else BranchNote.Text = T("مفتاح الإدارة الحالي لا يملك صلاحية إنشاء الفروع.");
     }
@@ -186,20 +193,26 @@ public partial class BranchesPage : Page
             var (ok, msg, role) = await CentralClient.TestAsync(cfg);
             _role = role; _online = ok;
             SaveBtn.IsEnabled = Session.IsAdmin;
+            SaveBtn.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
             AddBranchBtn.IsEnabled = AdminCanAddBranch;
+            AddBranchBtn.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+            BranchActionsCol.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+            PriceDecisionCol.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
             UpdateBranchAccessNote();
             SetBadge(ok, ok ? "متصل" : "غير متصل");
             ConnMessage.Text = T(msg);
             if (ok) { var st = AppSettingsStore.Load(); st.LastSuccessfulSync = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"); AppSettingsStore.Save(st); LastOkText.Text = T("آخر اتصال/مزامنة ناجحة: ") + st.LastSuccessfulSync; }
             _status = null; PriceGrid.ItemsSource = null; PriceNote.Text = "";
-            if (ok && role == "owner")
+            if (ok && (role == "owner" || role == "admin"))
             {
                 var r = await CentralClient.SendAsync(HttpMethod.Get, "/api/admin/status", null, cfg);
                 if (r.status == 200) _status = JsonDocument.Parse(r.body).RootElement.Clone();
                 var p = await CentralClient.SendAsync(HttpMethod.Get, "/api/admin/prices?status=pending", null, cfg);
                 if (p.status == 200) LoadPrices(JsonDocument.Parse(p.body).RootElement);
             }
-            else PriceNote.Text = T(Session.IsAdmin ? "عرض واعتماد الأسعار يحتاج الاتصال بمفتاح مدير النظام." : "اعتماد الأسعار لمدير النظام (Admin) فقط.");
+            else PriceNote.Text = T(Session.IsAdmin ? "عرض واعتماد الأسعار يحتاج الاتصال بمفتاح مدير النظام." : "عرض فقط — اعتماد الأسعار لمدير النظام (gold) فقط.");
+            if (!Session.IsAdmin && string.IsNullOrWhiteSpace(PriceNote.Text))
+                PriceNote.Text = T("عرض فقط — اعتماد أو رفض الأسعار متاح لحساب مدير النظام (gold) فقط.");
             LoadLocalBranches(); RenderService(); LoadPendingAndLog();
         }
         catch (Exception ex) { ConnMessage.Text = ex.Message; }
@@ -208,6 +221,7 @@ public partial class BranchesPage : Page
 
     async void SyncNow_Click(object s, RoutedEventArgs e)
     {
+        if (!Session.IsAdmin) { LanguageManager.Box(T("التحكم في الفروع والمزامنة متاح لحساب مدير النظام (gold) فقط.")); return; }
         SyncNowBtn.IsEnabled = false; SyncResultText.Text = T("جارٍ المزامنة...");
         try
         {
@@ -256,7 +270,7 @@ public partial class BranchesPage : Page
                 row.LastSync = s.LastSuccessfulSync;
                 row.Data = $"{T("منتظر للإرسال")}: {SyncPending.Total()}";
                 row.Led = _online ? LedGreen : (string.IsNullOrWhiteSpace(s.ServerUrl) ? LedGray : LedRed);
-                row.CanSync = !string.IsNullOrWhiteSpace(s.ServerUrl);
+                row.CanSync = Session.IsAdmin && !string.IsNullOrWhiteSpace(s.ServerUrl);
                 row.SyncTip = T("مزامنة هذا الجهاز الآن");
             }
             else { row.CanSync = false; row.SyncTip = T("مزامنة هذا الفرع تتم من جهازه؛ هنا تظهر حالته وآخر مزامنة له."); }
@@ -276,6 +290,7 @@ public partial class BranchesPage : Page
 
     async void RowSync_Click(object s, RoutedEventArgs e)
     {
+        if (!Session.IsAdmin) { LanguageManager.Box(T("التحكم في الفروع متاح لحساب مدير النظام (gold) فقط.")); return; }
         if (s is Button b) b.IsEnabled = false;
         try { var r = await new SyncService().SyncAsync(); BranchNote.Text = T(r.message) + "  " + DateTime.Now.ToString("HH:mm:ss"); LoadSettingsToUiTimeOnly(); LoadLocalBranches(); LoadPendingAndLog(); }
         catch (Exception ex) { BranchNote.Text = ex.Message; }
@@ -523,6 +538,7 @@ public partial class BranchesPage : Page
     void RefreshLog_Click(object s, RoutedEventArgs e) => LoadPendingAndLog();
     async void RetryFailed_Click(object s, RoutedEventArgs e)
     {
+        if (!Session.IsAdmin) { LanguageManager.Box(T("التحكم في الفروع متاح لحساب مدير النظام (gold) فقط.")); return; }
         try { var r = await new SyncService().SyncAsync(); SyncResultText.Text = T(r.message) + "  " + DateTime.Now.ToString("HH:mm:ss"); }
         catch (Exception ex) { SyncResultText.Text = ex.Message; }
         LoadSettingsToUiTimeOnly(); LoadPendingAndLog(); LoadLocalBranches();

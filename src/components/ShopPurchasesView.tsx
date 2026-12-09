@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, Search } from 'lucide-react';
+import { Plus, RefreshCw, Search, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { asRec, formatDateTime, getNum, getStr, money } from '../utils/events';
+import { asRec, formatDateTime12, getNum, getStr, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
+import { isOwnerOrAdmin } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -22,6 +23,7 @@ export const ShopPurchasesView: React.FC<Props> = ({
   onSessionUpdate,
 }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
+  const isOwner = isOwnerOrAdmin(session.role);
 
   const [branches, setBranches] = useState<BranchStatus[]>([]);
   const [branchFilter, setBranchFilter] = useState<string>(selectedBranch || 'ALL');
@@ -83,12 +85,12 @@ export const ShopPurchasesView: React.FC<Props> = ({
           '—';
         const displayDesc = rawDesc.startsWith('شراء منتج للمحل:') ? rawDesc : `شراء منتج للمحل: ${rawDesc}`;
         const total = getNum(exp, 'Amount', 'amount') || getNum(p, 'Total', 'total', 'Amount', 'amount');
-        const employee = getStr(p, 'EmployeeName', 'employeeName', 'UserName', 'userName') || session.displayName || '—';
+        const employee = getStr(p, 'UserName', 'userName', 'EmployeeName', 'employeeName') || session.displayName || session.username || '—';
         const createdAt = getStr(exp, 'CreatedAt', 'createdAt') || getStr(p, 'CreatedAt', 'createdAt') || ev.createdAt;
         return { id: ev.eventId, branchCode: ev.branchCode, description: displayDesc, amount: total, employee, createdAt };
       })
       .filter((r) => !q || r.description.toLowerCase().includes(q) || r.employee.toLowerCase().includes(q));
-  }, [events, search, session.displayName]);
+  }, [events, search, session.displayName, session.username]);
 
   const totalAmount = useMemo(() => rows.reduce((a, b) => a + b.amount, 0), [rows]);
 
@@ -124,6 +126,7 @@ export const ShopPurchasesView: React.FC<Props> = ({
           },
           BranchCode: formBranch,
           Category: 'ShopPurchase',
+          UserName: staff,
           EmployeeName: staff,
         },
       });
@@ -147,18 +150,20 @@ export const ShopPurchasesView: React.FC<Props> = ({
             {tr(english, 'شراء منتج للمحل', 'Shop Purchases')}
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            {tr(english, 'مصروف دفعه الكاشير لشراء منتج أو احتياج خارجي للمحل، ويظهر عند تقفيل الشفت.', 'Expense paid by cashier for shop needs; deducted at shift closing.')}
+            {isOwner
+              ? tr(english, 'مصروف دفعه الكاشير لشراء منتج أو احتياج للمحل، ويُحفظ كاملاً في سجل المصروفات.', 'Shop expense paid by staff; stored in full in Expenses Log.')
+              : tr(english, 'معاملات الشفت الحالي فقط — تختفي تلقائياً بعد تقفيل الشفت وتبقى مسجلة لدى المالك.', 'Current open-shift transactions only — cleared automatically once the shift is closed.')}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowForm((v) => !v)}
+            onClick={() => setShowForm(true)}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            {tr(english, 'تسجيل شراء للمحل', 'Add shop purchase')}
+            {tr(english, 'شراء منتج للمحل', 'Add shop purchase')}
           </button>
           <button type="button" onClick={load} disabled={loading} className="p-2.5 rounded-xl cursor-pointer btn-glass" style={{ color: 'var(--cyan)' }}>
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -194,24 +199,22 @@ export const ShopPurchasesView: React.FC<Props> = ({
         </div>
       </div>
 
-      {showForm && (
-        <form onSubmit={submit} className="rounded-2xl p-5 border glass-card-gold space-y-3.5">
-          <h3 className="text-sm font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'بيانات المصروف', 'Expense Details')}</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <select value={formBranch} onChange={(e) => setFormBranch(e.target.value)} className="rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
-              {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
-            </select>
-            <input required value={description} onChange={(e) => setDescription(e.target.value)} placeholder={tr(english, 'وصف الشراء', 'Purchase description')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
-            <input required type="number" min="0.01" step="any" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={tr(english, 'المبلغ', 'Amount')} className="rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums" />
-          </div>
-          <button type="submit" disabled={submitting} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
-            {tr(english, 'حفظ عملية شراء المنتج للمحل', 'Save Shop Purchase')}
+      {message && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>
+          <span>{message}</span>
+          <button type="button" onClick={() => setMessage(null)} className="p-1.5 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0" aria-label={tr(english, 'إغلاق', 'Dismiss')}>
+            <X className="w-3.5 h-3.5" />
           </button>
-        </form>
+        </div>
       )}
-
-      {message && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-online) 50%, transparent)', color: 'var(--status-online)' }}>{message}</div>}
-      {error && <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>{error}</div>}
+      {error && (
+        <div className="p-3.5 rounded-2xl border text-xs font-semibold glass-card flex items-center justify-between gap-2" style={{ borderColor: 'color-mix(in srgb, var(--status-error) 50%, transparent)', color: 'var(--status-error)' }}>
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="p-1.5 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25 shrink-0" aria-label={tr(english, 'إغلاق', 'Dismiss')}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <div className="rounded-2xl border glass-card overflow-hidden">
         <div className="overflow-x-auto">
@@ -234,8 +237,8 @@ export const ShopPurchasesView: React.FC<Props> = ({
                     <td className="py-3 px-4 font-bold" style={{ color: 'var(--text-primary)' }}>{r.description}</td>
                     <td className="py-3 px-4">{branchNameMap.get(r.branchCode.toUpperCase()) || r.branchCode}</td>
                     <td className="py-3 px-4 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.amount)} {tr(english, 'ج.م', 'EGP')}</td>
-                    <td className="py-3 px-4">{r.employee}</td>
-                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime(r.createdAt)}</td>
+                    <td className="py-3 px-4 font-semibold">{r.employee}</td>
+                    <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(r.createdAt, english)}</td>
                   </tr>
                 ))
               )}
@@ -243,6 +246,41 @@ export const ShopPurchasesView: React.FC<Props> = ({
           </table>
         </div>
       </div>
+
+      {/* Dedicated Overlay Modal */}
+      {showForm && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
+          <form
+            onSubmit={submit}
+            className="w-full max-w-md rounded-3xl p-6 border mobile-modal space-y-4"
+            style={{ borderColor: 'color-mix(in srgb, var(--gold) 50%, var(--border))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--hairline)' }}>
+              <h3 className="text-base font-extrabold" style={{ color: 'var(--gold)' }}>{tr(english, 'شراء منتج للمحل', 'Add Shop Purchase')}</h3>
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="p-2 rounded-xl cursor-pointer border bg-rose-500/15 border-rose-500/45 text-rose-500 hover:bg-rose-500/25"
+                aria-label={tr(english, 'إغلاق', 'Close')}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <select value={formBranch} onChange={(e) => setFormBranch(e.target.value)} className="w-full rounded-xl px-3.5 py-2.5 text-xs font-semibold outline-none glass-input">
+                {branches.map((b) => <option key={b.code} value={b.code}>{b.name || b.code}</option>)}
+              </select>
+              <input required value={description} onChange={(e) => setDescription(e.target.value)} placeholder={tr(english, 'وصف الشراء', 'Purchase description')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input" />
+              <input required type="number" min="0.01" step="any" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={tr(english, 'المبلغ', 'Amount')} className="w-full rounded-xl px-3.5 py-2.5 text-xs outline-none glass-input tabular-nums" />
+            </div>
+            <button type="submit" disabled={submitting} className="w-full py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+              {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ عملية شراء المنتج للمحل', 'Save Shop Purchase')}
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 };
+

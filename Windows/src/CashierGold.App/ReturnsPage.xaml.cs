@@ -34,7 +34,57 @@ public partial class ReturnsPage : Page
             : (LanguageManager.IsArabic ? "بطاقة" : "Card");
     }
 
-    public ReturnsPage() { InitializeComponent(); Load_Click(this, new RoutedEventArgs()); }
+    public sealed class ReturnLogRow
+    {
+        public string InvoiceNo { get; init; } = "";
+        public string OriginalInvoiceNo { get; init; } = "-";
+        public string UserLabel { get; init; } = "";
+        public decimal Total { get; init; }
+        public string PaymentLabel { get; init; } = "";
+        public string DateText { get; init; } = "";
+    }
+
+    private sealed class UserFilterItem
+    {
+        public int? UserId { get; init; }
+        public string Label { get; init; } = "";
+        public override string ToString() => Label;
+    }
+
+    private bool initializingFilters = true;
+
+    public ReturnsPage()
+    {
+        InitializeComponent();
+        SetupReturnFilters();
+        Load_Click(this, new RoutedEventArgs());
+    }
+
+    void SetupReturnFilters()
+    {
+        initializingFilters = true;
+        bool isOwner = Session.IsOwner;
+        bool ar = LanguageManager.IsArabic;
+        ReturnsOwnerFilterBar.Visibility = isOwner ? Visibility.Visible : Visibility.Collapsed;
+        ReturnsLogSubtitle.Text = isOwner
+            ? (ar ? "سجل كامل بكل المرتجعات مرتبًا حسب الوقت، مع الفلترة حسب المستخدم أو التاريخ والوقت." : "Full returns log ordered chronologically, with filters by user or date/time.")
+            : (ar ? "يعرض مرتجعاتك المسجلة خلال الشفت المفتوح فقط ويختفي تلقائيًا عند تقفيل الشفت." : "Shows only your returns from the currently open shift and clears when the shift closes.");
+
+        if (isOwner)
+        {
+            using var db = new AppDbContext();
+            var branchId = Session.CurrentUser?.BranchId ?? 1;
+            var list = new List<UserFilterItem> { new() { UserId = null, Label = ar ? "كل المستخدمين" : "All users" } };
+            foreach (var u in db.Users.Where(u => u.BranchId == null || u.BranchId == branchId).OrderBy(u => u.UserName).ToList())
+            {
+                var label = string.IsNullOrWhiteSpace(u.DisplayName) ? u.UserName : $"{u.DisplayName} ({u.UserName})";
+                list.Add(new UserFilterItem { UserId = u.Id, Label = label });
+            }
+            ReturnUserFilter.ItemsSource = list;
+            ReturnUserFilter.SelectedIndex = 0;
+        }
+        initializingFilters = false;
+    }
 
     void Load_Click(object s, RoutedEventArgs e)
     {
@@ -42,6 +92,7 @@ public partial class ReturnsPage : Page
         SalesGrid.ItemsSource = db.Sales.Where(x => !x.IsReturn).OrderByDescending(x => x.CreatedAt).Take(200).ToList()
             .Select(x => new ReturnSaleRow { Entity = x }).ToList();
         HideLines();
+        LoadReturnsLog();
     }
 
     void Search_Click(object s, RoutedEventArgs e)
@@ -51,6 +102,94 @@ public partial class ReturnsPage : Page
         SalesGrid.ItemsSource = db.Sales.Where(x => !x.IsReturn && (string.IsNullOrEmpty(q) || x.InvoiceNo.Contains(q))).OrderByDescending(x => x.CreatedAt).Take(200).ToList()
             .Select(x => new ReturnSaleRow { Entity = x }).ToList();
         HideLines();
+    }
+
+    void ReturnFilter_Changed(object s, RoutedEventArgs e) { if (!initializingFilters) LoadReturnsLog(); }
+    void ReturnFilter_Changed(object s, SelectionChangedEventArgs e) { if (!initializingFilters) LoadReturnsLog(); }
+    void ApplyReturnFilter_Click(object s, RoutedEventArgs e) => LoadReturnsLog();
+    void ClearReturnFilter_Click(object s, RoutedEventArgs e)
+    {
+        initializingFilters = true;
+        if (ReturnUserFilter.Items.Count > 0) ReturnUserFilter.SelectedIndex = 0;
+        ReturnFromDate.SelectedDate = null;
+        ReturnToDate.SelectedDate = null;
+        ReturnFromTime.Clear();
+        ReturnToTime.Clear();
+        initializingFilters = false;
+        LoadReturnsLog();
+    }
+
+    static bool TryParseHm(string? raw, out TimeSpan ts)
+    {
+        ts = TimeSpan.Zero;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        return TimeSpan.TryParseExact(raw.Trim(), new[] { @"hh\:mm", @"h\:mm", @"HH\:mm", @"H\:mm" }, System.Globalization.CultureInfo.InvariantCulture, out ts)
+            || TimeSpan.TryParse(raw.Trim(), out ts);
+    }
+
+    void LoadReturnsLog()
+    {
+        bool ar = LanguageManager.IsArabic;
+        bool isOwner = Session.IsOwner;
+        int branchId = Session.CurrentUser?.BranchId ?? 1;
+        int userId = Session.CurrentUser?.Id ?? 0;
+
+        using var db = new AppDbContext();
+        var usersMap = db.Users.ToDictionary(u => u.Id, u => string.IsNullOrWhiteSpace(u.DisplayName) ? u.UserName : u.DisplayName);
+
+        IQueryable<Sale> query = db.Sales.Where(x => x.IsReturn && x.BranchId == branchId);
+        if (!isOwner)
+        {
+            var openShift = ShiftService.OpenShift(db, branchId, userId);
+            if (openShift == null)
+            {
+                ReturnsLogGrid.ItemsSource = Array.Empty<ReturnLogRow>();
+                ReturnsLogEmptyNote.Text = ar ? "الشفت مغلق حاليًا — لا توجد مرتجعات معروضة للشفت المفتوح." : "Shift is currently closed — no open-shift returns to display.";
+                ReturnsLogEmptyNote.Visibility = Visibility.Visible;
+                return;
+            }
+            query = query.Where(x => x.UserId == userId && x.CreatedAt >= openShift.StartedAt);
+        }
+        else
+        {
+            if (ReturnUserFilter.SelectedItem is UserFilterItem ufi && ufi.UserId.HasValue)
+                query = query.Where(x => x.UserId == ufi.UserId.Value);
+
+            if (ReturnFromDate.SelectedDate.HasValue)
+            {
+                var start = ReturnFromDate.SelectedDate.Value.Date;
+                if (TryParseHm(ReturnFromTime.Text, out var fts)) start = start.Add(fts);
+                query = query.Where(x => x.CreatedAt >= start);
+            }
+            if (ReturnToDate.SelectedDate.HasValue)
+            {
+                var end = ReturnToDate.SelectedDate.Value.Date;
+                end = TryParseHm(ReturnToTime.Text, out var tts) ? end.Add(tts).AddSeconds(59) : end.AddDays(1).AddTicks(-1);
+                query = query.Where(x => x.CreatedAt <= end);
+            }
+        }
+
+        var list = query.OrderByDescending(x => x.CreatedAt).Take(500).ToList();
+        var origIds = list.Where(x => x.OriginalSaleId.HasValue).Select(x => x.OriginalSaleId!.Value).Distinct().ToList();
+        var origMap = origIds.Count == 0
+            ? new Dictionary<long, string>()
+            : db.Sales.Where(x => origIds.Contains(x.Id)).ToDictionary(x => x.Id, x => x.InvoiceNo);
+
+        var rows = list.Select(x => new ReturnLogRow
+        {
+            InvoiceNo = x.InvoiceNo,
+            OriginalInvoiceNo = x.OriginalSaleId.HasValue && origMap.TryGetValue(x.OriginalSaleId.Value, out var oNo) ? oNo : "-",
+            UserLabel = usersMap.GetValueOrDefault(x.UserId, ar ? "غير معروف" : "Unknown"),
+            Total = x.Total,
+            PaymentLabel = x.PaymentMethod == "Cash" ? (ar ? "نقدي" : "Cash") : (ar ? "بطاقة" : "Card"),
+            DateText = Fmt.DateTime12(x.CreatedAt)
+        }).ToList();
+
+        ReturnsLogGrid.ItemsSource = rows;
+        ReturnsLogEmptyNote.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ReturnsLogEmptyNote.Text = rows.Count == 0
+            ? (ar ? "لا توجد عمليات مرتجع مطابقة." : "No matching return transactions.")
+            : "";
     }
 
     void HideLines() { LinesCard.Visibility = Visibility.Collapsed; selectedSaleId = null; Status.Text = ""; }

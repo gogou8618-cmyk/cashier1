@@ -89,22 +89,43 @@ public static class PosHardwareService
         return null;
     }
 
+    private static bool IsVirtualPrinterName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return true;
+        return name.Contains("Microsoft Print to PDF", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Microsoft XPS", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("OneNote", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Fax", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static PrintQueue? ResolvePrintQueue(string? preferredName)
     {
         try
         {
             var server = new LocalPrintServer();
+            var queues = server.GetPrintQueues(new[] { EnumeratedPrintQueueTypes.Local, EnumeratedPrintQueueTypes.Connections }).ToList();
             if (!string.IsNullOrWhiteSpace(preferredName))
             {
                 var target = preferredName.Trim();
-                foreach (var queue in server.GetPrintQueues(new[] { EnumeratedPrintQueueTypes.Local, EnumeratedPrintQueueTypes.Connections }))
+                foreach (var queue in queues)
                 {
                     if (string.Equals(queue.FullName, target, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(queue.Name, target, StringComparison.OrdinalIgnoreCase))
                         return queue;
                 }
             }
-            return server.DefaultPrintQueue;
+
+            try
+            {
+                if (server.DefaultPrintQueue != null && !IsVirtualPrinterName(server.DefaultPrintQueue.FullName))
+                    return server.DefaultPrintQueue;
+            }
+            catch { }
+
+            var physical = queues.FirstOrDefault(q => !IsVirtualPrinterName(q.FullName));
+            if (physical != null) return physical;
+
+            return server.DefaultPrintQueue ?? queues.FirstOrDefault();
         }
         catch
         {
@@ -116,9 +137,9 @@ public static class PosHardwareService
     {
         var printerName = !string.IsNullOrWhiteSpace(preferredPrinterName)
             ? preferredPrinterName.Trim()
-            : GetDefaultPrinterName();
+            : (ResolvePrintQueue(null)?.FullName ?? GetDefaultPrinterName());
 
-        if (string.IsNullOrWhiteSpace(printerName))
+        if (string.IsNullOrWhiteSpace(printerName) || IsVirtualPrinterName(printerName))
             return false;
 
         return SendRawBytesToPrinter(printerName, CashDrawerKickBytes, "CashierGold CashDrawer Kick");

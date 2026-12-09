@@ -48,22 +48,25 @@ public static class UiKit
     static void ApplyDarkGlassResources(FrameworkElement target)
     {
         var r = target.Resources;
-        r["TextBrush"] = FrozenBrush("#F8FAFC");
+        r["TextBrush"] = FrozenBrush("#F4F7FB");
         r["MutedTextBrush"] = FrozenBrush("#CBD5E1");
-        r["ButtonTextBrush"] = FrozenBrush("#F8FAFC");
-        r["GlassModalTextBrush"] = FrozenBrush("#F8FAFC");
+        r["ButtonTextBrush"] = FrozenBrush("#F4F7FB");
+        r["GlassModalTextBrush"] = FrozenBrush("#F4F7FB");
         r["GlassModalMutedBrush"] = FrozenBrush("#CBD5E1");
-        r["InputBrush"] = FrozenBrush("#AD060B15");
-        r["InputFocusBrush"] = FrozenBrush("#DB0C1526");
-        r["GlassModalInputBrush"] = FrozenBrush("#AD060B15");
-        r["BorderBrush"] = FrozenBrush("#52647D9E");
-        r["SpecularTopBrush"] = FrozenBrush("#38F4FAFF");
-        r["ButtonBrush"] = FrozenBrush("#A6131E30");
-        r["ButtonHoverBrush"] = FrozenBrush("#CF1C2C46");
-        r["ButtonPressedBrush"] = FrozenBrush("#E8253A57");
-        r["HeaderBrush"] = FrozenBrush("#C8111B2E");
-        r["InsetBrush"] = FrozenBrush("#9E090F1A");
-        r["RowBrush"] = FrozenBrush("#78111A2B");
+        r["InputBrush"] = FrozenBrush("#8A070C16");
+        r["InputFocusBrush"] = FrozenBrush("#CC0E1728");
+        r["GlassModalInputBrush"] = FrozenBrush("#8A070C16");
+        r["BorderBrush"] = FrozenBrush("#3DFFFFFF");
+        r["HairlineBrush"] = FrozenBrush("#24FFFFFF");
+        r["SpecularTopBrush"] = FrozenBrush("#47FFFFFF");
+        r["ButtonBrush"] = FrozenBrush("#1AFFFFFF");
+        r["ButtonHoverBrush"] = FrozenBrush("#2BFFFFFF");
+        r["ButtonPressedBrush"] = FrozenBrush("#3DFFFFFF");
+        r["HeaderBrush"] = FrozenBrush("#D60A111E");
+        r["TableHeadBgBrush"] = FrozenBrush("#14FFFFFF");
+        r["InsetBrush"] = FrozenBrush("#70070C16");
+        r["RowBrush"] = FrozenBrush("#0DFFFFFF");
+        r["RowHoverBrush"] = FrozenBrush("#18FFFFFF");
         r["ProgressTrackBrush"] = FrozenBrush("#2A3B52");
         r["GoldBrush"] = FrozenBrush("#EAB949");
         r["GoldBrightBrush"] = FrozenBrush("#F7D378");
@@ -75,10 +78,10 @@ public static class UiKit
         r["SuccessBrush"] = FrozenBrush("#34D399");
         r["SuccessSoftBrush"] = FrozenBrush("#0E3F30");
         r["WarningBrush"] = FrozenBrush("#F59E0B");
-        r["CardBrush"] = FrozenGradient(("#9E131D30", 0d), ("#A80D1524", 1d));
-        r["CardGoldBrush"] = FrozenGradient(("#A6121A2C", 0d), ("#B2090D16", 1d));
-        r["GlassEdgeBrush"] = FrozenGradient(("#CCF7D378", 0d), ("#AAEAB949", 0.5d), ("#88B8862E", 1d));
-        r["GlassEdgeSoftBrush"] = FrozenGradient(("#885CE1F6", 0d), ("#66FFFFFF", 0.35d), ("#88EAB949", 0.65d), ("#775CE1F6", 1d));
+        r["CardBrush"] = FrozenGradient(("#75101A2C", 0d), ("#8C0D1524", 1d));
+        r["CardGoldBrush"] = FrozenGradient(("#801A1B2A", 0d), ("#96090D16", 1d));
+        r["GlassEdgeBrush"] = FrozenGradient(("#B8F7D378", 0d), ("#8CEAB949", 0.5d), ("#68B8862E", 1d));
+        r["GlassEdgeSoftBrush"] = FrozenGradient(("#48FFFFFF", 0d), ("#28FFFFFF", 0.45d), ("#445CE1F6", 1d));
     }
 
     public static void BindOwnerBackdrop(Window win)
@@ -383,11 +386,24 @@ public static class UiKit
     {
         try
         {
+            var settings = CashierGold.Infrastructure.AppSettingsStore.Load();
+            var receipt = settings.Receipt ?? new CashierGold.Infrastructure.ReceiptSettings();
             var dlg = new PrintDialog();
-            if (dlg.ShowDialog() != true) return;
+            var resolvedQueue = PosHardwareService.ResolvePrintQueue(receipt.PrinterName);
+            if (receipt.DirectPrintReceipt && resolvedQueue != null)
+            {
+                dlg.PrintQueue = resolvedQueue;
+            }
+            else
+            {
+                if (resolvedQueue != null) dlg.PrintQueue = resolvedQueue;
+                if (dlg.ShowDialog() != true) return;
+            }
+            var pageW = dlg.PrintableAreaWidth > 0 ? dlg.PrintableAreaWidth : 793;
+            var pageH = dlg.PrintableAreaHeight > 0 ? dlg.PrintableAreaHeight : 1122;
             var doc = new FlowDocument
             {
-                PageWidth = dlg.PrintableAreaWidth, PageHeight = dlg.PrintableAreaHeight, PagePadding = new Thickness(40),
+                PageWidth = pageW, PageHeight = pageH, PagePadding = new Thickness(40),
                 FlowDirection = LanguageManager.Direction, FontSize = 13, FontFamily = new FontFamily("Segoe UI"), ColumnWidth = 9999
             };
             doc.Blocks.Add(new Paragraph(new Run("Cashier Gold")) { FontSize = 12, Foreground = Brushes.DimGray, TextAlignment = TextAlignment.Center });

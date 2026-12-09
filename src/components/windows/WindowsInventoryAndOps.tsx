@@ -11,9 +11,11 @@ import {
 } from 'lucide-react';
 import { createClient } from '../../api';
 import { tr } from '../../i18n';
-import type { BranchStatus, SessionData } from '../../types';
+import type { BranchStatus, MobileEvent, SessionData } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../../utils/mobileOps';
+import { isOwnerOrAdmin } from '../../utils/permissions';
+import { DesktopIcon } from '../DesktopIcon';
 
 interface StockItemRow {
   barcode: string;
@@ -1170,8 +1172,40 @@ export const DesktopTransfersPanel: React.FC<{
 };
 
 // =========================================================================
-// 7 & 8. SHOP PURCHASE & TRADER PAYMENT (enforcing Open Shift check!)
+// 7 & 8. SHOP PURCHASE & TRADER PAYMENT (enforcing Open Shift check + Shift Reset)
 // =========================================================================
+function findActiveOpenShiftStart(
+  events: MobileEvent[],
+  latestShiftStatus?: string,
+  latestShiftStartedAt?: string,
+  targetUser?: string
+): number | null {
+  const userLow = (targetUser || '').trim().toLowerCase();
+  const shiftEvs = events
+    .filter((ev) => ev.entityType === 'Shift')
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  for (const ev of shiftEvs) {
+    const p = ev.payload as Record<string, unknown>;
+    const sh = (p.Shift ?? p.shift ?? p) as Record<string, unknown>;
+    const evUser = getStr(sh, 'UserName', 'userName', 'CashierName', 'cashierName', 'EmployeeName', 'employeeName').trim().toLowerCase();
+    if (userLow && evUser && evUser !== userLow) continue;
+    const action = getStr(sh, 'Action', 'action', 'Status', 'status', 'State', 'state').trim().toLowerCase();
+    const isClosed = action.includes('close') || action.includes('end') || action.includes('closed') || Boolean(getStr(sh, 'EndedAt', 'endedAt', 'ClosedAt', 'closedAt'));
+    if (isClosed) return null;
+    if (action.includes('open') || action.includes('start') || ev.operation.toLowerCase() === 'start') {
+      const t = new Date(getStr(sh, 'StartedAt', 'startedAt') || ev.createdAt).getTime();
+      return Number.isFinite(t) ? t : Date.now();
+    }
+  }
+
+  if (latestShiftStatus === 'Open' && latestShiftStartedAt) {
+    const t = new Date(latestShiftStartedAt).getTime();
+    return Number.isFinite(t) ? t : null;
+  }
+  return null;
+}
+
 export const DesktopShopPurchasePanel: React.FC<{
   session: SessionData;
   english: boolean;
@@ -1184,31 +1218,65 @@ export const DesktopShopPurchasePanel: React.FC<{
   const [amount, setAmount] = useState('');
   const [rows, setRows] = useState<Array<{ id: string; desc: string; amount: number; user: string; time: string }>>([]);
   const [msg, setMsg] = useState<string | null>(null);
+  const isOwner = isOwnerOrAdmin(session.role);
 
   const load = useCallback(async () => {
     try {
       const st = await client.status();
       const real = filterRealBranches(st.branches);
       const branch = selectedBranch || real[0]?.code || 'MAIN';
-      const ops = await fetchMobileOperationsCompat(client, real, branch, 'Expense', { limit: 300 });
-      setRows(
-        ops.events
-          .map((ev) => {
-            const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
-            return {
-              id: ev.eventId,
-              desc: getStr(ex, 'Description', 'description'),
-              amount: getNum(ex, 'Amount', 'amount', 'Total', 'total'),
-              user: getStr(ev.payload, 'UserName', 'userName') || session.displayName,
-              time: formatDateTime12(ev.createdAt, english),
-            };
-          })
-          .filter((x) => x.desc.startsWith('شراء منتج للمحل:'))
+      const [ops, summary] = await Promise.all([
+        fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 600 }),
+        client.mobileSummary(branch).catch(() => null),
+      ]);
+
+      const meUser = (session.username || '').trim().toLowerCase();
+      const meDisplay = (session.displayName || '').trim().toLowerCase();
+      const openStart = findActiveOpenShiftStart(
+        ops.events,
+        summary?.latestShift?.status,
+        summary?.latestShift?.startedAt,
+        isOwner ? undefined : session.displayName || session.username
       );
+
+      const mapped = ops.events
+        .filter((ev) => ev.entityType === 'Expense' || ev.entityType === 'ShopPurchase')
+        .filter((ev) => {
+          const evMs = new Date(ev.createdAt).getTime();
+          if (!isOwner) {
+            if (openStart === null) return false;
+            if (Number.isFinite(evMs) && evMs < openStart) return false;
+          } else if (openStart !== null && Number.isFinite(evMs) && evMs < openStart) {
+            return false;
+          }
+          const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
+          const evUser = (
+            getStr(ev.payload, 'UserName', 'userName', 'EmployeeName', 'employeeName', 'CashierName', 'cashierName') ||
+            getStr(ex, 'UserName', 'userName')
+          ).trim().toLowerCase();
+          if (!isOwner && evUser && evUser !== meUser && evUser !== meDisplay) return false;
+          const desc = getStr(ex, 'Description', 'description', 'Notes', 'notes');
+          return ev.entityType === 'ShopPurchase' || desc.startsWith('شراء منتج للمحل:');
+        })
+        .map((ev) => {
+          const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
+          return {
+            id: ev.eventId,
+            desc: getStr(ex, 'Description', 'description', 'Notes', 'notes'),
+            amount: getNum(ex, 'Amount', 'amount', 'Total', 'total'),
+            user:
+              getStr(ev.payload, 'UserName', 'userName', 'EmployeeName', 'employeeName', 'CashierName', 'cashierName') ||
+              session.displayName ||
+              session.username,
+            time: formatDateTime12(ev.createdAt, english),
+          };
+        });
+
+      setRows(mapped);
     } catch {
       // ignore
     }
-  }, [client, english, selectedBranch, session.displayName]);
+  }, [client, english, isOwner, selectedBranch, session.displayName, session.username]);
 
   useEffect(() => {
     load();
@@ -1226,16 +1294,17 @@ export const DesktopShopPurchasePanel: React.FC<{
       setMsg(tr(english, 'أدخل وصف الشراء والمبلغ بشكل صحيح.', 'Enter a valid description and amount.'));
       return;
     }
+    const userLabel = session.displayName || session.username;
     await client.createMobileOperation({
       requestId: crypto.randomUUID(),
       branchCode: branch,
       entityType: 'Expense',
       operation: 'Create',
       payload: {
-        Expense: { Description: `شراء منتج للمحل: ${description.trim()}`, Amount: val, CreatedAt: new Date().toISOString() },
+        Expense: { Description: `شراء منتج للمحل: ${description.trim()}`, Amount: val, UserName: userLabel, CreatedAt: new Date().toISOString() },
         Description: `شراء منتج للمحل: ${description.trim()}`,
         Amount: val,
-        UserName: session.displayName || session.username,
+        UserName: userLabel,
       },
     });
     setDescription('');
@@ -1253,7 +1322,11 @@ export const DesktopShopPurchasePanel: React.FC<{
       <div>
         <h1 className="text-2xl font-bold">{tr(english, 'شراء منتج للمحل', 'Shop purchase')}</h1>
         <p className="text-xs mt-1" style={{ color: mutedColor }}>
-          {tr(english, 'مصروف دفعه الكاشير لشراء منتج أو احتياج خارجي للمحل، ويظهر عند تقفيل الشفت.', 'Cashier expense for a shop need, shown at shift close.')}
+          {tr(
+            english,
+            'مصروف دفعه الكاشير لشراء منتج أو احتياج خارجي للمحل. تظهر عمليات الشفت الحالي فقط وتنتقل لسجل المصروفات بعد تقفيل الشفت.',
+            'Cashier expense for shop needs. Current shift transactions only; archived in Expenses Log on shift close.'
+          )}
         </p>
       </div>
 
@@ -1264,7 +1337,12 @@ export const DesktopShopPurchasePanel: React.FC<{
         <button type="button" onClick={save} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
           {tr(english, 'حفظ عملية شراء المنتج للمحل', 'Save shop purchase')}
         </button>
-        {msg && <div className="text-xs font-bold" style={{ color: 'var(--gold)' }}>{msg}</div>}
+        {msg && (
+          <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-bold glass-inset" style={{ color: 'var(--gold)' }}>
+            <span>{msg}</span>
+            <button type="button" onClick={() => setMsg(null)} className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer" aria-label={tr(english, 'إغلاق', 'Close')}>✕</button>
+          </div>
+        )}
       </div>
 
       <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
@@ -1283,6 +1361,11 @@ export const DesktopShopPurchasePanel: React.FC<{
               <span className="col-span-3 text-end" style={{ color: mutedColor }}>{r.time}</span>
             </div>
           ))}
+          {rows.length === 0 && (
+            <div className="py-8 text-center text-xs" style={{ color: mutedColor }}>
+              {tr(english, 'لا توجد عمليات شراء في الشفت الحالي.', 'No shop purchases in current shift.')}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -1303,31 +1386,66 @@ export const DesktopTraderPaymentPanel: React.FC<{
   const [amount, setAmount] = useState('');
   const [rows, setRows] = useState<Array<{ id: string; desc: string; amount: number; user: string; time: string }>>([]);
   const [msg, setMsg] = useState<string | null>(null);
+  const isOwner = isOwnerOrAdmin(session.role);
 
   const load = useCallback(async () => {
     try {
       const st = await client.status();
       const real = filterRealBranches(st.branches);
       const branch = selectedBranch || real[0]?.code || 'MAIN';
-      const ops = await fetchMobileOperationsCompat(client, real, branch, 'Expense', { limit: 300 });
-      setRows(
-        ops.events
-          .map((ev) => {
-            const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
-            return {
-              id: ev.eventId,
-              desc: getStr(ex, 'Description', 'description'),
-              amount: getNum(ex, 'Amount', 'amount', 'Total', 'total'),
-              user: getStr(ev.payload, 'UserName', 'userName') || session.displayName,
-              time: formatDateTime12(ev.createdAt, english),
-            };
-          })
-          .filter((x) => x.desc.startsWith('دفع فاتورة لتاجر:'))
+      const [ops, summary] = await Promise.all([
+        fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 600 }),
+        client.mobileSummary(branch).catch(() => null),
+      ]);
+
+      const meUser = (session.username || '').trim().toLowerCase();
+      const meDisplay = (session.displayName || '').trim().toLowerCase();
+      const openStart = findActiveOpenShiftStart(
+        ops.events,
+        summary?.latestShift?.status,
+        summary?.latestShift?.startedAt,
+        isOwner ? undefined : session.displayName || session.username
       );
+
+      const mapped = ops.events
+        .filter((ev) => ev.entityType === 'Expense' || ev.entityType === 'TraderPayment')
+        .filter((ev) => {
+          const evMs = new Date(ev.createdAt).getTime();
+          if (!isOwner) {
+            if (openStart === null) return false;
+            if (Number.isFinite(evMs) && evMs < openStart) return false;
+          } else if (openStart !== null && Number.isFinite(evMs) && evMs < openStart) {
+            return false;
+          }
+          const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
+          const evUser = (
+            getStr(ev.payload, 'UserName', 'userName', 'EmployeeName', 'employeeName', 'CashierName', 'cashierName') ||
+            getStr(ex, 'UserName', 'userName')
+          ).trim().toLowerCase();
+          if (!isOwner && evUser && evUser !== meUser && evUser !== meDisplay) return false;
+          const desc = getStr(ex, 'Description', 'description');
+          return ev.entityType === 'TraderPayment' || desc.startsWith('دفع فاتورة لتاجر:');
+        })
+        .map((ev) => {
+          const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
+          const rawDesc = getStr(ex, 'Description', 'description') || `${getStr(ex, 'TraderName', 'traderName')} ${getStr(ex, 'Notes', 'notes')}`.trim();
+          return {
+            id: ev.eventId,
+            desc: rawDesc,
+            amount: getNum(ex, 'Amount', 'amount', 'Total', 'total'),
+            user:
+              getStr(ev.payload, 'UserName', 'userName', 'EmployeeName', 'employeeName', 'CashierName', 'cashierName') ||
+              session.displayName ||
+              session.username,
+            time: formatDateTime12(ev.createdAt, english),
+          };
+        });
+
+      setRows(mapped);
     } catch {
       // ignore
     }
-  }, [client, english, selectedBranch, session.displayName]);
+  }, [client, english, isOwner, selectedBranch, session.displayName, session.username]);
 
   useEffect(() => {
     load();
@@ -1349,17 +1467,18 @@ export const DesktopTraderPaymentPanel: React.FC<{
       setMsg(tr(english, 'أدخل مبلغاً صحيحاً.', 'Enter a valid amount.'));
       return;
     }
-    const desc = `دفع فاتورة لتاجر: ${traderName.trim()} | ${company.trim()}`;
+    const desc = `دفع فاتورة لتاجر: ${traderName.trim()}${company.trim() ? ` | ${company.trim()}` : ''}${phone.trim() ? ` | ${phone.trim()}` : ''}`;
+    const userLabel = session.displayName || session.username;
     await client.createMobileOperation({
       requestId: crypto.randomUUID(),
       branchCode: branch,
       entityType: 'Expense',
       operation: 'Create',
       payload: {
-        Expense: { Description: desc, Amount: val, CreatedAt: new Date().toISOString() },
+        Expense: { Description: desc, Amount: val, UserName: userLabel, CreatedAt: new Date().toISOString() },
         Description: desc,
         Amount: val,
-        UserName: session.displayName || session.username,
+        UserName: userLabel,
       },
     });
     setTraderName('');
@@ -1379,7 +1498,11 @@ export const DesktopTraderPaymentPanel: React.FC<{
       <div>
         <h1 className="text-2xl font-bold">{tr(english, 'دفع فاتورة لتاجر', 'Trader payment')}</h1>
         <p className="text-xs mt-1" style={{ color: mutedColor }}>
-          {tr(english, 'تسجيل بيانات التاجر والمبلغ الذي دفعه الكاشير.', 'Record trader info and cash paid.')}
+          {tr(
+            english,
+            'تسجيل بيانات التاجر والمبلغ الذي دفعه الكاشير. تظهر عمليات الشفت الحالي فقط وتنتقل لسجل المصروفات بعد تقفيل الشفت.',
+            'Record trader info and cash paid. Current shift entries only; archived in Expenses Log on shift close.'
+          )}
         </p>
       </div>
 
@@ -1392,7 +1515,12 @@ export const DesktopTraderPaymentPanel: React.FC<{
         <button type="button" onClick={save} className="px-5 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
           {tr(english, 'حفظ دفعة التاجر', 'Save trader payment')}
         </button>
-        {msg && <div className="text-xs font-bold" style={{ color: 'var(--gold)' }}>{msg}</div>}
+        {msg && (
+          <div className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-bold glass-inset" style={{ color: 'var(--gold)' }}>
+            <span>{msg}</span>
+            <button type="button" onClick={() => setMsg(null)} className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold cursor-pointer" aria-label={tr(english, 'إغلاق', 'Close')}>✕</button>
+          </div>
+        )}
       </div>
 
       <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
@@ -1411,8 +1539,334 @@ export const DesktopTraderPaymentPanel: React.FC<{
               <span className="col-span-3 text-end" style={{ color: mutedColor }}>{r.time}</span>
             </div>
           ))}
+          {rows.length === 0 && (
+            <div className="py-8 text-center text-xs" style={{ color: mutedColor }}>
+              {tr(english, 'لا توجد دفعات تجار في الشفت الحالي.', 'No trader payments in current shift.')}
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
 };
+
+// =========================================================================
+// 9. WINDOWS EXPENSES LOG PAGE (سجل المصروفات — Owner Full Historical Audit)
+// =========================================================================
+interface ExpenseLogRow {
+  id: string;
+  kind: 'shop' | 'trader' | 'general';
+  desc: string;
+  amount: number;
+  user: string;
+  branchCode: string;
+  createdAt: string;
+  timeLabel: string;
+}
+
+export const DesktopExpensesLogPanel: React.FC<{
+  session: SessionData;
+  english: boolean;
+  darkTheme: boolean;
+  selectedBranch: string;
+  onSessionUpdate: (s: SessionData | null) => void;
+}> = ({ session, english, darkTheme, selectedBranch, onSessionUpdate }) => {
+  const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
+  const [items, setItems] = useState<ExpenseLogRow[]>([]);
+  const [branches, setBranches] = useState<BranchStatus[]>([]);
+  const [branchFilter, setBranchFilter] = useState<string>(selectedBranch || 'ALL');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'shop' | 'trader' | 'general'>('all');
+  const [userFilter, setUserFilter] = useState<string>('ALL');
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
+  const [fromTime, setFromTime] = useState<string>('');
+  const [toTime, setToTime] = useState<string>('');
+  const [search, setSearch] = useState<string>('');
+  const [loading, setLoading] = useState(true);
+  const isOwner = isOwnerOrAdmin(session.role);
+
+  useEffect(() => {
+    if (selectedBranch) setBranchFilter(selectedBranch);
+  }, [selectedBranch]);
+
+  const load = useCallback(async () => {
+    if (!isOwner) return;
+    setLoading(true);
+    try {
+      const st = await client.status();
+      const real = filterRealBranches(st.branches);
+      setBranches(real);
+      const targetBranches = branchFilter === 'ALL' ? (real.length > 0 ? real.map((b) => b.code) : ['MAIN']) : [branchFilter];
+
+      const batches = await Promise.all(
+        targetBranches.map((bc) =>
+          fetchMobileOperationsCompat(client, real, bc, undefined, { limit: 1000 })
+            .then((res) => res.events.map((ev) => ({ ev, bc })))
+            .catch(() => [] as Array<{ ev: MobileEvent; bc: string }>)
+        )
+      );
+
+      const seen = new Set<string>();
+      const collected: ExpenseLogRow[] = [];
+
+      for (const { ev, bc } of batches.flat()) {
+        if (seen.has(ev.eventId)) continue;
+        seen.add(ev.eventId);
+        if (ev.entityType !== 'Expense' && ev.entityType !== 'ShopPurchase' && ev.entityType !== 'TraderPayment') continue;
+
+        const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
+        const rawDesc =
+          getStr(ex, 'Description', 'description', 'Notes', 'notes') ||
+          getStr(ev.payload, 'Description', 'description') ||
+          getStr(ex, 'TraderName', 'traderName');
+
+        let kind: 'shop' | 'trader' | 'general' = 'general';
+        if (ev.entityType === 'ShopPurchase' || rawDesc.startsWith('شراء منتج للمحل:')) kind = 'shop';
+        else if (ev.entityType === 'TraderPayment' || rawDesc.startsWith('دفع فاتورة لتاجر:')) kind = 'trader';
+
+        const cleanDesc = rawDesc
+          .replace(/^شراء منتج للمحل:\s*/u, '')
+          .replace(/^دفع فاتورة لتاجر:\s*/u, '')
+          .trim() || rawDesc || tr(english, 'مصروف', 'Expense');
+
+        const user =
+          getStr(ev.payload, 'UserName', 'userName', 'EmployeeName', 'employeeName', 'CashierName', 'cashierName', 'CreatedBy', 'createdBy') ||
+          getStr(ex, 'UserName', 'userName', 'EmployeeName', 'employeeName') ||
+          tr(english, 'غير محدد', 'Unknown');
+
+        collected.push({
+          id: ev.eventId,
+          kind,
+          desc: cleanDesc,
+          amount: getNum(ex, 'Amount', 'amount', 'Total', 'total'),
+          user,
+          branchCode: ev.branchCode || bc,
+          createdAt: ev.createdAt || getStr(ex, 'CreatedAt', 'createdAt'),
+          timeLabel: formatDateTime12(ev.createdAt || getStr(ex, 'CreatedAt', 'createdAt'), english),
+        });
+      }
+
+      collected.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      setItems(collected);
+    } finally {
+      setLoading(false);
+    }
+  }, [branchFilter, client, english, isOwner]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const userOptions = useMemo(() => {
+    const s = new Set<string>();
+    items.forEach((it) => {
+      if (it.user) s.add(it.user);
+    });
+    return [...s];
+  }, [items]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((it) => {
+      if (typeFilter !== 'all' && it.kind !== typeFilter) return false;
+      if (userFilter !== 'ALL' && it.user !== userFilter) return false;
+      if (q && !it.desc.toLowerCase().includes(q) && !it.user.toLowerCase().includes(q)) return false;
+
+      const ms = new Date(it.createdAt).getTime();
+      if (fromDate) {
+        const fromBound = new Date(`${fromDate}T${fromTime || '00:00'}:00`).getTime();
+        if (Number.isFinite(fromBound) && ms < fromBound) return false;
+      }
+      if (toDate) {
+        const toBound = new Date(`${toDate}T${toTime || '23:59'}:59`).getTime();
+        if (Number.isFinite(toBound) && ms > toBound) return false;
+      }
+      return true;
+    });
+  }, [fromDate, fromTime, items, search, toDate, toTime, typeFilter, userFilter]);
+
+  const totals = useMemo(() => {
+    let all = 0;
+    let shop = 0;
+    let trader = 0;
+    for (const r of filtered) {
+      all += r.amount;
+      if (r.kind === 'shop') shop += r.amount;
+      else if (r.kind === 'trader') trader += r.amount;
+    }
+    return { all, shop, trader, count: filtered.length };
+  }, [filtered]);
+
+  const cardBorder = 'var(--border)';
+  const mutedColor = 'var(--text-muted)';
+  void darkTheme;
+
+  if (!isOwner) {
+    return (
+      <div className="p-6">
+        <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
+          <h2 className="text-lg font-bold">{tr(english, 'سجل المصروفات لصاحب الشركة فقط', 'Expenses Log is restricted to Owner')}</h2>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-bold">{tr(english, 'سجل المصروفات', 'Expenses Log')}</h1>
+          <p className="text-xs mt-1" style={{ color: mutedColor }}>
+            {tr(
+              english,
+              'سجل شامل لجميع المصاريف وشراء منتجات المحل ودفعات التجار مع اسم المستخدم والتاريخ والوقت عبر جميع الشيفتات.',
+              'Full audit log of all expenses, shop purchases, and trader payments across shifts and dates.'
+            )}
+          </p>
+        </div>
+        <button type="button" onClick={load} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss">
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>{tr(english, 'تحديث', 'Refresh')}</span>
+        </button>
+      </div>
+
+      {/* 4 Summary Tiles */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'إجمالي المصروفات', 'Total Expenses')}</span>
+            <DesktopIcon name="expenses_log" size={24} />
+          </div>
+          <div className="text-xl font-extrabold tabular-nums mt-2" style={{ color: 'var(--gold)' }}>{money(totals.all)} {tr(english, 'ج.م', 'EGP')}</div>
+        </div>
+        <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'شراء منتج للمحل', 'Shop Purchases')}</span>
+            <DesktopIcon name="shop_purchases" size={24} />
+          </div>
+          <div className="text-xl font-extrabold tabular-nums mt-2">{money(totals.shop)} {tr(english, 'ج.م', 'EGP')}</div>
+        </div>
+        <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'دفع فاتورة لتاجر', 'Trader Payments')}</span>
+            <DesktopIcon name="trader_payments" size={24} />
+          </div>
+          <div className="text-xl font-extrabold tabular-nums mt-2" style={{ color: 'var(--cyan)' }}>{money(totals.trader)} {tr(english, 'ج.م', 'EGP')}</div>
+        </div>
+        <div className="rounded-2xl border p-4 glass-card" style={{ borderColor: cardBorder }}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold" style={{ color: mutedColor }}>{tr(english, 'عدد الحركات', 'Entries')}</span>
+            <DesktopIcon name="kpi_exp" size={24} />
+          </div>
+          <div className="text-xl font-extrabold tabular-nums mt-2">{totals.count}</div>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="rounded-2xl border p-4 glass-card space-y-2.5" style={{ borderColor: cardBorder }}>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-2 text-xs">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={tr(english, 'بحث بالوصف أو اسم المستخدم...', 'Search description or user...')}
+            className="h-9 rounded-xl px-3 outline-none glass-input"
+          />
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as 'all' | 'shop' | 'trader' | 'general')} className="h-9 rounded-xl px-3 outline-none glass-input">
+            <option value="all">{tr(english, 'كل أنواع المصاريف', 'All types')}</option>
+            <option value="shop">{tr(english, 'شراء منتج للمحل', 'Shop purchases')}</option>
+            <option value="trader">{tr(english, 'دفع فاتورة لتاجر', 'Trader payments')}</option>
+            <option value="general">{tr(english, 'مصروفات أخرى', 'General expenses')}</option>
+          </select>
+          <select value={userFilter} onChange={(e) => setUserFilter(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input">
+            <option value="ALL">{tr(english, 'كل المستخدمين', 'All users')}</option>
+            {userOptions.map((u) => (
+              <option key={u} value={u}>{u}</option>
+            ))}
+          </select>
+          <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input">
+            <option value="ALL">{tr(english, 'كل الفروع', 'All branches')}</option>
+            {branches.map((b) => (
+              <option key={b.code} value={b.code}>{b.name || b.code}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs items-center">
+          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input" title={tr(english, 'من تاريخ', 'From date')} />
+          <input type="time" value={fromTime} onChange={(e) => setFromTime(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input" title={tr(english, 'من وقت', 'From time')} />
+          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input" title={tr(english, 'إلى تاريخ', 'To date')} />
+          <input type="time" value={toTime} onChange={(e) => setToTime(e.target.value)} className="h-9 rounded-xl px-3 outline-none glass-input" title={tr(english, 'إلى وقت', 'To time')} />
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter('all');
+              setUserFilter('ALL');
+              setFromDate('');
+              setToDate('');
+              setFromTime('');
+              setToTime('');
+              setSearch('');
+            }}
+            className="h-9 rounded-xl px-3 font-bold cursor-pointer btn-glass"
+          >
+            {tr(english, 'مسح الفلاتر', 'Clear filters')}
+          </button>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="rounded-2xl border overflow-hidden glass-card" style={{ borderColor: cardBorder }}>
+        <div className="grid grid-cols-12 px-4 py-2.5 text-xs font-bold border-b glass-inset" style={{ borderColor: cardBorder }}>
+          <span className="col-span-2">{tr(english, 'النوع', 'Type')}</span>
+          <span className="col-span-4">{tr(english, 'التفاصيل', 'Details')}</span>
+          <span className="col-span-2 text-center">{tr(english, 'المبلغ', 'Amount')}</span>
+          <span className="col-span-2">{tr(english, 'المستخدم', 'User')}</span>
+          <span className="col-span-2 text-end">{tr(english, 'التاريخ والوقت', 'Date & Time')}</span>
+        </div>
+        <div className="divide-y divide-slate-400/15 max-h-[460px] overflow-y-auto">
+          {loading ? (
+            <div className="py-10 text-center text-xs" style={{ color: mutedColor }}>{tr(english, 'جارٍ التحميل...', 'Loading...')}</div>
+          ) : filtered.length === 0 ? (
+            <div className="py-10 text-center text-xs" style={{ color: mutedColor }}>{tr(english, 'لا توجد مصروفات مطابقة للبحث.', 'No matching expense records.')}</div>
+          ) : (
+            filtered.map((r) => (
+              <div key={r.id} className="grid grid-cols-12 px-4 py-2.5 text-xs items-center gap-2">
+                <span className="col-span-2">
+                  <span
+                    className="inline-block px-2 py-0.5 rounded-lg text-[10px] font-bold"
+                    style={{
+                      backgroundColor:
+                        r.kind === 'shop'
+                          ? 'rgba(251, 146, 60, 0.16)'
+                          : r.kind === 'trader'
+                          ? 'rgba(56, 189, 248, 0.16)'
+                          : 'rgba(244, 114, 182, 0.16)',
+                      color:
+                        r.kind === 'shop'
+                          ? '#FB923C'
+                          : r.kind === 'trader'
+                          ? 'var(--cyan)'
+                          : '#F472B6',
+                    }}
+                  >
+                    {r.kind === 'shop'
+                      ? tr(english, 'شراء للمحل', 'Shop purchase')
+                      : r.kind === 'trader'
+                      ? tr(english, 'دفع لتاجر', 'Trader payment')
+                      : tr(english, 'مصروف عام', 'General')}
+                  </span>
+                </span>
+                <span className="col-span-4 font-semibold truncate">{r.desc}</span>
+                <span className="col-span-2 text-center font-bold tabular-nums" style={{ color: 'var(--gold)' }}>{money(r.amount)}</span>
+                <span className="col-span-2 truncate" style={{ color: mutedColor }}>{r.user} ({r.branchCode})</span>
+                <span className="col-span-2 text-end text-[11px]" style={{ color: mutedColor }}>{r.timeLabel}</span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+

@@ -104,6 +104,7 @@ export interface MobileEvent {
   operation: string;
   payload: Record<string, unknown>;
   createdAt: string;
+  userName?: string;
 }
 
 export interface MobileEventsResponse {
