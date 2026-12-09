@@ -27,18 +27,24 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
-            release {
+        release {
+            if (hasReleaseKeystore) {
                 storeFile file(ksPath.toString())
                 storePassword ksPass.toString()
                 keyAlias ksAlias.toString()
                 keyPassword ksKeyPass.toString()
+            } else {
+                // Never silently sign a distributable Release APK with the debug key.
+                storeFile file("$rootDir/release-signing-required.keystore")
+                storePassword "missing"
+                keyAlias "missing"
+                keyPassword "missing"
             }
         }
     }
     buildTypes {
         release {
-            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
