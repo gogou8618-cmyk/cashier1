@@ -106,6 +106,11 @@ public class ReturnService
         try
         {
             decimal total = 0;
+            var previousRefundedTotal = db.Sales.AsNoTracking()
+                .Where(x => x.IsReturn && x.OriginalSaleId == originalSaleId)
+                .Select(x => x.Total).ToList().Sum();
+            var remainingRefundAmount = Math.Max(0m, original.Total - previousRefundedTotal);
+            var returnPayloadItems = new List<object>();
             var refundRatio = original.Subtotal > 0m
                 ? Math.Clamp(original.Total / original.Subtotal, 0m, 1m)
                 : 1m;
@@ -135,14 +140,27 @@ public class ReturnService
                 // Cumulative rounding prevents several partial returns from refunding more than the line's net value.
                 var beforeRefund = decimal.Round(line.Total * line.ReturnedQuantity / line.Quantity * refundRatio, 2, MidpointRounding.AwayFromZero);
                 var afterRefund = decimal.Round(line.Total * (line.ReturnedQuantity + qty) / line.Quantity * refundRatio, 2, MidpointRounding.AwayFromZero);
-                var lineTotal = Math.Max(0m, afterRefund - beforeRefund);
+                var proposedLineTotal = Math.Max(0m, afterRefund - beforeRefund);
+                var lineTotal = Math.Min(proposedLineTotal, remainingRefundAmount);
+                remainingRefundAmount = Math.Max(0m, remainingRefundAmount - lineTotal);
                 total += lineTotal;
                 line.ReturnedQuantity += qty;
 
+                var refundUnitPrice = qty > 0 ? lineTotal / qty : 0m;
                 db.SaleItems.Add(new SaleItem
                 {
                     SaleId = ret.Id, ProductId = line.ProductId, Quantity = qty,
-                    UnitPrice = qty > 0 ? lineTotal / qty : 0m, Discount = 0m, Total = lineTotal
+                    UnitPrice = refundUnitPrice, Discount = 0m, Total = lineTotal
+                });
+                var product = db.Products.FirstOrDefault(p => p.Id == line.ProductId);
+                returnPayloadItems.Add(new
+                {
+                    Barcode = product?.Barcode ?? "",
+                    Name = product?.Name ?? "",
+                    Quantity = qty,
+                    UnitPrice = refundUnitPrice,
+                    Discount = 0m,
+                    Total = lineTotal
                 });
                 inv.ApplyMovement(db, original.WarehouseId, line.ProductId, qty, "Return", original.InvoiceNo, userId);
             }
@@ -161,12 +179,7 @@ public class ReturnService
                 OriginalInvoiceNo = original.InvoiceNo,
                 BranchCode = db.Branches.FirstOrDefault(x => x.Id == original.BranchId)?.Code ?? "MAIN",
                 WarehouseName = db.Warehouses.FirstOrDefault(x => x.Id == original.WarehouseId)?.Name ?? "",
-                Items = requested.Select(l =>
-                {
-                    var line = items[l.saleItemId];
-                    var product = db.Products.FirstOrDefault(p => p.Id == line.ProductId);
-                    return new { Barcode = product?.Barcode ?? "", Quantity = l.qty, UnitPrice = line.UnitPrice, Total = line.UnitPrice * l.qty };
-                }).ToList()
+                Items = returnPayloadItems
             };
             db.SyncQueue.Add(new SyncQueue { EntityType = "Return", EntityId = ret.Id, Operation = "Create", Payload = System.Text.Json.JsonSerializer.Serialize(payload) });
 
