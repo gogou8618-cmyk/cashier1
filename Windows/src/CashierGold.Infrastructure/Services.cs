@@ -142,7 +142,7 @@ public class ReturnService
                 db.SaleItems.Add(new SaleItem
                 {
                     SaleId = ret.Id, ProductId = line.ProductId, Quantity = qty,
-                    UnitPrice = line.UnitPrice, Total = lineTotal
+                    UnitPrice = qty > 0 ? lineTotal / qty : 0m, Discount = 0m, Total = lineTotal
                 });
                 inv.ApplyMovement(db, original.WarehouseId, line.ProductId, qty, "Return", original.InvoiceNo, userId);
             }
