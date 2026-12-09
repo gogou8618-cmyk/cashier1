@@ -68,6 +68,8 @@ internal static class AutomaticLocalBackup
     {
         if (!force && !BackupPreferences.Load().LocalAuto) return false;
         if (!File.Exists(DatabasePath)) return false;
+        // The explicit shift snapshot satisfies writes already queued by SaveChanges.
+        if (force) Interlocked.Exchange(ref _pendingWrite, 0);
         try
         {
             Gate.Wait();
