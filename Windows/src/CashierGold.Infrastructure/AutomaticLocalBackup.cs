@@ -60,18 +60,28 @@ internal static class AutomaticLocalBackup
     public static void TryCreateAfterWrite() => TryCreate(force: false);
 
     /// <summary>Creates a safety snapshot for shift close even if routine automatic snapshots are disabled.</summary>
-    public static bool TryCreateForShiftOpen() => TryCreate(force: true);
+    public static bool TryCreateForShiftOpen()
+    {
+        var schedule = BackupPreferences.Load().ScheduleIndex;
+        return TryCreate(force: true, immediateCloud: schedule == 0);
+    }
 
-    public static bool TryCreateForShiftClose() => TryCreate(force: true);
+    public static bool TryCreateForShiftClose()
+    {
+        var schedule = BackupPreferences.Load().ScheduleIndex;
+        return TryCreate(force: true, immediateCloud: schedule == 0 || schedule == 3);
+    }
 
-    private static bool TryCreate(bool force)
+    private static bool TryCreate(bool force, bool immediateCloud = false)
     {
         if (!force && !BackupPreferences.Load().LocalAuto) return false;
         if (!File.Exists(DatabasePath)) return false;
+        // The explicit shift snapshot satisfies writes already queued by SaveChanges.
+        if (force) Interlocked.Exchange(ref _pendingWrite, 0);
         try
         {
             Gate.Wait();
-            try { CreateRollingSnapshot(); _lastSnapshotUtc = DateTime.UtcNow; return true; }
+            try { CreateRollingSnapshot(immediateCloud); _lastSnapshotUtc = DateTime.UtcNow; return true; }
             finally { Gate.Release(); }
         }
         catch (Exception ex)
@@ -88,7 +98,7 @@ internal static class AutomaticLocalBackup
         }
     }
 
-    private static void CreateRollingSnapshot()
+    private static void CreateRollingSnapshot(bool immediateCloud)
     {
         Directory.CreateDirectory(BackupDirectory);
         var id = Guid.NewGuid().ToString("N");
@@ -159,7 +169,8 @@ internal static class AutomaticLocalBackup
             File.Move(tempZip, current, true);
             var user = Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "النظام";
             File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tإنشاء نسخة محلية تلقائية\tنجاح\t{user}\tتم إنشاء النسخة والتحقق من سلامتها{Environment.NewLine}", Encoding.UTF8);
-            CloudBackupUploader.RequestThrottledUpload(current);
+            if (immediateCloud) CloudBackupUploader.RequestImmediateUpload(current);
+            else CloudBackupUploader.RequestThrottledUpload(current);
         }
         finally
         {

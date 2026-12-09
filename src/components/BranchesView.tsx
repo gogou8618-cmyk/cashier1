@@ -4,7 +4,7 @@ import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, SessionData, StatusResponse, SyncLogEntry } from '../types';
 import { formatDateTime12, money } from '../utils/events';
-import { canManageBranches, canViewBranches } from '../utils/permissions';
+import { canManageBranches, canViewBranches, isOwnerOrAdmin } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -57,6 +57,7 @@ export const BranchesView: React.FC<Props> = ({
   const [editName, setEditName] = useState('');
 
   const canManage = canManageBranches(session.role, session.username);
+  const canApprovePrices = isOwnerOrAdmin(session.role);
   const canView = canViewBranches(session.role);
   const baseServerUrl = (session.serverUrl || window.location.origin).replace(/\/+$/, '');
 
@@ -165,7 +166,7 @@ export const BranchesView: React.FC<Props> = ({
   };
 
   const decidePrice = async (id: number, verb: 'approve' | 'reject') => {
-    if (!canManage) return;
+    if (!canApprovePrices) return;
     setError(null);
     setMessage(null);
     try {
@@ -217,7 +218,7 @@ export const BranchesView: React.FC<Props> = ({
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
             {canManage
               ? tr(english, 'إدارة الفروع، توليد أكواد الربط السريع، اعتماد الأسعار ومراقبة المزامنة', 'Manage branches, quick pairing codes, pending price approvals & sync health')
-              : tr(english, 'عرض بيانات الفروع وحالة المزامنة وطلبات الأسعار (للقراءة فقط)', 'View branch metrics, sync status and price requests (Read-only)')}
+              : tr(english, 'عرض بيانات الفروع واعتماد أسعار البيع الموحدة؛ إدارة الفروع لمدير النظام فقط', 'View branches and approve shared sale prices; branch administration is restricted to System Admin')}
           </p>
         </div>
 
@@ -262,13 +263,13 @@ export const BranchesView: React.FC<Props> = ({
           <ShieldAlert className="w-5 h-5 shrink-0" style={{ color: 'var(--gold)' }} />
           <div>
             <strong style={{ color: 'var(--gold)' }}>
-              {tr(english, 'وضع العرض فقط:', 'Read-Only View:')}
+              {tr(english, 'صلاحيات إدارة محددة:', 'Limited Management Permissions:')}
             </strong>{' '}
             <span style={{ color: 'var(--text-primary)' }}>
               {tr(
                 english,
-                'يمكنك متابعة بيانات وأداء الفروع فقط. إضافة الفروع أو تعديلها أو تفعيلها أو اعتماد الأسعار متاح لحساب مدير النظام الأساسي (gold) فقط.',
-                'You can view branch metrics and status only. Adding, editing, toggling branches, rotating keys, or approving prices is restricted to the gold System Admin.'
+                'إضافة الفروع وتعديلها وتفعيلها وتدوير مفاتيحها متاح لمدير النظام (gold) فقط. اعتماد سعر البيع الموحد متاح لصاحب الشركة أو مدير النظام.',
+                'Adding, editing, activating branches and rotating keys are restricted to gold System Admin. Approving shared sale prices is available to the Company Owner or System Admin.'
               )}
             </span>
           </div>
@@ -480,13 +481,13 @@ export const BranchesView: React.FC<Props> = ({
                 <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'الحالي', 'Old')}</th>
                 <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'المطلوب', 'Requested')}</th>
                 <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'الفرع', 'Branch')}</th>
-                {canManage && <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'القرار', 'Decision')}</th>}
+                {canApprovePrices && <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'القرار', 'Decision')}</th>}
               </tr>
             </thead>
             <tbody>
               {prices.length === 0 ? (
                 <tr>
-                  <td colSpan={canManage ? 6 : 5} className="py-5 text-center" style={{ color: 'var(--text-muted)' }}>
+                  <td colSpan={canApprovePrices ? 6 : 5} className="py-5 text-center" style={{ color: 'var(--text-muted)' }}>
                     {tr(english, 'لا توجد طلبات اعتماد معلّقة.', 'No pending requests.')}
                   </td>
                 </tr>
@@ -498,7 +499,7 @@ export const BranchesView: React.FC<Props> = ({
                     <td className="py-2.5 px-3 text-center">{pr.old_price || tr(english, 'جديد', 'New')}</td>
                     <td className="py-2.5 px-3 text-center font-bold" style={{ color: 'var(--gold)' }}>{pr.new_price}</td>
                     <td className="py-2.5 px-3 text-center font-mono">{pr.branch_code}</td>
-                    {canManage && (
+                    {canApprovePrices && (
                       <td className="py-2.5 px-3 text-center">
                         <div className="inline-flex gap-1.5">
                           <button type="button" onClick={() => decidePrice(pr.id, 'approve')} className="px-2.5 py-1 rounded-lg font-bold cursor-pointer btn-glass" style={{ color: 'var(--status-online)' }}>

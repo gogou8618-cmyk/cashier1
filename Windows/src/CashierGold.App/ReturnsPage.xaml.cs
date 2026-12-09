@@ -89,7 +89,8 @@ public partial class ReturnsPage : Page
     void Load_Click(object s, RoutedEventArgs e)
     {
         using var db = new AppDbContext();
-        SalesGrid.ItemsSource = db.Sales.Where(x => !x.IsReturn).OrderByDescending(x => x.CreatedAt).Take(200).ToList()
+        var branchId = Session.CurrentUser?.BranchId ?? 1;
+        SalesGrid.ItemsSource = db.Sales.Where(x => !x.IsReturn && x.BranchId == branchId).OrderByDescending(x => x.CreatedAt).Take(200).ToList()
             .Select(x => new ReturnSaleRow { Entity = x }).ToList();
         HideLines();
         LoadReturnsLog();
@@ -99,7 +100,8 @@ public partial class ReturnsPage : Page
     {
         using var db = new AppDbContext();
         var q = InvoiceSearch.Text.Trim();
-        SalesGrid.ItemsSource = db.Sales.Where(x => !x.IsReturn && (string.IsNullOrEmpty(q) || x.InvoiceNo.Contains(q))).OrderByDescending(x => x.CreatedAt).Take(200).ToList()
+        var branchId = Session.CurrentUser?.BranchId ?? 1;
+        SalesGrid.ItemsSource = db.Sales.Where(x => !x.IsReturn && x.BranchId == branchId && (string.IsNullOrEmpty(q) || x.InvoiceNo.Contains(q))).OrderByDescending(x => x.CreatedAt).Take(200).ToList()
             .Select(x => new ReturnSaleRow { Entity = x }).ToList();
         HideLines();
     }

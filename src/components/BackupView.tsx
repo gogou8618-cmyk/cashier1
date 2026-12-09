@@ -80,7 +80,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activities, setActivities] = useState<BackupActivityItem[]>([]);
-  const allowed = canAccessBackup(session.role);
+  const allowed = canAccessBackup(session.role, 'windows', session.username);
 
   useEffect(() => {
     const onOnline = () => setOnline(true);

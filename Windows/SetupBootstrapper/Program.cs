@@ -3,14 +3,25 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace CashierGoldSetup;
 
 internal static class Program
 {
-    // كلمة سر التسطيب: تُطلب قبل بدء النسخ. غيّرها هنا قبل أي بناء رسمي لعميل جديد.
-    private const string SetupPassword = "0141784783";
+    // لا تحتفظ بكلمة مرور التسطيب كنص صريح داخل ملفات المصدر.
+    private const int SetupPasswordIterations = 600_000;
+    private const string SetupPasswordSalt = "qYVnj+7C+3mkhW7XnSdsUQ==";
+    private const string SetupPasswordHash = "8tplsrdCo6dPPCuqwoCSSTiYrKaYhU0L5s7CCwqfhbY=";
+
+    private static bool VerifySetupPassword(string candidate)
+    {
+        var salt = Convert.FromBase64String(SetupPasswordSalt);
+        var expected = Convert.FromBase64String(SetupPasswordHash);
+        var actual = Rfc2898DeriveBytes.Pbkdf2(candidate, salt, SetupPasswordIterations, HashAlgorithmName.SHA256, expected.Length);
+        return CryptographicOperations.FixedTimeEquals(actual, expected);
+    }
 
     static string ReadMaskedPassword()
     {
@@ -46,7 +57,7 @@ internal static class Program
             {
                 Console.Write("Enter setup password: ");
                 string entered = ReadMaskedPassword();
-                if (entered == SetupPassword) { ok = true; break; }
+                if (VerifySetupPassword(entered)) { ok = true; break; }
                 Console.WriteLine("Wrong password.");
             }
             if (!ok)

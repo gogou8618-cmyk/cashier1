@@ -41,10 +41,10 @@ public partial class BranchesPage : Page
     List<BranchRow> _rows = new();
     static string T(string s) => LanguageManager.T(s);
     // مدير النظام المحلي (gold) يملك إدارة كل الفروع؛ يقبل الخادم دور owner أو admin لمفتاح الإدارة المركزي.
-    bool OwnerCanManage => Session.IsAdmin && _online && (_role == "owner" || _role == "admin");
-    // إنشاء الفروع محصور بحساب مدير النظام المحلي (ومن ضمنه gold)،
-    // مع اتصال ناجح ومفتاح إدارة معترف به من الخادم.
-    bool AdminCanAddBranch => Session.IsAdmin && _online && (_role == "owner" || _role == "admin");
+    bool OwnerCanManage => Session.IsGoldAdmin && _online && (_role == "owner" || _role == "admin");
+    // إدارة الفروع وإنشاؤها محصورة بحساب gold الأساسي فقط، بما يتوافق مع صلاحيات الخادم.
+    bool AdminCanAddBranch => Session.IsGoldAdmin && _online && (_role == "owner" || _role == "admin");
+    bool OwnerCanApprovePrices => Session.IsOwner && _online && (_role == "owner" || _role == "admin");
 
     public BranchesPage()
     {
@@ -111,7 +111,7 @@ public partial class BranchesPage : Page
         Pick(TimeoutCombo, s.TimeoutSeconds, 1); Pick(RetryCombo, s.RetryCount, 2); Pick(IntervalCombo, s.SyncIntervalMinutes, 0);
         AutoCheck.IsChecked = true; AutoCheck.IsEnabled = false; IntervalCombo.SelectedIndex = 0; IntervalCombo.IsEnabled = false; StartupCheck.IsChecked = s.SyncOnStartup; CloseCheck.IsChecked = s.SyncOnClose; NotifyCheck.IsChecked = s.NotifySyncStatus;
         LastOkText.Text = string.IsNullOrWhiteSpace(s.LastSuccessfulSync) ? T("آخر اتصال/مزامنة ناجحة: لم يحدث بعد") : T("آخر اتصال/مزامنة ناجحة: ") + s.LastSuccessfulSync;
-        var canConfigure = Session.IsAdmin;
+        var canConfigure = Session.IsGoldAdmin;
         SaveBtn.IsEnabled = canConfigure;
         SaveBtn.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
         AddBranchBtn.IsEnabled = AdminCanAddBranch;
@@ -120,7 +120,7 @@ public partial class BranchesPage : Page
         SyncNowBtn.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
         RetryFailedBtn.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
         BranchActionsCol.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
-        PriceDecisionCol.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
+        PriceDecisionCol.Visibility = OwnerCanApprovePrices ? Visibility.Visible : Visibility.Collapsed;
         UpdateBranchAccessNote();
         foreach (var c in new Control[] { ServerUrlBox, KeyBox, KeyPlain, TimeoutCombo, RetryCombo, IntervalCombo, AutoCheck, StartupCheck, CloseCheck, NotifyCheck }) c.IsEnabled = canConfigure;
     }
@@ -143,7 +143,7 @@ public partial class BranchesPage : Page
 
     void SaveSettings_Click(object s, RoutedEventArgs e)
     {
-        if (!Session.IsAdmin) { LanguageManager.Box(T("هذه الإعدادات لمدير النظام (Admin) فقط.")); return; }
+        if (!Session.IsGoldAdmin) { LanguageManager.Box(T("هذه الإعدادات متاحة لحساب مدير النظام الأساسي (gold) فقط.")); return; }
         if (!ReadUrl(out var url)) return;
         var x = AppSettingsStore.Load();
         x.ServerUrl = url; x.SyncKey = CurrentKey;
@@ -164,7 +164,7 @@ public partial class BranchesPage : Page
     void UpdateBranchAccessNote()
     {
         if (AdminCanAddBranch) BranchNote.Text = "";
-        else if (!Session.IsAdmin) BranchNote.Text = T("للعرض فقط — التحكم الكامل في الفروع وإعداداتها متاح لحساب مدير النظام (gold) فقط.");
+        else if (!Session.IsGoldAdmin) BranchNote.Text = T("للعرض فقط — التحكم الكامل في الفروع وإعداداتها متاح لحساب مدير النظام (gold) فقط.");
         else if (!_online) BranchNote.Text = T("لإضافة فرع، اتصل بالخادم أولًا بمفتاح الإدارة المركزي.");
         else BranchNote.Text = T("مفتاح الإدارة الحالي لا يملك صلاحية إنشاء الفروع.");
     }
@@ -192,12 +192,12 @@ public partial class BranchesPage : Page
             if (string.IsNullOrWhiteSpace(cfg.ServerUrl)) { _role = ""; _online = false; SetBadge(null, "غير مضبوط"); if (!silent) ConnMessage.Text = T("أدخل عنوان الخادم أولاً."); RenderService(); return; }
             var (ok, msg, role) = await CentralClient.TestAsync(cfg);
             _role = role; _online = ok;
-            SaveBtn.IsEnabled = Session.IsAdmin;
-            SaveBtn.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+            SaveBtn.IsEnabled = Session.IsGoldAdmin;
+            SaveBtn.Visibility = Session.IsGoldAdmin ? Visibility.Visible : Visibility.Collapsed;
             AddBranchBtn.IsEnabled = AdminCanAddBranch;
-            AddBranchBtn.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
-            BranchActionsCol.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
-            PriceDecisionCol.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+            AddBranchBtn.Visibility = Session.IsGoldAdmin ? Visibility.Visible : Visibility.Collapsed;
+            BranchActionsCol.Visibility = Session.IsGoldAdmin ? Visibility.Visible : Visibility.Collapsed;
+            PriceDecisionCol.Visibility = OwnerCanApprovePrices ? Visibility.Visible : Visibility.Collapsed;
             UpdateBranchAccessNote();
             SetBadge(ok, ok ? "متصل" : "غير متصل");
             ConnMessage.Text = T(msg);
@@ -210,9 +210,9 @@ public partial class BranchesPage : Page
                 var p = await CentralClient.SendAsync(HttpMethod.Get, "/api/admin/prices?status=pending", null, cfg);
                 if (p.status == 200) LoadPrices(JsonDocument.Parse(p.body).RootElement);
             }
-            else PriceNote.Text = T(Session.IsAdmin ? "عرض واعتماد الأسعار يحتاج الاتصال بمفتاح مدير النظام." : "عرض فقط — اعتماد الأسعار لمدير النظام (gold) فقط.");
-            if (!Session.IsAdmin && string.IsNullOrWhiteSpace(PriceNote.Text))
-                PriceNote.Text = T("عرض فقط — اعتماد أو رفض الأسعار متاح لحساب مدير النظام (gold) فقط.");
+            else PriceNote.Text = T(Session.IsOwner ? "اعتماد الأسعار يحتاج الاتصال بالخادم بمفتاح صاحب الشركة أو مدير النظام." : "عرض فقط — اعتماد الأسعار لصاحب الشركة أو مدير النظام فقط.");
+            if (!Session.IsOwner && string.IsNullOrWhiteSpace(PriceNote.Text))
+                PriceNote.Text = T("عرض فقط — اعتماد الأسعار متاح لصاحب الشركة أو مدير النظام فقط.");
             LoadLocalBranches(); RenderService(); LoadPendingAndLog();
         }
         catch (Exception ex) { ConnMessage.Text = ex.Message; }
@@ -517,7 +517,7 @@ public partial class BranchesPage : Page
     }
     async Task DecideAsync(object s, string verb)
     {
-        if (!OwnerCanManage) { LanguageManager.Box(T("اعتماد الأسعار لصاحب الشركة أو مدير النظام فقط.")); return; }
+        if (!OwnerCanApprovePrices) { LanguageManager.Box(T("اعتماد الأسعار لصاحب الشركة أو مدير النظام فقط مع اتصال الخادم.")); return; }
         if (s is not Button b || b.Tag == null) return;
         var r = await CentralClient.SendAsync(HttpMethod.Post, $"/api/admin/prices/{b.Tag}/{verb}");
         if (r.status != 200) LanguageManager.Box(T("تعذّر تنفيذ القرار: ") + (r.status == 0 ? r.body : r.status.ToString()));

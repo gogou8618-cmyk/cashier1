@@ -915,7 +915,7 @@ const DesktopBackupPanel: React.FC<{
   const cardBorder = 'var(--border)';
   const mutedColor = 'var(--text-muted)';
   const backupFolderPath = `C:\\Users\\${session.username || 'User'}\\AppData\\Local\\CashierGold\\Backups`;
-  const allowed = canAccessBackup(session.role);
+  const allowed = canAccessBackup(session.role, 'windows', session.username);
 
   useEffect(() => {
     const onOnline = () => setOnline(true);
@@ -1088,7 +1088,7 @@ const DesktopBackupPanel: React.FC<{
     }
   };
 
-  if (!canAccessBackup(session.role)) {
+  if (!canAccessBackup(session.role, 'windows', session.username)) {
     return (
       <div className="p-6">
         <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
@@ -1566,14 +1566,14 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   }, [userMenuOpen]);
 
   useEffect(() => {
-    if (session && !canAccessRoute(session.role, route)) {
+    if (session && !canAccessRoute(session.role, route, 'windows', session.username)) {
       setRoute(getDefaultRoute(session.role));
     }
   }, [session, route]);
 
   const visibleNav = useMemo(
-    () => WINDOWS_NAV.filter((n) => canAccessRoute(session?.role, n.route)),
-    [session?.role]
+    () => WINDOWS_NAV.filter((n) => canAccessRoute(session?.role, n.route, 'windows', session?.username)),
+    [session?.role, session?.username]
   );
 
   const handleDesktopLogin = async (u = username, p = password, c = companyCode) => {
@@ -1595,7 +1595,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   };
 
   const navigateRoute = (nextRoute: string, opts?: { lowStockOnly?: boolean; addProduct?: boolean }) => {
-    if (session && !canAccessRoute(session.role, nextRoute)) return;
+    if (session && !canAccessRoute(session.role, nextRoute, 'windows', session.username)) return;
     if (nextRoute === 'stock') {
       setStockNavOpts((prev) => ({
         lowStockOnly: Boolean(opts?.lowStockOnly),
@@ -1845,7 +1845,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   }
 
   // -------------------- WINDOWS MAIN DESKTOP SHELL --------------------
-  const activeRoute = canAccessRoute(session.role, route) ? route : getDefaultRoute(session.role);
+  const activeRoute = canAccessRoute(session.role, route, 'windows', session.username) ? route : getDefaultRoute(session.role);
 
   return (
     <div

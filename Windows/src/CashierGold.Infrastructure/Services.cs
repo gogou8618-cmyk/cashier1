@@ -62,6 +62,7 @@ public static class ShiftService
         var sh=new Shift{BranchId=branchId,UserId=userId,StartedAt=DateTime.Now,Status="Open"};
         db.Shifts.Add(sh); db.SaveChanges();
         try { var code = db.Branches.FirstOrDefault(x => x.Id == branchId)?.Code ?? "MAIN"; var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == userId); var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? ""; var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code, UserName = uname, DisplayName = dname }) }); db.SaveChanges(); } catch { }
+        AutomaticLocalBackup.TryCreateForShiftOpen();
         return sh;
     }
     public static Shift Close(AppDbContext db, Shift sh)
@@ -75,8 +76,10 @@ public static class ShiftService
             - returns.Where(x=>x.PaymentMethod=="Card").Select(x=>x.Total).ToList().Sum();
         sh.TraderPayments=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("دفع فاتورة لتاجر:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
         sh.ShopPurchases=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("شراء منتج للمحل:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
+        sh.GeneralExpenses=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&!x.Description.StartsWith("شراء منتج للمحل:")&&!x.Description.StartsWith("دفع فاتورة لتاجر:")&&x.CreatedAt>=sh.StartedAt&&x.CreatedAt<=DateTime.Now).Select(x=>x.Amount).ToList().Sum();
         sh.ClosedAt=DateTime.Now; sh.Status="Closed"; db.SaveChanges();
         try { var code = db.Branches.FirstOrDefault(x => x.Id == sh.BranchId)?.Code ?? "MAIN"; var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == sh.UserId); var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? ""; var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code, UserName = uname, DisplayName = dname }) }); db.SaveChanges(); } catch { }
+        AutomaticLocalBackup.TryCreateForShiftClose();
         return sh;
     }
 }
@@ -93,6 +96,8 @@ public class ReturnService
         var original = db.Sales.FirstOrDefault(x => x.Id == originalSaleId)
             ?? throw new Exception("الفاتورة الأصلية غير موجودة");
         if (original.IsReturn) throw new Exception("لا يمكن إرجاع فاتورة مرتجع");
+        if (!Session.IsOwner && ShiftService.OpenShift(db, original.BranchId, userId) == null)
+            throw new Exception("ابدأ شفت جديد قبل تسجيل المرتجع");
 
         var items = db.SaleItems.Where(x => x.SaleId == originalSaleId)
             .ToDictionary(x => x.Id);
@@ -101,6 +106,14 @@ public class ReturnService
         try
         {
             decimal total = 0;
+            var previousRefundedTotal = db.Sales.AsNoTracking()
+                .Where(x => x.IsReturn && x.OriginalSaleId == originalSaleId)
+                .Select(x => x.Total).ToList().Sum();
+            var remainingRefundAmount = Math.Max(0m, original.Total - previousRefundedTotal);
+            var returnPayloadItems = new List<object>();
+            var refundRatio = original.Subtotal > 0m
+                ? Math.Clamp(original.Total / original.Subtotal, 0m, 1m)
+                : 1m;
             var ret = new Sale
             {
                 InvoiceNo = $"R-{DateTime.Now:yyyyMMddHHmmssfff}",
@@ -123,14 +136,31 @@ public class ReturnService
                 var remaining = line.Quantity - line.ReturnedQuantity;
                 if (qty > remaining) throw new Exception($"الكمية المطلوب إرجاعها أكبر من المتاح (المتاح: {remaining})");
 
-                var lineTotal = line.UnitPrice * qty;
+                // Refund the same proportional invoice discount that was applied to the original sale.
+                // Cumulative rounding prevents several partial returns from refunding more than the line's net value.
+                var beforeRefund = decimal.Round(line.Total * line.ReturnedQuantity / line.Quantity * refundRatio, 2, MidpointRounding.AwayFromZero);
+                var afterRefund = decimal.Round(line.Total * (line.ReturnedQuantity + qty) / line.Quantity * refundRatio, 2, MidpointRounding.AwayFromZero);
+                var proposedLineTotal = Math.Max(0m, afterRefund - beforeRefund);
+                var lineTotal = Math.Min(proposedLineTotal, remainingRefundAmount);
+                remainingRefundAmount = Math.Max(0m, remainingRefundAmount - lineTotal);
                 total += lineTotal;
                 line.ReturnedQuantity += qty;
 
+                var refundUnitPrice = qty > 0 ? lineTotal / qty : 0m;
                 db.SaleItems.Add(new SaleItem
                 {
                     SaleId = ret.Id, ProductId = line.ProductId, Quantity = qty,
-                    UnitPrice = line.UnitPrice, Total = lineTotal
+                    UnitPrice = refundUnitPrice, Discount = 0m, Total = lineTotal
+                });
+                var product = db.Products.FirstOrDefault(p => p.Id == line.ProductId);
+                returnPayloadItems.Add(new
+                {
+                    Barcode = product?.Barcode ?? "",
+                    Name = product?.Name ?? "",
+                    Quantity = qty,
+                    UnitPrice = refundUnitPrice,
+                    Discount = 0m,
+                    Total = lineTotal
                 });
                 inv.ApplyMovement(db, original.WarehouseId, line.ProductId, qty, "Return", original.InvoiceNo, userId);
             }
@@ -149,12 +179,7 @@ public class ReturnService
                 OriginalInvoiceNo = original.InvoiceNo,
                 BranchCode = db.Branches.FirstOrDefault(x => x.Id == original.BranchId)?.Code ?? "MAIN",
                 WarehouseName = db.Warehouses.FirstOrDefault(x => x.Id == original.WarehouseId)?.Name ?? "",
-                Items = requested.Select(l =>
-                {
-                    var line = items[l.saleItemId];
-                    var product = db.Products.FirstOrDefault(p => p.Id == line.ProductId);
-                    return new { Barcode = product?.Barcode ?? "", Quantity = l.qty, UnitPrice = line.UnitPrice, Total = line.UnitPrice * l.qty };
-                }).ToList()
+                Items = returnPayloadItems
             };
             db.SyncQueue.Add(new SyncQueue { EntityType = "Return", EntityId = ret.Id, Operation = "Create", Payload = System.Text.Json.JsonSerializer.Serialize(payload) });
 

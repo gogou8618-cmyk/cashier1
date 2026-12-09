@@ -21,20 +21,30 @@ android {
     def ksAlias = System.getenv("CASHIERGOLD_KEY_ALIAS") ?: project.findProperty("CASHIERGOLD_KEY_ALIAS")
     def ksKeyPass = System.getenv("CASHIERGOLD_KEY_PASSWORD") ?: project.findProperty("CASHIERGOLD_KEY_PASSWORD")
     def hasReleaseKeystore = ksPath && file(ksPath.toString()).exists() && ksPass && ksAlias && ksKeyPass
+    def isReleaseTask = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
+    if (isReleaseTask && !hasReleaseKeystore) {
+        throw new GradleException("Cashier Gold Release APK requires the original release keystore and matching passwords. Debug signing is not allowed for Release builds.")
+    }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
-            release {
+        release {
+            if (hasReleaseKeystore) {
                 storeFile file(ksPath.toString())
                 storePassword ksPass.toString()
                 keyAlias ksAlias.toString()
                 keyPassword ksKeyPass.toString()
+            } else {
+                // Never silently sign a distributable Release APK with the debug key.
+                storeFile file("$rootDir/release-signing-required.keystore")
+                storePassword "missing"
+                keyAlias "missing"
+                keyPassword "missing"
             }
         }
     }
     buildTypes {
         release {
-            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

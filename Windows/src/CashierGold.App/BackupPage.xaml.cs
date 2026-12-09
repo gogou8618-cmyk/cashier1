@@ -73,10 +73,7 @@ public partial class BackupPage : Page
         SafetyText.Text = ar ? "قبل الاستعادة سيُطلب التأكيد وتُنشأ نسخة أمان من قاعدة البيانات الحالية. النسخ السحابية مشفرة قبل الرفع." : "Restore requires confirmation and creates a safety copy first. Cloud archives are encrypted before upload.";
     }
 
-    private static bool IsAuthorized() => Session.IsLoggedIn &&
-        (string.Equals(Session.CurrentUser?.UserName, "gold", StringComparison.OrdinalIgnoreCase) ||
-         string.Equals(Session.CurrentUser?.Role, "Owner", StringComparison.OrdinalIgnoreCase) ||
-         string.Equals(Session.CurrentUser?.Role, "Admin", StringComparison.OrdinalIgnoreCase));
+    private static bool IsAuthorized() => Session.IsLoggedIn && Session.IsGoldAdmin;
 
     private void RequireAuthorization()
     {
@@ -530,7 +527,7 @@ public partial class BackupPage : Page
                 LocalAuto = LocalAutoCheck.IsChecked == true,
                 CloudAuto = CloudAutoCheck.IsChecked == true,
                 ScheduleIndex = Math.Clamp(ScheduleCombo.SelectedIndex, 0, 3),
-                Schedule = (ScheduleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "كل 15 دقيقة عند وجود تغييرات + عند تقفيل الشيفت",
+                Schedule = (ScheduleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "كل 15 دقيقة عند وجود تغييرات + عند فتح وتقفيل الشيفت",
                 UnmeteredOnly = false
             };
             BackupPreferences.Save(preferences);

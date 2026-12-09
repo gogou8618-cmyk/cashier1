@@ -1178,9 +1178,13 @@ function findActiveOpenShiftStart(
   events: MobileEvent[],
   latestShiftStatus?: string,
   latestShiftStartedAt?: string,
-  targetUser?: string
+  targetUser?: string | string[]
 ): number | null {
-  const userLow = (targetUser || '').trim().toLowerCase();
+  const userTargets = new Set(
+    (Array.isArray(targetUser) ? targetUser : [targetUser])
+      .map((v) => (v || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
   const shiftEvs = events
     .filter((ev) => ev.entityType === 'Shift')
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -1188,11 +1192,11 @@ function findActiveOpenShiftStart(
   for (const ev of shiftEvs) {
     const p = ev.payload as Record<string, unknown>;
     const sh = (p.Shift ?? p.shift ?? p) as Record<string, unknown>;
-    const evUser = getStr(sh, 'UserName', 'userName', 'CashierName', 'cashierName', 'EmployeeName', 'employeeName').trim().toLowerCase();
-    if (userLow && evUser && evUser !== userLow) continue;
+    const evUser = (ev.userName || getStr(p, 'UserName', 'userName') || getStr(sh, 'UserName', 'userName')).trim().toLowerCase();
+    if (userTargets.size && !userTargets.has(evUser)) continue;
     const action = getStr(sh, 'Action', 'action', 'Status', 'status', 'State', 'state').trim().toLowerCase();
     const isClosed = action.includes('close') || action.includes('end') || action.includes('closed') || Boolean(getStr(sh, 'EndedAt', 'endedAt', 'ClosedAt', 'closedAt'));
-    if (isClosed) return null;
+    if (isClosed || ev.operation.toLowerCase() === 'close') return null;
     if (action.includes('open') || action.includes('start') || ev.operation.toLowerCase() === 'start') {
       const t = new Date(getStr(sh, 'StartedAt', 'startedAt') || ev.createdAt).getTime();
       return Number.isFinite(t) ? t : Date.now();
@@ -1234,9 +1238,9 @@ export const DesktopShopPurchasePanel: React.FC<{
       const meDisplay = (session.displayName || '').trim().toLowerCase();
       const openStart = findActiveOpenShiftStart(
         ops.events,
-        summary?.latestShift?.status,
-        summary?.latestShift?.startedAt,
-        isOwner ? undefined : session.displayName || session.username
+        (isOwner ? summary?.latestShift : summary?.userLatestShift)?.status,
+        (isOwner ? summary?.latestShift : summary?.userLatestShift)?.startedAt,
+        isOwner ? undefined : [session.username, session.displayName]
       );
 
       const mapped = ops.events
@@ -1246,9 +1250,7 @@ export const DesktopShopPurchasePanel: React.FC<{
           if (!isOwner) {
             if (openStart === null) return false;
             if (Number.isFinite(evMs) && evMs < openStart) return false;
-          } else if (openStart !== null && Number.isFinite(evMs) && evMs < openStart) {
-            return false;
-          }
+
           const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
           const evUser = (
             getStr(ev.payload, 'UserName', 'userName', 'EmployeeName', 'employeeName', 'CashierName', 'cashierName') ||
@@ -1285,7 +1287,8 @@ export const DesktopShopPurchasePanel: React.FC<{
   const save = async () => {
     const branch = selectedBranch || 'MAIN';
     const summary = await client.mobileSummary(branch).catch(() => null);
-    if (summary?.latestShift?.status !== 'Open') {
+    const activeShift = summary?.userLatestShift;
+    if (!isOwner && activeShift?.status !== 'Open') {
       setMsg(tr(english, 'ابدأ شفت جديد أولاً.', 'Start a new shift first.'));
       return;
     }
@@ -1294,17 +1297,23 @@ export const DesktopShopPurchasePanel: React.FC<{
       setMsg(tr(english, 'أدخل وصف الشراء والمبلغ بشكل صحيح.', 'Enter a valid description and amount.'));
       return;
     }
-    const userLabel = session.displayName || session.username;
+    const nowIso = new Date().toISOString();
+    const desc = `شراء منتج للمحل: ${description.trim()}`;
     await client.createMobileOperation({
       requestId: crypto.randomUUID(),
       branchCode: branch,
-      entityType: 'Expense',
+      entityType: 'ShopPurchase',
       operation: 'Create',
       payload: {
-        Expense: { Description: `شراء منتج للمحل: ${description.trim()}`, Amount: val, UserName: userLabel, CreatedAt: new Date().toISOString() },
-        Description: `شراء منتج للمحل: ${description.trim()}`,
+        ProductName: description.trim(),
+        Description: desc,
+        Quantity: 1,
+        Price: val,
+        Total: val,
         Amount: val,
-        UserName: userLabel,
+        UserName: session.username,
+        DisplayName: session.displayName,
+        CreatedAt: nowIso,
       },
     });
     setDescription('');
@@ -1402,9 +1411,9 @@ export const DesktopTraderPaymentPanel: React.FC<{
       const meDisplay = (session.displayName || '').trim().toLowerCase();
       const openStart = findActiveOpenShiftStart(
         ops.events,
-        summary?.latestShift?.status,
-        summary?.latestShift?.startedAt,
-        isOwner ? undefined : session.displayName || session.username
+        (isOwner ? summary?.latestShift : summary?.userLatestShift)?.status,
+        (isOwner ? summary?.latestShift : summary?.userLatestShift)?.startedAt,
+        isOwner ? undefined : [session.username, session.displayName]
       );
 
       const mapped = ops.events
@@ -1414,9 +1423,7 @@ export const DesktopTraderPaymentPanel: React.FC<{
           if (!isOwner) {
             if (openStart === null) return false;
             if (Number.isFinite(evMs) && evMs < openStart) return false;
-          } else if (openStart !== null && Number.isFinite(evMs) && evMs < openStart) {
-            return false;
-          }
+
           const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
           const evUser = (
             getStr(ev.payload, 'UserName', 'userName', 'EmployeeName', 'employeeName', 'CashierName', 'cashierName') ||
@@ -1454,7 +1461,8 @@ export const DesktopTraderPaymentPanel: React.FC<{
   const save = async () => {
     const branch = selectedBranch || 'MAIN';
     const summary = await client.mobileSummary(branch).catch(() => null);
-    if (summary?.latestShift?.status !== 'Open') {
+    const activeShift = summary?.userLatestShift;
+    if (!isOwner && activeShift?.status !== 'Open') {
       setMsg(tr(english, 'ابدأ شفت جديد أولاً.', 'Start a new shift first.'));
       return;
     }
@@ -1468,17 +1476,20 @@ export const DesktopTraderPaymentPanel: React.FC<{
       return;
     }
     const desc = `دفع فاتورة لتاجر: ${traderName.trim()}${company.trim() ? ` | ${company.trim()}` : ''}${phone.trim() ? ` | ${phone.trim()}` : ''}`;
-    const userLabel = session.displayName || session.username;
     await client.createMobileOperation({
       requestId: crypto.randomUUID(),
       branchCode: branch,
-      entityType: 'Expense',
+      entityType: 'TraderPayment',
       operation: 'Create',
       payload: {
-        Expense: { Description: desc, Amount: val, UserName: userLabel, CreatedAt: new Date().toISOString() },
+        TraderName: traderName.trim(),
+        CompanyName: company.trim(),
+        Phone: phone.trim(),
         Description: desc,
         Amount: val,
-        UserName: userLabel,
+        UserName: session.username,
+        DisplayName: session.displayName,
+        CreatedAt: new Date().toISOString(),
       },
     });
     setTraderName('');

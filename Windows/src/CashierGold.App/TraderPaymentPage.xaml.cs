@@ -19,7 +19,7 @@ public partial class TraderPaymentPage:Page{
  void Save_Click(object s,RoutedEventArgs e){
   var branchId=Session.CurrentUser?.BranchId??1;
   var userId=Session.CurrentUser?.Id??1;
-  using(var check=new AppDbContext()){if(ShiftService.OpenShift(check,branchId,userId)==null){LanguageManager.Box(LanguageManager.T("ابدأ شفت جديد أولاً."));return;}}
+  if(!Session.IsOwner){using var check=new AppDbContext();if(ShiftService.OpenShift(check,branchId,userId)==null){LanguageManager.Box(LanguageManager.T("ابدأ شفت جديد أولاً."));return;}}
   var name=TraderName.Text.Trim();if(string.IsNullOrWhiteSpace(name)){LanguageManager.Box(LanguageManager.T("اسم التاجر إجباري."));return;}
   if(!decimal.TryParse(Amount.Text,out var amount)||amount<=0){LanguageManager.Box(LanguageManager.T("أدخل مبلغاً صحيحاً."));return;}
   using var db=new AppDbContext();

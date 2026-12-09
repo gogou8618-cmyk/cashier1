@@ -190,7 +190,7 @@ async function issueSession(env, username, companyCode = "MAIN") {
 const ALLOWED_USER_ROLES = new Set(["owner", "admin", "manager", "cashier"]);
 const MANAGER_AND_ABOVE_ROLES = new Set(["owner", "admin", "manager"]);
 const CASHIER_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
-const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
+const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
 
 function isAllowedMobileWriteOperation(type, operation) {
   if (type === "Shift") return operation === "Start" || operation === "Close";
@@ -208,7 +208,9 @@ async function lookupUserForCompany(env, username, companyCode) {
   if (cleanUser.toLowerCase() === "gold") {
     let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
     if (!row) {
-      row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' ORDER BY CASE WHEN lower(role)='admin' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").first();
+      // Never resolve a tenant's ordinary "gold" user as the global system administrator.
+      // The legacy system account lives in MAIN; newer deployments may use the dedicated SYSTEM row above.
+      row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN' ORDER BY CASE WHEN lower(role)='admin' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").first();
     }
     if (row) return { ...row, role: "Admin" };
     return null;
@@ -369,6 +371,15 @@ async function authenticate(req, env) {
 
 function isGoldAdmin(auth) {
   return !!auth.viaMasterKey || (!!auth.viaUserToken && auth.userRole === "admin" && String(auth.username || "").trim().toLowerCase() === "gold");
+}
+
+function isShiftScopedExpenseEvent(entityType, p) {
+  if (entityType === "ShopPurchase" || entityType === "TraderPayment") return true;
+  if (entityType !== "Expense") return false;
+  const category = String(p?.Category || p?.category || "").trim();
+  const desc = String(p?.Expense?.Description || p?.expense?.description || p?.Description || p?.description || "").trim();
+  return category === "ShopPurchase" || category === "TraderPayment" ||
+    desc.startsWith("شراء منتج للمحل:") || desc.startsWith("دفع فاتورة لتاجر:");
 }
 
 function isOwnerOrAdminActor(auth) {
@@ -696,10 +707,11 @@ async function handleMobileSummary(url, env, auth) {
       cashSales: Number(entity.CashSales ?? entity.cashSales ?? 0),
       cardSales: Number(entity.CardSales ?? entity.cardSales ?? 0),
       traderPayments: Number(entity.TraderPayments ?? entity.traderPayments ?? 0),
-      shopPurchases: Number(entity.ShopPurchases ?? entity.shopPurchases ?? 0)
+      shopPurchases: Number(entity.ShopPurchases ?? entity.shopPurchases ?? 0),
+      generalExpenses: Number(entity.GeneralExpenses ?? entity.generalExpenses ?? 0)
     };
     if (!latestShift) latestShift = shiftObj;
-    if (!userLatestShift && shiftObj.userName.toLowerCase() === String(auth.username || "").toLowerCase()) {
+    if (!userLatestShift && actorMatchesUser(shiftObj.userName, auth.username, auth.displayName)) {
       userLatestShift = shiftObj;
     }
   }
@@ -739,7 +751,7 @@ async function handleMobileSummary(url, env, auth) {
 }
 
 const MOBILE_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
-const MOBILE_WRITE_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
+const MOBILE_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
 function eventPayload(value) { try { return typeof value === "string" ? JSON.parse(value) : value; } catch { return {}; } }
 
 function normalizeIsoComparable(raw) {
@@ -807,20 +819,61 @@ async function getOpenShiftForUser(env, auth, branch) {
     if (!matches) continue;
     const status = String(shift.Status || shift.status || "").trim().toLowerCase();
     if (row.operation === "Start" && status !== "closed") {
-      return { startedAt: normalizeIsoComparable(shift.StartedAt || shift.startedAt || row.created_at) };
+      const startedAtRaw = String(shift.StartedAt || shift.startedAt || row.created_at || "");
+      return { startedAt: normalizeIsoComparable(startedAtRaw), startedAtRaw };
     }
     return null;
   }
   return null;
 }
 
-function isShiftScopedExpenseEvent(entityType, p) {
-  if (entityType === "ShopPurchase" || entityType === "TraderPayment") return true;
-  if (entityType !== "Expense") return false;
-  const category = String(p?.Category || p?.category || "").trim();
-  const desc = String(p?.Expense?.Description || p?.expense?.description || p?.Description || p?.description || "").trim();
-  return category === "ShopPurchase" || category === "TraderPayment" ||
-    desc.startsWith("شراء منتج للمحل:") || desc.startsWith("دفع فاتورة لتاجر:");
+async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
+  const startMs = new Date(startedAt || "").getTime();
+  if (!Number.isFinite(startMs)) return { cashSales: 0, cardSales: 0, traderPayments: 0, shopPurchases: 0, generalExpenses: 0 };
+  const rs = await env.DB.prepare(
+    "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 AND created_at>=? ORDER BY id ASC LIMIT 20000"
+  ).bind(auth.companyCode, branch, String(startedAt || "")).all();
+  let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0, generalExpenses = 0;
+  for (const row of (rs.results || [])) {
+    const p = eventPayload(row.payload);
+    const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
+    const eventMs = new Date(stamp || row.created_at || "").getTime();
+    if (!Number.isFinite(eventMs) || eventMs < startMs) continue;
+    const actor = extractEventActor(row, p);
+    if (!actorMatchesUser(actor, auth.username, auth.displayName)) continue;
+
+    if (row.entity_type === "Sale" || row.entity_type === "Return") {
+      if (row.entity_type === "Sale" && row.operation !== "Create") continue;
+      const sale = p?.Sale || p?.sale || p || {};
+      const total = Math.abs(Number(sale.Total ?? sale.total ?? 0));
+      if (!Number.isFinite(total)) continue;
+      const isReturn = row.entity_type === "Return" || sale.IsReturn === true || sale.isReturn === true;
+      const sign = isReturn ? -1 : 1;
+      const method = String(sale.PaymentMethod || sale.paymentMethod || "Cash").trim().toLowerCase();
+      if (method === "card") cardSales += sign * total;
+      else cashSales += sign * total;
+      continue;
+    }
+
+    if (row.entity_type === "ShopPurchase" || row.entity_type === "TraderPayment" || row.entity_type === "Expense") {
+      const expense = p?.Expense || p?.expense || p || {};
+      const amount = Number(expense.Amount ?? expense.amount ?? p?.Total ?? p?.total ?? p?.Price ?? p?.price ?? 0);
+      if (!Number.isFinite(amount) || amount <= 0) continue;
+      const category = String(p?.Category || p?.category || "").trim();
+      const description = String(expense.Description || expense.description || p?.Description || p?.description || "").trim();
+      if (row.entity_type === "ShopPurchase" || category === "ShopPurchase" || description.startsWith("شراء منتج للمحل:")) shopPurchases += amount;
+      else if (row.entity_type === "TraderPayment" || category === "TraderPayment" || description.startsWith("دفع فاتورة لتاجر:")) traderPayments += amount;
+      else generalExpenses += amount;
+    }
+  }
+  const roundMoney = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  return {
+    cashSales: roundMoney(cashSales),
+    cardSales: roundMoney(cardSales),
+    traderPayments: roundMoney(traderPayments),
+    shopPurchases: roundMoney(shopPurchases),
+    generalExpenses: roundMoney(generalExpenses)
+  };
 }
 
 async function handleMobileOperations(req, url, env, auth) {
@@ -946,9 +999,9 @@ async function handleMobileOperations(req, url, env, auth) {
           if (!actorMatchesUser(ev.userName, auth.username, auth.displayName)) return false;
           if (!openShift || (ev._ts && ev._ts < openShift.startedAt)) return false;
         } else if (isStaffScoped && (type === "ShopPurchase" || type === "TraderPayment")) {
-          if (!openShift || (ev._ts && ev._ts < openShift.startedAt)) return false;
+          if (!openShift || (ev._ts && ev._ts < openShift.startedAt) || !actorMatchesUser(ev.userName, auth.username, auth.displayName)) return false;
         } else if (isStaffScoped && type === "Expense" && isShiftScopedExpenseEvent(ev.entityType, ev.payload)) {
-          if (!openShift || (ev._ts && ev._ts < openShift.startedAt)) return false;
+          if (!openShift || (ev._ts && ev._ts < openShift.startedAt) || !actorMatchesUser(ev.userName, auth.username, auth.displayName)) return false;
         }
         return true;
       });
@@ -969,6 +1022,30 @@ async function handleMobileOperations(req, url, env, auth) {
   if (!isAllowedMobileWriteOperation(type, operation))
     return { status: 400, body: { error: "نوع الحدث غير صالح" } };
   if (!b.payload || typeof b.payload !== "object" || Array.isArray(b.payload)) return { status: 400, body: { error: "بيانات العملية غير صالحة" } };
+  if (isStaffScoped) {
+    const suppliedActor = String(b.payload.UserName || b.payload.userName || b.payload.EmployeeName || b.payload.employeeName || b.payload.CashierName || b.payload.cashierName || auth.username).trim();
+    if (!actorMatchesUser(suppliedActor, auth.username, auth.displayName)) {
+      return { status: 403, body: { error: "لا يمكن تسجيل عملية باسم مستخدم آخر" } };
+    }
+    b.payload.UserName = auth.username;
+    b.payload.DisplayName = auth.displayName || auth.username;
+    for (const key of ["EmployeeName", "employeeName", "CashierName", "cashierName", "CreatedBy", "createdBy"]) {
+      if (Object.prototype.hasOwnProperty.call(b.payload, key)) b.payload[key] = auth.username;
+    }
+    const salePayload = b.payload.Sale ?? b.payload.sale;
+    if (salePayload && typeof salePayload === "object") {
+      salePayload.CashierName = auth.username;
+      salePayload.EmployeeName = auth.username;
+    }
+    const expensePayload = b.payload.Expense ?? b.payload.expense;
+    if (expensePayload && typeof expensePayload === "object") expensePayload.UserName = auth.username;
+    const purchasePayload = b.payload.Purchase ?? b.payload.purchase;
+    if (purchasePayload && typeof purchasePayload === "object") purchasePayload.UserName = auth.username;
+  }
+  if (isStaffScoped && (type === "ShopPurchase" || type === "TraderPayment" || type === "Expense")) {
+    const openShift = await getOpenShiftForUser(env, auth, branch);
+    if (!openShift) return { status: 409, body: { error: "ابدأ شفتك أولاً قبل تسجيل المصروف أو مشتريات المحل أو مدفوعات التجار" } };
+  }
   if (type === "Product") {
     const bc = String(b.payload.Barcode || b.payload.barcode || "").trim();
     const nm = String(b.payload.Name || b.payload.name || "").trim();
@@ -989,13 +1066,12 @@ async function handleMobileOperations(req, url, env, auth) {
       return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة البيع" } };
     }
   }
-  if (type === "Return") {
-    const items = Array.isArray(b.payload.Items) ? b.payload.Items : (Array.isArray(b.payload.items) ? b.payload.items : []);
-    if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0))) {
-      return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة المرتجع" } };
-    }
+  if (type === "Expense") {
+    const expense = b.payload.Expense ?? b.payload.expense ?? b.payload;
+    const amount = Number(expense.Amount ?? expense.amount ?? b.payload.Amount ?? b.payload.amount ?? 0);
+    const description = String(expense.Description ?? expense.description ?? b.payload.Description ?? "").trim();
+    if (!(amount > 0) || !description) return { status: 400, body: { error: "أدخل وصف المصروف ومبلغًا صحيحًا" } };
   }
-  if (type === "Expense" && (!(Number(b.payload.Expense?.Amount ?? b.payload.Amount ?? b.payload.amount) > 0))) return { status: 400, body: { error: "مبلغ المصروف غير صالح" } };
   if (type === "ShopPurchase" && (!(Number(b.payload.Total ?? b.payload.Amount ?? b.payload.Price ?? 0) > 0) || !String(b.payload.ProductName || b.payload.Name || "").trim())) return { status: 400, body: { error: "اسم المنتج والمبلغ مطلوبان" } };
   if (type === "TraderPayment" && (!(Number(b.payload.Amount ?? 0) > 0) || !String(b.payload.TraderName || b.payload.SupplierName || "").trim())) return { status: 400, body: { error: "اسم التاجر والمبلغ مطلوبان" } };
   if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0)))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة الاستلام" } };
@@ -1013,6 +1089,24 @@ async function handleMobileOperations(req, url, env, auth) {
     const latestShift = await env.DB.prepare("SELECT operation FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 AND COALESCE(json_extract(payload,'$.UserName'),json_extract(payload,'$.userName'),'')=? ORDER BY id DESC LIMIT 1").bind(auth.companyCode, branch, userName).first();
     if (operation === "Start" && latestShift?.operation === "Start") return { status: 409, body: { error: "يوجد شيفت مفتوح لهذا المستخدم" } };
     if (operation === "Close" && latestShift?.operation !== "Start") return { status: 409, body: { error: "لا يوجد شيفت مفتوح لإغلاقه" } };
+    if (operation === "Close") {
+      const openShift = await getOpenShiftForUser(env, auth, branch);
+      if (openShift) {
+        const totals = await calculateShiftTotalsForUser(env, auth, branch, openShift.startedAtRaw || openShift.startedAt);
+        const shift = (b.payload.Shift ?? b.payload.shift ?? {}) ;
+        shift.Status = "Closed";
+        shift.StartedAt = openShift.startedAtRaw || openShift.startedAt;
+        shift.ClosedAt = String(shift.ClosedAt || shift.closedAt || b.payload.ClosedAt || now());
+        shift.CashSales = totals.cashSales;
+        shift.CardSales = totals.cardSales;
+        shift.TraderPayments = totals.traderPayments;
+        shift.ShopPurchases = totals.shopPurchases;
+        shift.GeneralExpenses = totals.generalExpenses;
+        b.payload.Shift = shift;
+        b.payload.UserName = auth.username;
+        b.payload.DisplayName = auth.displayName || auth.username;
+      }
+    }
   }
   const clientRequestId = String(b.requestId || "").trim();
   const eventId = clientRequestId ? (auth.companyCode + ":MOBILE:" + clientRequestId) : (auth.companyCode + ":MOBILE:" + crypto.randomUUID());
@@ -1025,6 +1119,7 @@ async function handleMobileOperations(req, url, env, auth) {
 }
 
 const roundReturnQty = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
+const roundReturnMoney = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 async function handleMobileReturn(req, env, auth) {
   if (!auth.viaUserToken || !ALLOWED_USER_ROLES.has(auth.userRole)) return { status: 403, body: { error: "تنفيذ المرتجع يتطلب تسجيل دخول مستخدم" } };
@@ -1038,8 +1133,12 @@ async function handleMobileReturn(req, env, auth) {
   const eventId = auth.companyCode + ":MOBILE_RETURN:" + requestId;
   const duplicate = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
   if (duplicate) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
+  if (isStaffRestrictedToBranch(auth)) {
+    const openShift = await getOpenShiftForUser(env, auth, branch);
+    if (!openShift) return { status: 409, body: { error: "ابدأ شفتك أولاً قبل تسجيل المرتجع" } };
+  }
 
-  let saleRow = null, original = null, saleItems = [], sold = new Map();
+  let saleRow = null, original = null, saleItems = [], sold = new Map(), grossByBarcode = new Map();
   let saleCursor = Number.MAX_SAFE_INTEGER;
   for (let page = 0; page < 50 && !saleRow; page++) {
     const sales = await env.DB.prepare("SELECT id,event_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Sale' AND operation='Create' AND held=0 AND id<? ORDER BY id DESC LIMIT 1000").bind(auth.companyCode, branch, saleCursor).all();
@@ -1056,7 +1155,12 @@ async function handleMobileReturn(req, env, auth) {
       for (const item of saleItems) {
         const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
         const qty = Number(item.Quantity ?? item.quantity ?? 0);
-        if (barcode && Number.isFinite(qty) && qty > 0) sold.set(barcode, roundReturnQty((sold.get(barcode) || 0) + qty));
+        if (barcode && Number.isFinite(qty) && qty > 0) {
+          sold.set(barcode, roundReturnQty((sold.get(barcode) || 0) + qty));
+          const unitPrice = Number(item.UnitPrice ?? item.unitPrice ?? item.Price ?? item.price ?? 0);
+          const gross = Number(item.Total ?? item.total ?? (unitPrice * qty));
+          if (Number.isFinite(gross) && gross >= 0) grossByBarcode.set(barcode, (grossByBarcode.get(barcode) || 0) + gross);
+        }
       }
       break;
     }
@@ -1066,10 +1170,14 @@ async function handleMobileReturn(req, env, auth) {
 
   const returnedEvents = await env.DB.prepare("SELECT payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 ORDER BY id DESC LIMIT 10000").bind(auth.companyCode, branch).all();
   const returned = new Map();
+  let alreadyRefundedTotal = 0;
   for (const row of (returnedEvents.results || [])) {
     const p = eventPayload(row.payload);
     const refInv = String(p.OriginalInvoiceNo ?? p.originalInvoiceNo ?? "").trim();
     if (refInv !== originalInvoiceNo) continue;
+    const priorReturnSale = p.Sale || p.sale || p;
+    const priorReturnAmount = Math.abs(Number(priorReturnSale.Total ?? priorReturnSale.total ?? 0));
+    if (Number.isFinite(priorReturnAmount)) alreadyRefundedTotal += priorReturnAmount;
     const rItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
     for (const item of rItems) {
       const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
@@ -1086,6 +1194,11 @@ async function handleMobileReturn(req, env, auth) {
     if (bc && Number.isFinite(rq) && rq > 0) balReturned.set(bc, roundReturnQty(Math.max(balReturned.get(bc) || 0, rq)));
   }
 
+  const invoiceSubtotal = Number(original.Subtotal ?? original.subtotal ?? original.Total ?? original.total ?? 0);
+  const invoiceTotal = Number(original.Total ?? original.total ?? invoiceSubtotal);
+  let remainingInvoiceRefund = Number.isFinite(invoiceTotal)
+    ? Math.max(0, invoiceTotal - alreadyRefundedTotal)
+    : 0;
   const seen = new Set(), lines = [];
   for (const item of b.items) {
     const barcode = String(item.barcode ?? item.Barcode ?? "").trim();
@@ -1104,13 +1217,27 @@ async function handleMobileReturn(req, env, auth) {
     if (!(quantity > 0)) {
       return { status: 409, body: { error: "كمية المرتجع أكبر من الكمية المتبقية", barcode, remaining } };
     }
-    const source = saleItems.find(x => String(x.Barcode ?? x.barcode ?? "").trim() === barcode) || {};
-    const unitPrice = Number(source.UnitPrice ?? source.unitPrice ?? source.Price ?? source.price ?? 0) || 0;
-    const lineTotal = Math.round((quantity * unitPrice + Number.EPSILON) * 100) / 100;
+    const sourceRows = saleItems.filter(x => String(x.Barcode ?? x.barcode ?? "").trim() === barcode);
+    const source = sourceRows[0] || {};
+    const grossTotal = grossByBarcode.get(barcode) ?? sourceRows.reduce((sum, x) => {
+      const qty = Number(x.Quantity ?? x.quantity ?? 0);
+      const price = Number(x.UnitPrice ?? x.unitPrice ?? x.Price ?? x.price ?? 0);
+      const lineTotal = Number(x.Total ?? x.total ?? (qty * price));
+      return sum + (Number.isFinite(lineTotal) && lineTotal >= 0 ? lineTotal : 0);
+    }, 0);
+    const refundRatio = Number.isFinite(invoiceSubtotal) && invoiceSubtotal > 0 && Number.isFinite(invoiceTotal)
+      ? Math.max(0, Math.min(1, invoiceTotal / invoiceSubtotal))
+      : 1;
+    const beforeRefund = roundReturnMoney(grossTotal * alreadyQty / Math.max(soldQty, 1e-9) * refundRatio);
+    const afterRefund = roundReturnMoney(grossTotal * (alreadyQty + quantity) / Math.max(soldQty, 1e-9) * refundRatio);
+    const proposedLineTotal = Math.max(0, afterRefund - beforeRefund);
+    const lineTotal = Math.min(proposedLineTotal, remainingInvoiceRefund);
+    remainingInvoiceRefund = Math.max(0, remainingInvoiceRefund - lineTotal);
+    const unitPrice = quantity > 0 ? lineTotal / quantity : 0;
     lines.push({ Barcode: barcode, Name: String(source.Name ?? source.name ?? barcode), Quantity: quantity, UnitPrice: unitPrice, Total: lineTotal });
   }
 
-  const total = Math.round((lines.reduce((sum, x) => sum + x.Total, 0) + Number.EPSILON) * 100) / 100;
+  const total = roundReturnMoney(lines.reduce((sum, x) => sum + x.Total, 0));
   const timestamp = now(), invoice = "R-MOB-" + Date.now();
   const salePayloadObj = eventPayload(saleRow.payload);
   const payload = {
@@ -1325,6 +1452,10 @@ async function handleBranchDesktopArchive(req, url, env, auth) {
 async function handleAdmin(req, url, env, auth) {
   if (auth.role !== "owner") return { status: 403, body: { error: "هذه العملية لصاحب الشركة أو مدير النظام فقط" } };
   const path = url.pathname, m = req.method;
+  const isBackupManagementPath = path === "/api/admin/backup" || path.startsWith("/api/admin/backup/");
+  if (isBackupManagementPath && !isGoldAdmin(auth)) {
+    return { status: 403, body: { error: "إدارة النسخ الاحتياطية والاستعادة متاحة لحساب gold فقط" } };
+  }
   const isAdminActor = auth.viaMasterKey || auth.userRole === "admin";
   const isOwnerActor = isAdminActor || auth.userRole === "owner";
   const isBranchAdminPath = path === "/api/admin/branches" || /^\/api\/admin\/branches\//.test(path);

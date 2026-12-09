@@ -112,22 +112,21 @@ export const ShopPurchasesView: React.FC<Props> = ({
     setMessage(null);
     try {
       const nowIso = new Date().toISOString();
-      const staff = session.displayName || session.username;
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),
         branchCode: formBranch,
-        entityType: 'Expense',
+        entityType: 'ShopPurchase',
         operation: 'Create',
         payload: {
-          Expense: {
-            Description: `شراء منتج للمحل: ${d}`,
-            Amount: amt,
-            CreatedAt: nowIso,
-          },
-          BranchCode: formBranch,
-          Category: 'ShopPurchase',
-          UserName: staff,
-          EmployeeName: staff,
+          ProductName: d,
+          Description: `شراء منتج للمحل: ${d}`,
+          Quantity: 1,
+          Price: amt,
+          Total: amt,
+          Amount: amt,
+          CreatedAt: nowIso,
+          UserName: session.username,
+          DisplayName: session.displayName,
         },
       });
       setMessage(tr(english, 'تم تسجيل شراء المنتج للمحل.', 'Shop purchase recorded.'));
