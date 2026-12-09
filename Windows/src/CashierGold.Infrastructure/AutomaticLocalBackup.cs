@@ -60,11 +60,19 @@ internal static class AutomaticLocalBackup
     public static void TryCreateAfterWrite() => TryCreate(force: false);
 
     /// <summary>Creates a safety snapshot for shift close even if routine automatic snapshots are disabled.</summary>
-    public static bool TryCreateForShiftOpen() => TryCreate(force: true);
+    public static bool TryCreateForShiftOpen()
+    {
+        var schedule = BackupPreferences.Load().ScheduleIndex;
+        return TryCreate(force: true, immediateCloud: schedule == 0);
+    }
 
-    public static bool TryCreateForShiftClose() => TryCreate(force: true);
+    public static bool TryCreateForShiftClose()
+    {
+        var schedule = BackupPreferences.Load().ScheduleIndex;
+        return TryCreate(force: true, immediateCloud: schedule == 0 || schedule == 3);
+    }
 
-    private static bool TryCreate(bool force)
+    private static bool TryCreate(bool force, bool immediateCloud = false)
     {
         if (!force && !BackupPreferences.Load().LocalAuto) return false;
         if (!File.Exists(DatabasePath)) return false;
@@ -73,7 +81,7 @@ internal static class AutomaticLocalBackup
         try
         {
             Gate.Wait();
-            try { CreateRollingSnapshot(immediateCloud: force); _lastSnapshotUtc = DateTime.UtcNow; return true; }
+            try { CreateRollingSnapshot(immediateCloud); _lastSnapshotUtc = DateTime.UtcNow; return true; }
             finally { Gate.Release(); }
         }
         catch (Exception ex)
