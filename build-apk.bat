@@ -15,6 +15,11 @@ if errorlevel 1 (
   exit /b 1
 )
 
+if not defined JAVA_HOME (
+  for /d %%D in ("%ProgramFiles%\Microsoft\jdk-21*") do (
+    if exist "%%~fD\bin\java.exe" set "JAVA_HOME=%%~fD"
+  )
+)
 if defined JAVA_HOME set "PATH=%JAVA_HOME%\bin;%PATH%"
 where java >nul 2>nul
 if errorlevel 1 (
