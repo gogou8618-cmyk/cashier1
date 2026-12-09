@@ -1170,10 +1170,14 @@ async function handleMobileReturn(req, env, auth) {
 
   const returnedEvents = await env.DB.prepare("SELECT payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 ORDER BY id DESC LIMIT 10000").bind(auth.companyCode, branch).all();
   const returned = new Map();
+  let alreadyRefundedTotal = 0;
   for (const row of (returnedEvents.results || [])) {
     const p = eventPayload(row.payload);
     const refInv = String(p.OriginalInvoiceNo ?? p.originalInvoiceNo ?? "").trim();
     if (refInv !== originalInvoiceNo) continue;
+    const priorReturnSale = p.Sale || p.sale || p;
+    const priorReturnAmount = Math.abs(Number(priorReturnSale.Total ?? priorReturnSale.total ?? 0));
+    if (Number.isFinite(priorReturnAmount)) alreadyRefundedTotal += priorReturnAmount;
     const rItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
     for (const item of rItems) {
       const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
@@ -1190,6 +1194,11 @@ async function handleMobileReturn(req, env, auth) {
     if (bc && Number.isFinite(rq) && rq > 0) balReturned.set(bc, roundReturnQty(Math.max(balReturned.get(bc) || 0, rq)));
   }
 
+  const invoiceSubtotal = Number(original.Subtotal ?? original.subtotal ?? original.Total ?? original.total ?? 0);
+  const invoiceTotal = Number(original.Total ?? original.total ?? invoiceSubtotal);
+  let remainingInvoiceRefund = Number.isFinite(invoiceTotal)
+    ? Math.max(0, invoiceTotal - alreadyRefundedTotal)
+    : 0;
   const seen = new Set(), lines = [];
   for (const item of b.items) {
     const barcode = String(item.barcode ?? item.Barcode ?? "").trim();
@@ -1216,14 +1225,14 @@ async function handleMobileReturn(req, env, auth) {
       const lineTotal = Number(x.Total ?? x.total ?? (qty * price));
       return sum + (Number.isFinite(lineTotal) && lineTotal >= 0 ? lineTotal : 0);
     }, 0);
-    const invoiceSubtotal = Number(original.Subtotal ?? original.subtotal ?? original.Total ?? original.total ?? 0);
-    const invoiceTotal = Number(original.Total ?? original.total ?? invoiceSubtotal);
     const refundRatio = Number.isFinite(invoiceSubtotal) && invoiceSubtotal > 0 && Number.isFinite(invoiceTotal)
       ? Math.max(0, Math.min(1, invoiceTotal / invoiceSubtotal))
       : 1;
     const beforeRefund = roundReturnMoney(grossTotal * alreadyQty / Math.max(soldQty, 1e-9) * refundRatio);
     const afterRefund = roundReturnMoney(grossTotal * (alreadyQty + quantity) / Math.max(soldQty, 1e-9) * refundRatio);
-    const lineTotal = Math.max(0, afterRefund - beforeRefund);
+    const proposedLineTotal = Math.max(0, afterRefund - beforeRefund);
+    const lineTotal = Math.min(proposedLineTotal, remainingInvoiceRefund);
+    remainingInvoiceRefund = Math.max(0, remainingInvoiceRefund - lineTotal);
     const unitPrice = quantity > 0 ? lineTotal / quantity : 0;
     lines.push({ Barcode: barcode, Name: String(source.Name ?? source.name ?? barcode), Quantity: quantity, UnitPrice: unitPrice, Total: lineTotal });
   }
