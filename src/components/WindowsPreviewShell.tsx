@@ -915,7 +915,7 @@ const DesktopBackupPanel: React.FC<{
   const cardBorder = 'var(--border)';
   const mutedColor = 'var(--text-muted)';
   const backupFolderPath = `C:\\Users\\${session.username || 'User'}\\AppData\\Local\\CashierGold\\Backups`;
-  const allowed = canAccessBackup(session.role);
+  const allowed = canAccessBackup(session.role, 'windows', session.username);
 
   useEffect(() => {
     const onOnline = () => setOnline(true);
@@ -1088,7 +1088,7 @@ const DesktopBackupPanel: React.FC<{
     }
   };
 
-  if (!canAccessBackup(session.role)) {
+  if (!canAccessBackup(session.role, 'windows', session.username)) {
     return (
       <div className="p-6">
         <div className="rounded-2xl border p-6 glass-card text-center space-y-2">
@@ -1572,7 +1572,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
   }, [session, route]);
 
   const visibleNav = useMemo(
-    () => WINDOWS_NAV.filter((n) => canAccessRoute(session?.role, n.route)),
+    () => WINDOWS_NAV.filter((n) => canAccessRoute(session?.role, n.route, 'windows', session?.username)),
     [session?.role]
   );
 
