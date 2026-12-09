@@ -698,7 +698,8 @@ async function handleMobileSummary(url, env, auth) {
       cashSales: Number(entity.CashSales ?? entity.cashSales ?? 0),
       cardSales: Number(entity.CardSales ?? entity.cardSales ?? 0),
       traderPayments: Number(entity.TraderPayments ?? entity.traderPayments ?? 0),
-      shopPurchases: Number(entity.ShopPurchases ?? entity.shopPurchases ?? 0)
+      shopPurchases: Number(entity.ShopPurchases ?? entity.shopPurchases ?? 0),
+      generalExpenses: Number(entity.GeneralExpenses ?? entity.generalExpenses ?? 0)
     };
     if (!latestShift) latestShift = shiftObj;
     if (!userLatestShift && actorMatchesUser(shiftObj.userName, auth.username, auth.displayName)) {
@@ -823,7 +824,7 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
   const rs = await env.DB.prepare(
     "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 ORDER BY id ASC LIMIT 20000"
   ).bind(auth.companyCode, branch).all();
-  let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0;
+  let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0, generalExpenses = 0;
   for (const row of (rs.results || [])) {
     const p = eventPayload(row.payload);
     const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
@@ -853,6 +854,7 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
       const description = String(expense.Description || expense.description || p?.Description || p?.description || "").trim();
       if (row.entity_type === "ShopPurchase" || category === "ShopPurchase" || description.startsWith("شراء منتج للمحل:")) shopPurchases += amount;
       else if (row.entity_type === "TraderPayment" || category === "TraderPayment" || description.startsWith("دفع فاتورة لتاجر:")) traderPayments += amount;
+      else generalExpenses += amount;
     }
   }
   const roundMoney = n => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -860,7 +862,8 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
     cashSales: roundMoney(cashSales),
     cardSales: roundMoney(cardSales),
     traderPayments: roundMoney(traderPayments),
-    shopPurchases: roundMoney(shopPurchases)
+    shopPurchases: roundMoney(shopPurchases),
+    generalExpenses: roundMoney(generalExpenses)
   };
 }
 
@@ -1093,6 +1096,7 @@ async function handleMobileOperations(req, url, env, auth) {
         shift.CardSales = totals.cardSales;
         shift.TraderPayments = totals.traderPayments;
         shift.ShopPurchases = totals.shopPurchases;
+        shift.GeneralExpenses = totals.generalExpenses;
         b.payload.Shift = shift;
         b.payload.UserName = auth.username;
         b.payload.DisplayName = auth.displayName || auth.username;
