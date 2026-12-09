@@ -867,15 +867,6 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
   };
 }
 
-function isShiftScopedExpenseEvent(entityType, p) {
-  if (entityType === "ShopPurchase" || entityType === "TraderPayment") return true;
-  if (entityType !== "Expense") return false;
-  const category = String(p?.Category || p?.category || "").trim();
-  const desc = String(p?.Expense?.Description || p?.expense?.description || p?.Description || p?.description || "").trim();
-  return category === "ShopPurchase" || category === "TraderPayment" ||
-    desc.startsWith("شراء منتج للمحل:") || desc.startsWith("دفع فاتورة لتاجر:");
-}
-
 async function handleMobileOperations(req, url, env, auth) {
   if (!auth.viaUserToken || !ALLOWED_USER_ROLES.has(auth.userRole)) return { status: 403, body: { error: "عمليات التطبيق تتطلب تسجيل دخول مستخدم" } };
   const isCashier = auth.userRole === "cashier";
@@ -951,7 +942,7 @@ async function handleMobileOperations(req, url, env, auth) {
     let openShift = null;
     if (needStaffShiftScope) {
       openShift = await getOpenShiftForUser(env, auth, branch);
-      if (!openShift && (type === "Return" || type === "ShopPurchase" || type === "TraderPayment")) {
+      if (!openShift && (type === "Return" || type === "ShopPurchase" || type === "TraderPayment" || type === "Expense")) {
         return { status: 200, body: { branchCode: branch, events: [], hasMore: false, nextBeforeId: null } };
       }
     }
@@ -998,10 +989,8 @@ async function handleMobileOperations(req, url, env, auth) {
         if (isStaffScoped && type === "Return") {
           if (!actorMatchesUser(ev.userName, auth.username, auth.displayName)) return false;
           if (!openShift || (ev._ts && ev._ts < openShift.startedAt)) return false;
-        } else if (isStaffScoped && (type === "ShopPurchase" || type === "TraderPayment")) {
-          if (!openShift || (ev._ts && ev._ts < openShift.startedAt)) return false;
-        } else if (isStaffScoped && type === "Expense" && isShiftScopedExpenseEvent(ev.entityType, ev.payload)) {
-          if (!openShift || (ev._ts && ev._ts < openShift.startedAt)) return false;
+        } else if (isStaffScoped && (type === "ShopPurchase" || type === "TraderPayment" || type === "Expense")) {
+          if (!openShift || (ev._ts && ev._ts < openShift.startedAt) || !actorMatchesUser(ev.userName, auth.username, auth.displayName)) return false;
         }
         return true;
       });
