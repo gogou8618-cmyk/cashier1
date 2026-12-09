@@ -165,8 +165,9 @@ export const DesktopPosPanel: React.FC<{
               closedAt: getStr(fallbackShiftObj, 'ClosedAt', 'closedAt') || fallbackShiftEv.createdAt,
               cashSales: getNum(fallbackShiftObj, 'CashSales', 'cashSales'),
               cardSales: getNum(fallbackShiftObj, 'CardSales', 'cardSales'),
-              traderPayments: 0,
-              shopPurchases: 0,
+              traderPayments: getNum(fallbackShiftObj, 'TraderPayments', 'traderPayments'),
+              shopPurchases: getNum(fallbackShiftObj, 'ShopPurchases', 'shopPurchases'),
+              generalExpenses: getNum(fallbackShiftObj, 'GeneralExpenses', 'generalExpenses'),
             }
           : null);
       const isOpen = latestShift?.status === 'Open';
@@ -1556,6 +1557,7 @@ interface ShiftRow {
   cardSales: number;
   traderPayments: number;
   shopPurchases: number;
+  generalExpenses: number;
 }
 
 export const DesktopSalesShiftsPanel: React.FC<{
@@ -1602,35 +1604,50 @@ export const DesktopSalesShiftsPanel: React.FC<{
         let cardSales = getNum(sh, 'CardSales', 'cardSales');
         let traderPayments = getNum(sh, 'TraderPayments', 'traderPayments');
         let shopPurchases = getNum(sh, 'ShopPurchases', 'shopPurchases');
+        let generalExpenses = getNum(sh, 'GeneralExpenses', 'generalExpenses');
+        const userName = getStr(p, 'UserName', 'userName') || session.displayName || session.username;
+        const displayName = getStr(p, 'DisplayName', 'displayName');
+        const userTargets = new Set([userName, displayName].map((v) => (v || '').trim().toLowerCase()).filter(Boolean));
+        const reconcileCash = cashSales === 0;
+        const reconcileCard = cardSales === 0;
+        const reconcileTrader = traderPayments === 0;
+        const reconcileShop = shopPurchases === 0;
+        const reconcileGeneral = generalExpenses === 0;
 
-        // Reconcile from sales, returns & expenses in window when summary fields aren't populated
-        if (cashSales === 0 && cardSales === 0) {
+        // Reconcile legacy shift records without mixing another employee's transactions.
+        if (reconcileCash || reconcileCard || reconcileTrader || reconcileShop || reconcileGeneral) {
           for (const tx of events) {
             const txMs = new Date(tx.createdAt).getTime();
             if (txMs < startMs || txMs > endMs) continue;
-            if (tx.entityType === 'Sale') {
-              const s = (tx.payload.Sale ?? tx.payload.sale ?? tx.payload) as Record<string, unknown>;
-              const tot = getNum(s, 'Total', 'total');
-              const m = (getStr(s, 'PaymentMethod', 'paymentMethod') || 'Cash').toLowerCase();
-              const isRet = Boolean(s.IsReturn ?? s.isReturn);
-              if (m === 'card') cardSales += isRet ? -tot : tot;
-              else cashSales += isRet ? -tot : tot;
-            } else if (tx.entityType === 'Return') {
-              const s = (tx.payload.Sale ?? tx.payload.sale ?? tx.payload) as Record<string, unknown>;
-              const tot = getNum(s, 'Total', 'total');
-              const m = (getStr(s, 'PaymentMethod', 'paymentMethod') || 'Cash').toLowerCase();
-              if (m === 'card') cardSales -= tot;
-              else cashSales -= tot;
+            const txPayload = tx.payload as Record<string, unknown>;
+            const txSale = (txPayload.Sale ?? txPayload.sale ?? txPayload) as Record<string, unknown>;
+            const txExpense = (txPayload.Expense ?? txPayload.expense ?? txPayload) as Record<string, unknown>;
+            const txActor = (tx.userName || getStr(txPayload, 'UserName', 'userName') ||
+              getStr(txSale, 'CashierName', 'cashierName') ||
+              getStr(txExpense, 'UserName', 'userName') ||
+              getStr(txPayload, 'EmployeeName', 'employeeName')).trim().toLowerCase();
+            if (!txActor || !userTargets.has(txActor)) continue;
+
+            if ((tx.entityType === 'Sale' || tx.entityType === 'Return') && (reconcileCash || reconcileCard)) {
+              const tot = getNum(txSale, 'Total', 'total');
+              const m = (getStr(txSale, 'PaymentMethod', 'paymentMethod') || 'Cash').toLowerCase();
+              const isRet = tx.entityType === 'Return' || Boolean(txSale.IsReturn ?? txSale.isReturn);
+              if (m === 'card' && reconcileCard) cardSales += isRet ? -tot : tot;
+              else if (m !== 'card' && reconcileCash) cashSales += isRet ? -tot : tot;
+            } else if (tx.entityType === 'ShopPurchase' && reconcileShop) {
+              shopPurchases += getNum(txPayload, 'Total', 'total', 'Amount', 'amount', 'Price', 'price');
+            } else if (tx.entityType === 'TraderPayment' && reconcileTrader) {
+              traderPayments += getNum(txPayload, 'Amount', 'amount', 'Total', 'total');
             } else if (tx.entityType === 'Expense') {
-              const ex = (tx.payload.Expense ?? tx.payload.expense ?? tx.payload) as Record<string, unknown>;
-              const desc = getStr(ex, 'Description', 'description');
-              const amt = getNum(ex, 'Amount', 'amount', 'Total', 'total');
-              if (desc.startsWith('دفع فاتورة لتاجر:')) traderPayments += amt;
-              else if (desc.startsWith('شراء منتج للمحل:')) shopPurchases += amt;
+              const desc = getStr(txExpense, 'Description', 'description');
+              const amt = getNum(txExpense, 'Amount', 'amount', 'Total', 'total');
+              if (desc.startsWith('دفع فاتورة لتاجر:') && reconcileTrader) traderPayments += amt;
+              else if (desc.startsWith('شراء منتج للمحل:') && reconcileShop) shopPurchases += amt;
+              else if (!desc.startsWith('دفع فاتورة لتاجر:') && !desc.startsWith('شراء منتج للمحل:') && reconcileGeneral) generalExpenses += amt;
             }
           }
-          cashSales = Math.max(0, cashSales);
-          cardSales = Math.max(0, cardSales);
+          if (reconcileCash) cashSales = Math.max(0, cashSales);
+          if (reconcileCard) cardSales = Math.max(0, cardSales);
         }
 
         built.push({
@@ -1646,6 +1663,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
           cardSales,
           traderPayments,
           shopPurchases,
+          generalExpenses,
         });
       }
 
@@ -1666,7 +1684,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
 
   const openShiftReport = (r: ShiftRow, idx: number) => {
     const prev = shifts.slice(idx + 1).find((x) => x.userName === r.userName);
-    const prevActualCash = prev ? Math.max(0, prev.cashSales - prev.traderPayments - prev.shopPurchases) : 0;
+    const prevActualCash = prev ? Math.max(0, prev.cashSales - prev.traderPayments - prev.shopPurchases - prev.generalExpenses) : 0;
     setActiveReport({ row: r, prevActualCash });
   };
 
@@ -1724,7 +1742,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
       {/* Exact تقرير الشفت modal matching SalesPage.xaml.cs lines 35-72 */}
       {activeReport && (() => {
         const r = activeReport.row;
-        const actualCash = Math.max(0, r.cashSales - r.traderPayments - r.shopPurchases);
+        const actualCash = Math.max(0, r.cashSales - r.traderPayments - r.shopPurchases - r.generalExpenses);
         const prevCash = activeReport.prevActualCash;
         const change = prevCash === 0 ? (actualCash > 0 ? 100 : 0) : ((actualCash - prevCash) / prevCash) * 100;
         const up = change >= 0;
@@ -1755,6 +1773,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                   { icon: 'pay_card', label: tr(english, 'إجمالي البيع بالبطاقة', 'Total card sales'), val: r.cardSales, strong: false },
                   { icon: 'trader_bill', label: tr(english, 'دفع فاتورة لتاجر', 'Trader payments'), val: r.traderPayments, strong: false },
                   { icon: 'shop_cost', label: tr(english, 'شراء منتج للمحل', 'Shop purchases'), val: r.shopPurchases, strong: false },
+                  { icon: 'expense', label: tr(english, 'مصروفات عامة', 'General expenses'), val: r.generalExpenses, strong: false },
                   { icon: 'shift_net', label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual cash net of expenses'), val: actualCash, strong: true },
                 ].map((m) => (
                   <div key={m.label} className="rounded-xl px-4 py-3 flex items-center justify-between glass-inset">
