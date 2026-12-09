@@ -61,8 +61,8 @@ export const ADMIN_ROUTES = new Set<string>([
   'branches',
 ]);
 
-export function isGoldAdmin(role?: string | null, username?: string | null): boolean {
-  return isAdminRole(role) && String(username || '').trim().toLowerCase() === 'gold';
+export function isGoldAdmin(_role?: string | null, username?: string | null): boolean {
+  return String(username || '').trim().toLowerCase() === 'gold';
 }
 
 export function canAccessRoute(
