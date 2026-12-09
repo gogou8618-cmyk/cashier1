@@ -387,7 +387,7 @@ public static class UiKit
         try
         {
             var settings = CashierGold.Infrastructure.AppSettingsStore.Load();
-            var receipt = settings.Receipt ?? new CashierGold.Infrastructure.ReceiptSettings();
+            var receipt = settings.Receipt ?? new CashierGold.Core.ReceiptSettings();
             var dlg = new PrintDialog();
             var resolvedQueue = PosHardwareService.ResolvePrintQueue(receipt.PrinterName);
             if (receipt.DirectPrintReceipt && resolvedQueue != null)
