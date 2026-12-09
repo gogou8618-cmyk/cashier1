@@ -494,6 +494,10 @@ ok(ownerMobProd.status === 201, "صاحب الشركة يعدّل السعر ا�
 const mainPullMobPrice = await (await worker.fetch(new Request("https://x/api/sync/pull?afterId=0&branchCode=MAIN", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
 ok(mainPullMobPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 77), "تحديث سعر المالك من الموبايل يصل لكل الفروع عبر CENTRAL");
 
+// Backup management is reserved for gold / the central master key, not ordinary company owners.
+const ownerBackupAccess = await worker.fetch(new Request("https://x/api/admin/backup", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env);
+ok(ownerBackupAccess.status === 403, "منع صاحب الشركة العادي من عرض وإدارة النسخ الاحتياطية");
+
 // Real encrypted cloud backup (keeps latest 2), full export, and point-in-time restore
 const restorePendingEventId = "MAIN:RESTORE-PENDING-PRICE-SEED";
 await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,1)")
@@ -504,12 +508,12 @@ await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_pr
 for (let k = 1; k <= 3; k++) {
   const upRes = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
     method: "POST",
-    headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+    headers: { "X-CashierGold-Key": "owner-secret", "content-type": "application/json" },
     body: JSON.stringify({ label: `Snap-${k}` })
   }), env);
   ok(upRes.status === 201 && (await upRes.json()).encrypted === true, `إنشاء ورفع نسخة سحابية مشفرة #${k}`);
 }
-const bkOverview = await (await worker.fetch(new Request("https://x/api/admin/backup", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+const bkOverview = await (await worker.fetch(new Request("https://x/api/admin/backup", { headers: { "X-CashierGold-Key": "owner-secret" } }), env)).json();
 const cloudCount = bkOverview.cloudBackups.filter(b => b.kind === "cloud").length;
 ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين فقط تلقائيًا");
 
@@ -518,7 +522,7 @@ await call("POST", "/api/sync/push", "owner-secret", [env2("POST-SNAP-EV", "MAIN
 const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
 ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
 
-const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { "X-CashierGold-Key": "owner-secret" } }), env)).json();
 ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && Array.isArray(exportedSnap.users) && Array.isArray(exportedSnap.priceChanges) && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير الشركة والفروع والمستخدمين والأسعار والأحداث دون بصمات كلمات المرور");
 
 const ownerBeforeRestore = await env.DB.prepare("SELECT display_name FROM owner_users WHERE lower(username)='ownermixed' AND company_code='MAIN'").first();
@@ -532,7 +536,7 @@ await env.DB.prepare("DELETE FROM branches WHERE code='BR2' AND company_code='MA
 env.BACKUP_KEY = "dedicated-backup-key-for-cashier-gold-tests-2026";
 const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
   method: "POST",
-  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  headers: { "X-CashierGold-Key": "owner-secret", "content-type": "application/json" },
   body: JSON.stringify({ source: "cloud" })
 }), env);
 const restoreJson = await restoreRes.json();
@@ -568,10 +572,18 @@ env.BACKUP_KEY_OLD = env.BACKUP_KEY;
 env.BACKUP_KEY = "new-dedicated-backup-key-for-cashier-gold-tests-2027";
 const restoreSafety = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
   method: "POST",
-  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  headers: { "X-CashierGold-Key": "owner-secret", "content-type": "application/json" },
   body: JSON.stringify({ source: "cloud", backupId: restoreJson.safetyBackupId })
 }), env);
 ok(restoreSafety.status === 200 && (await restoreSafety.json()).ok === true, "فك تشفير واستعادة النسخ القديمة بعد تدوير مفتاح BACKUP_KEY باستخدام BACKUP_KEY_OLD");
+
+// The legacy MAIN gold account must win over a same-named tenant user when SYSTEM has not been provisioned.
+await env.DB.prepare("UPDATE owner_users SET password_hash=?,role='Owner',display_name='MAIN Gold',updated_at=? WHERE lower(username)='gold' AND company_code='MAIN'")
+  .bind(hash100k, new Date(Date.now() - 60000).toISOString()).run();
+await env.DB.prepare("INSERT INTO owner_users(username,company_code,password_hash,role,display_name,branch_code,active,updated_at) VALUES(?,?,?,?,?,NULL,1,?)")
+  .bind("gold", "ACME", hash100k, "Owner", "ACME Gold Decoy", new Date(Date.now() + 60000).toISOString()).run();
+const legacyGoldLogin = await call("POST", "/api/auth/login", "", { username: "gold", password, companyCode: "MAIN" });
+ok(legacyGoldLogin.s === 200 && legacyGoldLogin.j.displayName === "MAIN Gold", "حل حساب gold القديم من MAIN دون ترقية حساب gold تابع لشركة أخرى");
 
 // Gold Bearer JWT has full branch control while Owner gets read-only status & 403 on mutations
 await env.DB.prepare("INSERT OR REPLACE INTO companies(code,name,active,created_at) VALUES('SYSTEM','SYSTEM',1,?)").bind(new Date().toISOString()).run();
