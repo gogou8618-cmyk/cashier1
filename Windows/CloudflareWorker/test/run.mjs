@@ -629,7 +629,7 @@ ok(shiftStartRes.status === 201, "الكاشير يفتح شفت للتحقق م
 
 const cashierSaleRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sale-shift-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SHIFT-SALE-1", Total: 100, PaymentMethod: "Cash", CashierName: "cashier-br1", CreatedAt: today + "T08:45:00" }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 2, UnitPrice: 50, Total: 100 }] } })
+  body: JSON.stringify({ requestId: "sale-shift-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SHIFT-SALE-1", Subtotal: 120, Discount: 20, Total: 100, PaymentMethod: "Cash", CashierName: "cashier-br1", CreatedAt: today + "T08:45:00" }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 2, UnitPrice: 60, Total: 120 }] } })
 }), env);
 ok(cashierSaleRes.status === 201, "تسجيل مبيعات الكاش ضمن شفت الكاشير");
 const cashierCardSaleRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
@@ -657,7 +657,7 @@ const cashierReturnRes = await worker.fetch(new Request("https://x/api/mobile/re
   body: JSON.stringify({ requestId: "ret-c-1", branchCode: "BR1", originalInvoiceNo: "SHIFT-SALE-1", items: [{ barcode: "SKU-BR1", quantity: 1 }] })
 }), env);
 const cashierReturnJson = await cashierReturnRes.json();
-ok(cashierReturnRes.status === 201, "الكاشير ينفذ المرتجع عبر المسار المحقق من الفاتورة والكمية");
+ok(cashierReturnRes.status === 201 && cashierReturnJson.total === 50, "المرتجع الجزئي يعيد نصف صافي الفاتورة بعد خصم الخصم الأصلي");
 await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: today + "T08:30:00" }, UserName: "desktopmgr" } })
