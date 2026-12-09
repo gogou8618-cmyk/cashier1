@@ -699,7 +699,7 @@ const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/o
 }), env);
 ok(managerExpenseRes.status === 201, "المدير يسجل مصروفًا عامًا أثناء شفته المفتوح");
 const managerOpenExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
-ok(managerOpenExpenses.events.length === 1 && managerOpenExpenses.events[0].userName === "desktopmgr", "المدير يشاهد المصروف العام المسجل أثناء شفته");
+ok(managerOpenExpenses.events.length === 1 && managerOpenExpenses.events[0].userName === "desktopmgr", "المدير يشاهد المصروف العام المسجل أثناء شفته: " + JSON.stringify(managerOpenExpenses));
 const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: today + "T17:00:00" }, UserName: "desktopmgr" } })
