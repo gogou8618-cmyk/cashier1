@@ -672,11 +672,15 @@ ok(managerReturnRes.status === 201, "المدير ينفذ المرتجع عبر
 const cOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
 const mOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
 const cOpenShop = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=ShopPurchase", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
+const cOpenTrader = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=TraderPayment", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
+const mOpenShop = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=ShopPurchase", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
+const mOpenTrader = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=TraderPayment", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
 ok(
   cOpenRet.events.length === 1 && cOpenRet.events[0].payload?.Sale?.InvoiceNo === cashierReturnJson.invoiceNo &&
   mOpenRet.events.length === 1 && mOpenRet.events[0].payload?.Sale?.InvoiceNo === managerReturnJson.invoiceNo &&
-  cOpenShop.events.length >= 1,
-  "كل مستخدم (كاشير/مدير) يرى مرتجعاته الخاصة فقط ومشتريات المحل في الشفت المفتوح"
+  cOpenShop.events.length >= 1 && cOpenTrader.events.length >= 1 &&
+  mOpenShop.events.length === 0 && mOpenTrader.events.length === 0,
+  "كل حساب يرى مرتجعات ومشتريات ومدفوعات شفته فقط دون معاملات موظف آخر"
 );
 
 // Close cashier shift -> cashier returns, shop purchases, trader payments disappear for cashier
