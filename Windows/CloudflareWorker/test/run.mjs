@@ -692,7 +692,7 @@ const cClosedTrader = await (await worker.fetch(new Request("https://x/api/mobil
 ok(cClosedRet.events.length === 0 && cClosedShop.events.length === 0 && cClosedTrader.events.length === 0, "بعد تقفيل الشفت تختفي المرتجعات ومشتريات المحل ودفع التجار عن الكاشير");
 const closedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' ORDER BY id DESC LIMIT 1").first();
 const closedShiftPayload = JSON.parse(closedShiftRow.payload).Shift;
-ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.StartedAt === today + "T08:00:00", "الخادم يحسب صافي نقدية الشفت والبطاقة والمصروفات من أحداث المستخدم ووقت بداية الشفت الحقيقي");
+ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.GeneralExpenses === 0 && closedShiftPayload.StartedAt === today + "T08:00:00", "الخادم يحسب صافي نقدية الشفت والبطاقة والمصروفات من أحداث المستخدم ووقت بداية الشفت الحقيقي");
 const noShiftShop = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sp-no-shift", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "أكياس", Amount: 20 } })
@@ -717,5 +717,24 @@ ok(
   ownerFilteredShop.events.length >= 1,
   "صاحب الشركة يرى السجل الكامل للمرتجعات والمصاريف بعد إغلاق الشفت مع التصفية باسم المستخدم"
 );
+
+const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "mgr-general-expense-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "فاتورة كهرباء", Amount: 40, CreatedAt: today + "T09:30:00" }, UserName: "desktopmgr" } })
+}), env);
+ok(managerExpenseRes.status === 201, "المدير يسجل المصروف العام أثناء شفته المفتوح");
+const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: today + "T17:30:00" }, UserName: "desktopmgr" } })
+}), env);
+ok(managerShiftCloseRes.status === 201, "إغلاق شفت المدير بنجاح");
+const managerClosedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' AND json_extract(payload,'$.UserName')='desktopmgr' ORDER BY id DESC LIMIT 1").first();
+const managerClosedShiftPayload = JSON.parse(managerClosedShiftRow.payload).Shift;
+ok(managerClosedShiftPayload.GeneralExpenses === 40, "إدراج المصروفات العامة في صافي تقرير الشفت");
+const ownerNoShiftExpense = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "owner-expense-no-shift", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "مصروف بدون شفت", Amount: 20 } } })
+}), env);
+ok(ownerNoShiftExpense.status === 409, "الخادم يشترط شفتًا مفتوحًا لحساب صاحب الشركة قبل تسجيل مصروف");
 
 console.log(`\n${pass} checks passed`);
