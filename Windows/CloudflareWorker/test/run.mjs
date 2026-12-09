@@ -237,7 +237,7 @@ const branchArchiveJson = await branchArchiveUpload.json();
 ok(branchArchiveUpload.status === 201 && branchArchiveJson.branchCode === "AC1", "مفتاح الفرع يرفع نسخته المشفرة إلى R2 لفرعه فقط");
 const ownerSecondArchive = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
   method: "POST",
-  headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
+  headers: goldAcmeHeaders,
   body: JSON.stringify({ branchCode: "AC2", label: "Second branch archive", payloadBase64: encryptedArchive, allowPrune: false })
 }), env);
 const ownerSecondArchiveJson = await ownerSecondArchive.json();
@@ -257,7 +257,7 @@ const branchLatest = await worker.fetch(new Request("https://x/api/admin/backup/
   headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
 }), env);
 const branchLatestJson = await branchLatest.json();
-ok(ownerSecondArchive.status === 201 && branchCannotUploadOther.status === 403 && branchCannotReadOther.status === 404 && branchOwnDownload.status === 200 && branchOwnDownloadJson.payloadBase64 === encryptedArchive && branchLatest.status === 200 && branchLatestJson.branchCode === "AC1", "عزل نسخ R2 بين الفروع مع السماح للفرع بتنزيل نسخته فقط");
+ok(ownerSecondArchive.status === 201 && branchCannotUploadOther.status === 403 && branchCannotReadOther.status === 404 && branchOwnDownload.status === 200 && branchOwnDownloadJson.payloadBase64 === encryptedArchive && branchLatest.status === 200 && branchLatestJson.branchCode === "AC1", "عزل نسخ R2 بين الفروع مع السماح للفرع بتنزيل نسخته فقط: " + JSON.stringify({ ownerSecondArchive: ownerSecondArchive.status, branchCannotUploadOther: branchCannotUploadOther.status, branchCannotReadOther: branchCannotReadOther.status, branchOwnDownload: branchOwnDownload.status, branchLatest: branchLatest.status, branchLatestCode: branchLatestJson.branchCode }));
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
 ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 2 && acmeStatus.branches.some(b => b.code === "AC1") && acmeStatus.branches.some(b => b.code === "AC2"), "حصر لوحة إدارة الفروع في الشركة المصادق عليها مع عرض فروعها فقط");
