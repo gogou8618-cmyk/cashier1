@@ -106,6 +106,9 @@ public class ReturnService
         try
         {
             decimal total = 0;
+            var refundRatio = original.Subtotal > 0m
+                ? Math.Clamp(original.Total / original.Subtotal, 0m, 1m)
+                : 1m;
             var ret = new Sale
             {
                 InvoiceNo = $"R-{DateTime.Now:yyyyMMddHHmmssfff}",
@@ -128,7 +131,11 @@ public class ReturnService
                 var remaining = line.Quantity - line.ReturnedQuantity;
                 if (qty > remaining) throw new Exception($"الكمية المطلوب إرجاعها أكبر من المتاح (المتاح: {remaining})");
 
-                var lineTotal = line.UnitPrice * qty;
+                // Refund the same proportional invoice discount that was applied to the original sale.
+                // Cumulative rounding prevents several partial returns from refunding more than the line's net value.
+                var beforeRefund = decimal.Round(line.Total * line.ReturnedQuantity / line.Quantity * refundRatio, 2, MidpointRounding.AwayFromZero);
+                var afterRefund = decimal.Round(line.Total * (line.ReturnedQuantity + qty) / line.Quantity * refundRatio, 2, MidpointRounding.AwayFromZero);
+                var lineTotal = Math.Max(0m, afterRefund - beforeRefund);
                 total += lineTotal;
                 line.ReturnedQuantity += qty;
 
