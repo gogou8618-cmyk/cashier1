@@ -40,7 +40,8 @@ public partial class BranchesPage : Page
     JsonElement? _status;                    // آخر استجابة /api/admin/status
     List<BranchRow> _rows = new();
     static string T(string s) => LanguageManager.T(s);
-    bool OwnerCanManage => Session.IsOwner && _role == "owner";
+    // مدير النظام المحلي (gold) يملك إدارة كل الفروع؛ يقبل الخادم دور owner أو admin لمفتاح الإدارة المركزي.
+    bool OwnerCanManage => Session.IsAdmin && _online && (_role == "owner" || _role == "admin");
     // إنشاء الفروع محصور بحساب مدير النظام المحلي (ومن ضمنه gold)،
     // مع اتصال ناجح ومفتاح إدارة معترف به من الخادم.
     bool AdminCanAddBranch => Session.IsAdmin && _online && (_role == "owner" || _role == "admin");
@@ -438,7 +439,7 @@ public partial class BranchesPage : Page
 
     async void RowEdit_Click(object s, RoutedEventArgs e)
     {
-        if (!OwnerCanManage || s is not Button btn || btn.Tag is not string code) { LanguageManager.Box(T("إدارة الفروع تحتاج صاحب الشركة أو مدير النظام مع مفتاح مالك متصل بالخادم.")); return; }
+        if (!OwnerCanManage || s is not Button btn || btn.Tag is not string code) { LanguageManager.Box(T("إدارة إعدادات الفروع متاحة لمدير النظام (gold) عند الاتصال بمفتاح الإدارة المركزي.")); return; }
         Branch? local;
         using (var db = new AppDbContext()) local = db.Branches.AsNoTracking().FirstOrDefault(x => x.Code == code);
         var w = MakeDialog("إعدادات الفرع " + code, 500, out var p);
