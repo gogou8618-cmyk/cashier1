@@ -1039,9 +1039,9 @@ async function handleMobileOperations(req, url, env, auth) {
     const purchasePayload = b.payload.Purchase ?? b.payload.purchase;
     if (purchasePayload && typeof purchasePayload === "object") purchasePayload.UserName = auth.username;
   }
-  if (isStaffScoped && (type === "ShopPurchase" || type === "TraderPayment" || (type === "Expense" && isShiftScopedExpenseEvent(type, b.payload)))) {
+  if (type === "ShopPurchase" || type === "TraderPayment" || type === "Expense") {
     const openShift = await getOpenShiftForUser(env, auth, branch);
-    if (!openShift) return { status: 409, body: { error: "ابدأ شفتك أولاً قبل تسجيل مشتريات المحل أو مدفوعات التجار" } };
+    if (!openShift) return { status: 409, body: { error: "ابدأ شفتك أولاً قبل تسجيل المصروف أو مشتريات المحل أو مدفوعات التجار" } };
   }
   if (type === "Product") {
     const bc = String(b.payload.Barcode || b.payload.barcode || "").trim();
