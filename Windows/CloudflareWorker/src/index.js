@@ -208,7 +208,9 @@ async function lookupUserForCompany(env, username, companyCode) {
   if (cleanUser.toLowerCase() === "gold") {
     let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
     if (!row) {
-      row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' ORDER BY CASE WHEN lower(role)='admin' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").first();
+      // Never resolve a tenant's ordinary "gold" user as the global system administrator.
+      // The legacy system account lives in MAIN; newer deployments may use the dedicated SYSTEM row above.
+      row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN' ORDER BY CASE WHEN lower(role)='admin' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").first();
     }
     if (row) return { ...row, role: "Admin" };
     return null;
@@ -1325,6 +1327,10 @@ async function handleBranchDesktopArchive(req, url, env, auth) {
 async function handleAdmin(req, url, env, auth) {
   if (auth.role !== "owner") return { status: 403, body: { error: "هذه العملية لصاحب الشركة أو مدير النظام فقط" } };
   const path = url.pathname, m = req.method;
+  const isBackupManagementPath = path === "/api/admin/backup" || path.startsWith("/api/admin/backup/");
+  if (isBackupManagementPath && !isGoldAdmin(auth)) {
+    return { status: 403, body: { error: "إدارة النسخ الاحتياطية والاستعادة متاحة لحساب gold فقط" } };
+  }
   const isAdminActor = auth.viaMasterKey || auth.userRole === "admin";
   const isOwnerActor = isAdminActor || auth.userRole === "owner";
   const isBranchAdminPath = path === "/api/admin/branches" || /^\/api\/admin\/branches\//.test(path);
