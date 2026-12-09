@@ -1595,7 +1595,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
         const startedIso = getStr(sh, 'StartedAt', 'startedAt') || ev.createdAt;
         const closedIso = getStr(sh, 'ClosedAt', 'closedAt');
         const statusRaw = getStr(sh, 'Status', 'status') || (ev.operation === 'Start' ? 'Open' : 'Closed');
-        const userName = getStr(p, 'UserName', 'userName') || session.displayName || session.username;
+        const userName = getStr(p, 'UserName', 'userName') || getStr(p, 'DisplayName', 'displayName');
 
         const startMs = new Date(startedIso).getTime();
         const endMs = closedIso ? new Date(closedIso).getTime() : Date.now();
