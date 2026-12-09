@@ -10,7 +10,7 @@ internal sealed class BackupPreferences
     public bool LocalAuto { get; set; } = true;
     public bool CloudAuto { get; set; } = true;
     public int ScheduleIndex { get; set; } = 0;
-    public string Schedule { get; set; } = "كل 15 دقيقة عند وجود تغييرات + عند تقفيل الشيفت";
+    public string Schedule { get; set; } = "كل 15 دقيقة عند وجود تغييرات + عند فتح وتقفيل الشيفت";
     public bool UnmeteredOnly { get; set; } = false;
 
     private static string FilePath => Path.Combine(AppDataPaths.Root, "backup-settings.json");
