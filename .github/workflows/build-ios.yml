@@ -14,7 +14,7 @@ on:
           - macos-26
           - macos-latest
   push:
-    branches: [main, master]
+    branches: [main, master, 'fix/**']
 
 permissions:
   contents: read
@@ -32,10 +32,15 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install dependencies and sync Capacitor iOS
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies, run checks, and sync Capacitor iOS
         run: |
-          npm install
-          npm run ios:sync
+          bun install --frozen-lockfile
+          bun run lint
+          bun run test
+          bun run ios:sync
 
       - name: Inspect Xcode environment
         working-directory: ios/App
@@ -92,6 +97,6 @@ jobs:
       - name: Upload Cashier Gold IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Cashier Gold iOS
+          name: Cashier Gold iOS (unsigned)
           path: Cashier Gold.ipa
           if-no-files-found: error
