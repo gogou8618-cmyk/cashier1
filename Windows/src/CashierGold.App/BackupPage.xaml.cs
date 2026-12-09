@@ -527,7 +527,7 @@ public partial class BackupPage : Page
                 LocalAuto = LocalAutoCheck.IsChecked == true,
                 CloudAuto = CloudAutoCheck.IsChecked == true,
                 ScheduleIndex = Math.Clamp(ScheduleCombo.SelectedIndex, 0, 3),
-                Schedule = (ScheduleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "كل 15 دقيقة عند وجود تغييرات + عند تقفيل الشيفت",
+                Schedule = (ScheduleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "كل 15 دقيقة عند وجود تغييرات + عند فتح وتقفيل الشيفت",
                 UnmeteredOnly = false
             };
             BackupPreferences.Save(preferences);
