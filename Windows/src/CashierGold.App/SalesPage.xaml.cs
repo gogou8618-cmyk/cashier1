@@ -23,12 +23,12 @@ public partial class SalesPage:Page{
   if((s as Button)?.Tag is not ShiftRow r)return;
   using var db=new AppDbContext();
   var currentSales=r.CashSales+r.CardSales;
-  var actualCash = Math.Max(0m, (r.CashSales + r.CardSales) - r.TraderPayments - r.ShopPurchases);
+  var actualCash = Math.Max(0m, r.CashSales - r.TraderPayments - r.ShopPurchases);
   var day=r.StartedAt.Date;
   var branchId=Session.CurrentUser?.BranchId??1;
   var previousShift=db.Shifts.AsNoTracking().Where(x=>x.UserId==r.UserId&&x.BranchId==branchId&&x.StartedAt<r.StartedAt).OrderByDescending(x=>x.StartedAt).FirstOrDefault();
   var previousSales=previousShift==null ? 0m : previousShift.CashSales + previousShift.CardSales;
-  var previousActualCash=previousShift==null ? 0m : Math.Max(0m, (previousShift.CashSales + previousShift.CardSales) - previousShift.TraderPayments - previousShift.ShopPurchases);
+  var previousActualCash=previousShift==null ? 0m : Math.Max(0m, previousShift.CashSales - previousShift.TraderPayments - previousShift.ShopPurchases);
   var change=previousActualCash==0m ? (actualCash>0m?100m:0m) : ((actualCash-previousActualCash)/previousActualCash)*100m;
   bool ar=LanguageManager.IsArabic; string cur=LanguageManager.Currency;
   var gold=new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#EAB949")); gold.Freeze(); var up=change>=0; 
