@@ -1224,7 +1224,7 @@ async function handleMobileReturn(req, env, auth) {
     const beforeRefund = roundReturnMoney(grossTotal * alreadyQty / Math.max(soldQty, 1e-9) * refundRatio);
     const afterRefund = roundReturnMoney(grossTotal * (alreadyQty + quantity) / Math.max(soldQty, 1e-9) * refundRatio);
     const lineTotal = Math.max(0, afterRefund - beforeRefund);
-    const unitPrice = soldQty > 0 ? grossTotal / soldQty : Number(source.UnitPrice ?? source.unitPrice ?? 0) || 0;
+    const unitPrice = quantity > 0 ? lineTotal / quantity : 0;
     lines.push({ Barcode: barcode, Name: String(source.Name ?? source.name ?? barcode), Quantity: quantity, UnitPrice: unitPrice, Total: lineTotal });
   }
 
