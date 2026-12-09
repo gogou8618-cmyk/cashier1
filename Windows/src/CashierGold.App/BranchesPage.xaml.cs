@@ -41,10 +41,9 @@ public partial class BranchesPage : Page
     List<BranchRow> _rows = new();
     static string T(string s) => LanguageManager.T(s);
     // مدير النظام المحلي (gold) يملك إدارة كل الفروع؛ يقبل الخادم دور owner أو admin لمفتاح الإدارة المركزي.
-    bool OwnerCanManage => Session.IsAdmin && _online && (_role == "owner" || _role == "admin");
-    // إنشاء الفروع محصور بحساب مدير النظام المحلي (ومن ضمنه gold)،
-    // مع اتصال ناجح ومفتاح إدارة معترف به من الخادم.
-    bool AdminCanAddBranch => Session.IsAdmin && _online && (_role == "owner" || _role == "admin");
+    bool OwnerCanManage => Session.IsGoldAdmin && _online && (_role == "owner" || _role == "admin");
+    // إدارة الفروع وإنشاؤها محصورة بحساب gold الأساسي فقط، بما يتوافق مع صلاحيات الخادم.
+    bool AdminCanAddBranch => Session.IsGoldAdmin && _online && (_role == "owner" || _role == "admin");
 
     public BranchesPage()
     {
