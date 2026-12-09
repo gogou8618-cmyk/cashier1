@@ -688,6 +688,8 @@ const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/o
   body: JSON.stringify({ requestId: "general-expense-manager-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "فاتورة كهرباء", Amount: 25, CreatedAt: today + "T10:00:00" }, UserName: "desktopmgr", EmployeeName: "desktopmgr" } })
 }), env);
 ok(managerExpenseRes.status === 201, "المدير يسجل مصروفًا عامًا أثناء شفته المفتوح");
+const managerOpenExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
+ok(managerOpenExpenses.events.length === 1 && managerOpenExpenses.events[0].userName === "desktopmgr", "المدير يشاهد المصروف العام المسجل أثناء شفته");
 const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: today + "T17:00:00" }, UserName: "desktopmgr" } })
@@ -736,21 +738,9 @@ ok(
   "صاحب الشركة يرى السجل الكامل للمرتجعات والمصاريف بعد إغلاق الشفت مع التصفية باسم المستخدم"
 );
 
-const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
-  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "mgr-general-expense-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "فاتورة كهرباء", Amount: 40, CreatedAt: today + "T09:30:00" }, UserName: "desktopmgr" } })
-}), env);
-ok(managerExpenseRes.status === 201, "المدير يسجل المصروف العام أثناء شفته المفتوح");
-const managerOpenExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
-ok(managerOpenExpenses.events.length === 1 && managerOpenExpenses.events[0].userName === "desktopmgr", "المدير يشاهد مصروفاته الشخصية فقط أثناء شفته المفتوح");
-const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
-  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: today + "T17:30:00" }, UserName: "desktopmgr" } })
-}), env);
-ok(managerShiftCloseRes.status === 201, "إغلاق شفت المدير بنجاح");
-const managerClosedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' AND json_extract(payload,'$.UserName')='desktopmgr' ORDER BY id DESC LIMIT 1").first();
-const managerClosedShiftPayload = JSON.parse(managerClosedShiftRow.payload).Shift;
-ok(managerClosedShiftPayload.GeneralExpenses === 40, "إدراج المصروفات العامة في صافي تقرير الشفت");
+const managerClosedExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
+const ownerExpenseHistory = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
+ok(managerClosedExpenses.events.length === 1 && ownerExpenseHistory.events.length === 1, "سجل المصروفات العامة يظل ظاهرًا لإدارة الفرع وصاحب الشركة بعد إغلاق الشفت");
 const managerClosedExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
 const ownerExpenseHistory = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();
 ok(managerClosedExpenses.events.length === 1 && ownerExpenseHistory.events.length === 1, "سجل المصروفات العامة يظل ظاهرًا لإدارة الفرع وصاحب الشركة بعد إغلاق الشفت");
