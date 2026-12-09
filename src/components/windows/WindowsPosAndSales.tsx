@@ -1772,7 +1772,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                   { icon: 'pay_card', label: tr(english, 'إجمالي البيع بالبطاقة', 'Total card sales'), val: r.cardSales, strong: false },
                   { icon: 'trader_bill', label: tr(english, 'دفع فاتورة لتاجر', 'Trader payments'), val: r.traderPayments, strong: false },
                   { icon: 'shop_cost', label: tr(english, 'شراء منتج للمحل', 'Shop purchases'), val: r.shopPurchases, strong: false },
-                  { icon: 'expense', label: tr(english, 'مصروفات عامة', 'General expenses'), val: r.generalExpenses, strong: false },
+                  { icon: 'expense_log', label: tr(english, 'مصروفات عامة', 'General expenses'), val: r.generalExpenses, strong: false },
                   { icon: 'shift_net', label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual cash net of expenses'), val: actualCash, strong: true },
                 ].map((m) => (
                   <div key={m.label} className="rounded-xl px-4 py-3 flex items-center justify-between glass-inset">
