@@ -745,6 +745,6 @@ const ownerNoShiftExpense = await worker.fetch(new Request("https://x/api/mobile
   method: "POST", headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "owner-expense-no-shift", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "مصروف بدون شفت", Amount: 20 } } })
 }), env);
-ok(ownerNoShiftExpense.status === 409, "الخادم يشترط شفتًا مفتوحًا لحساب صاحب الشركة قبل تسجيل مصروف");
+ok(ownerNoShiftExpense.status === 201, "صاحب الشركة يستطيع تسجيل مصروف دون شفت، بينما يظل الشفت إلزاميًا للمدير والكاشير");
 
 console.log(`\n${pass} checks passed`);
