@@ -1119,6 +1119,7 @@ async function handleMobileOperations(req, url, env, auth) {
 }
 
 const roundReturnQty = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
+const roundReturnMoney = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 async function handleMobileReturn(req, env, auth) {
   if (!auth.viaUserToken || !ALLOWED_USER_ROLES.has(auth.userRole)) return { status: 403, body: { error: "تنفيذ المرتجع يتطلب تسجيل دخول مستخدم" } };
@@ -1137,7 +1138,7 @@ async function handleMobileReturn(req, env, auth) {
     if (!openShift) return { status: 409, body: { error: "ابدأ شفتك أولاً قبل تسجيل المرتجع" } };
   }
 
-  let saleRow = null, original = null, saleItems = [], sold = new Map();
+  let saleRow = null, original = null, saleItems = [], sold = new Map(), grossByBarcode = new Map();
   let saleCursor = Number.MAX_SAFE_INTEGER;
   for (let page = 0; page < 50 && !saleRow; page++) {
     const sales = await env.DB.prepare("SELECT id,event_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Sale' AND operation='Create' AND held=0 AND id<? ORDER BY id DESC LIMIT 1000").bind(auth.companyCode, branch, saleCursor).all();
@@ -1154,7 +1155,12 @@ async function handleMobileReturn(req, env, auth) {
       for (const item of saleItems) {
         const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
         const qty = Number(item.Quantity ?? item.quantity ?? 0);
-        if (barcode && Number.isFinite(qty) && qty > 0) sold.set(barcode, roundReturnQty((sold.get(barcode) || 0) + qty));
+        if (barcode && Number.isFinite(qty) && qty > 0) {
+          sold.set(barcode, roundReturnQty((sold.get(barcode) || 0) + qty));
+          const unitPrice = Number(item.UnitPrice ?? item.unitPrice ?? item.Price ?? item.price ?? 0);
+          const gross = Number(item.Total ?? item.total ?? (unitPrice * qty));
+          if (Number.isFinite(gross) && gross >= 0) grossByBarcode.set(barcode, (grossByBarcode.get(barcode) || 0) + gross);
+        }
       }
       break;
     }
@@ -1202,13 +1208,27 @@ async function handleMobileReturn(req, env, auth) {
     if (!(quantity > 0)) {
       return { status: 409, body: { error: "كمية المرتجع أكبر من الكمية المتبقية", barcode, remaining } };
     }
-    const source = saleItems.find(x => String(x.Barcode ?? x.barcode ?? "").trim() === barcode) || {};
-    const unitPrice = Number(source.UnitPrice ?? source.unitPrice ?? source.Price ?? source.price ?? 0) || 0;
-    const lineTotal = Math.round((quantity * unitPrice + Number.EPSILON) * 100) / 100;
+    const sourceRows = saleItems.filter(x => String(x.Barcode ?? x.barcode ?? "").trim() === barcode);
+    const source = sourceRows[0] || {};
+    const grossTotal = grossByBarcode.get(barcode) ?? sourceRows.reduce((sum, x) => {
+      const qty = Number(x.Quantity ?? x.quantity ?? 0);
+      const price = Number(x.UnitPrice ?? x.unitPrice ?? x.Price ?? x.price ?? 0);
+      const lineTotal = Number(x.Total ?? x.total ?? (qty * price));
+      return sum + (Number.isFinite(lineTotal) && lineTotal >= 0 ? lineTotal : 0);
+    }, 0);
+    const invoiceSubtotal = Number(original.Subtotal ?? original.subtotal ?? original.Total ?? original.total ?? 0);
+    const invoiceTotal = Number(original.Total ?? original.total ?? invoiceSubtotal);
+    const refundRatio = Number.isFinite(invoiceSubtotal) && invoiceSubtotal > 0 && Number.isFinite(invoiceTotal)
+      ? Math.max(0, Math.min(1, invoiceTotal / invoiceSubtotal))
+      : 1;
+    const beforeRefund = roundReturnMoney(grossTotal * alreadyQty / Math.max(soldQty, 1e-9) * refundRatio);
+    const afterRefund = roundReturnMoney(grossTotal * (alreadyQty + quantity) / Math.max(soldQty, 1e-9) * refundRatio);
+    const lineTotal = Math.max(0, afterRefund - beforeRefund);
+    const unitPrice = soldQty > 0 ? grossTotal / soldQty : Number(source.UnitPrice ?? source.unitPrice ?? 0) || 0;
     lines.push({ Barcode: barcode, Name: String(source.Name ?? source.name ?? barcode), Quantity: quantity, UnitPrice: unitPrice, Total: lineTotal });
   }
 
-  const total = Math.round((lines.reduce((sum, x) => sum + x.Total, 0) + Number.EPSILON) * 100) / 100;
+  const total = roundReturnMoney(lines.reduce((sum, x) => sum + x.Total, 0));
   const timestamp = now(), invoice = "R-MOB-" + Date.now();
   const salePayloadObj = eventPayload(saleRow.payload);
   const payload = {
