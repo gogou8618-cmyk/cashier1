@@ -182,7 +182,7 @@ export function App() {
 
   // Global app-level scheduled auto-backup runner (desktop/Windows mode only — disabled on mobile)
   useEffect(() => {
-    if (!session || previewMode === 'mobile' || isNative || !canAccessBackup(session.role, 'windows')) return;
+    if (!session || previewMode === 'mobile' || isNative || !canAccessBackup(session.role, 'windows', session.username)) return;
     const runScheduledTick = async () => {
       if (autoBackupBusyRef.current) return;
       const isOnline = typeof navigator === 'undefined' || navigator.onLine;
@@ -322,14 +322,14 @@ export function App() {
     );
   }
 
-  const visiblePages = MAIN_PAGES.filter((p) => canAccessRoute(session.role, p.route, 'mobile'));
+  const visiblePages = MAIN_PAGES.filter((p) => canAccessRoute(session.role, p.route, 'mobile', session.username));
   const currentPage =
     visiblePages.find((p) => p.route === route) ??
     visiblePages.find((p) => p.route === getDefaultRoute(session.role, 'mobile')) ??
     visiblePages[0];
 
   const navigate = (nextRoute: string, opts?: { lowStockOnly?: boolean; addProduct?: boolean }) => {
-    if (!canAccessRoute(session.role, nextRoute, 'mobile')) return;
+    if (!canAccessRoute(session.role, nextRoute, 'mobile', session.username)) return;
     if (nextRoute === 'stock') {
       setStockNavOpts({ lowStockOnly: opts?.lowStockOnly, addProduct: opts?.addProduct, nonce: Date.now() });
     }
