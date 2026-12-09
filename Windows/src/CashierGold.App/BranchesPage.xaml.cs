@@ -142,7 +142,7 @@ public partial class BranchesPage : Page
 
     void SaveSettings_Click(object s, RoutedEventArgs e)
     {
-        if (!Session.IsAdmin) { LanguageManager.Box(T("هذه الإعدادات لمدير النظام (Admin) فقط.")); return; }
+        if (!Session.IsGoldAdmin) { LanguageManager.Box(T("هذه الإعدادات متاحة لحساب مدير النظام الأساسي (gold) فقط.")); return; }
         if (!ReadUrl(out var url)) return;
         var x = AppSettingsStore.Load();
         x.ServerUrl = url; x.SyncKey = CurrentKey;
@@ -163,7 +163,7 @@ public partial class BranchesPage : Page
     void UpdateBranchAccessNote()
     {
         if (AdminCanAddBranch) BranchNote.Text = "";
-        else if (!Session.IsAdmin) BranchNote.Text = T("للعرض فقط — التحكم الكامل في الفروع وإعداداتها متاح لحساب مدير النظام (gold) فقط.");
+        else if (!Session.IsGoldAdmin) BranchNote.Text = T("للعرض فقط — التحكم الكامل في الفروع وإعداداتها متاح لحساب مدير النظام (gold) فقط.");
         else if (!_online) BranchNote.Text = T("لإضافة فرع، اتصل بالخادم أولًا بمفتاح الإدارة المركزي.");
         else BranchNote.Text = T("مفتاح الإدارة الحالي لا يملك صلاحية إنشاء الفروع.");
     }
@@ -191,12 +191,12 @@ public partial class BranchesPage : Page
             if (string.IsNullOrWhiteSpace(cfg.ServerUrl)) { _role = ""; _online = false; SetBadge(null, "غير مضبوط"); if (!silent) ConnMessage.Text = T("أدخل عنوان الخادم أولاً."); RenderService(); return; }
             var (ok, msg, role) = await CentralClient.TestAsync(cfg);
             _role = role; _online = ok;
-            SaveBtn.IsEnabled = Session.IsAdmin;
-            SaveBtn.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+            SaveBtn.IsEnabled = Session.IsGoldAdmin;
+            SaveBtn.Visibility = Session.IsGoldAdmin ? Visibility.Visible : Visibility.Collapsed;
             AddBranchBtn.IsEnabled = AdminCanAddBranch;
-            AddBranchBtn.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
-            BranchActionsCol.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
-            PriceDecisionCol.Visibility = Session.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+            AddBranchBtn.Visibility = Session.IsGoldAdmin ? Visibility.Visible : Visibility.Collapsed;
+            BranchActionsCol.Visibility = Session.IsGoldAdmin ? Visibility.Visible : Visibility.Collapsed;
+            PriceDecisionCol.Visibility = Session.IsGoldAdmin ? Visibility.Visible : Visibility.Collapsed;
             UpdateBranchAccessNote();
             SetBadge(ok, ok ? "متصل" : "غير متصل");
             ConnMessage.Text = T(msg);
