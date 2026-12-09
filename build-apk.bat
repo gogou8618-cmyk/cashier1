@@ -24,6 +24,7 @@ if errorlevel 1 (
   exit /b 1
 )
 set "JAVA_VERSION="
+set "JAVA_MAJOR="
 for /f "tokens=3" %%V in ('java -version 2^>^&1 ^| findstr /i "version"') do set "JAVA_VERSION=%%~V"
 for /f "tokens=1 delims=." %%M in ("%JAVA_VERSION%") do set "JAVA_MAJOR=%%M"
 if not "%JAVA_MAJOR%"=="21" (
