@@ -1659,7 +1659,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
 
   const openShiftReport = (r: ShiftRow, idx: number) => {
     const prev = shifts.slice(idx + 1).find((x) => x.userName === r.userName);
-    const prevActualCash = prev ? Math.max(0, (prev.cashSales + prev.cardSales) - prev.traderPayments - prev.shopPurchases) : 0;
+    const prevActualCash = prev ? Math.max(0, prev.cashSales - prev.traderPayments - prev.shopPurchases) : 0;
     setActiveReport({ row: r, prevActualCash });
   };
 
@@ -1717,7 +1717,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
       {/* Exact تقرير الشفت modal matching SalesPage.xaml.cs lines 35-72 */}
       {activeReport && (() => {
         const r = activeReport.row;
-        const actualCash = Math.max(0, (r.cashSales + r.cardSales) - r.traderPayments - r.shopPurchases);
+        const actualCash = Math.max(0, r.cashSales - r.traderPayments - r.shopPurchases);
         const prevCash = activeReport.prevActualCash;
         const change = prevCash === 0 ? (actualCash > 0 ? 100 : 0) : ((actualCash - prevCash) / prevCash) * 100;
         const up = change >= 0;
