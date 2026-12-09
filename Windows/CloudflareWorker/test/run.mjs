@@ -195,14 +195,21 @@ const acmeBranch = await acmeBranchResponse.json();
 ok(acmeBranchResponse.status === 200 && !!acmeBranch.key, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
 env.BACKUP_BUCKET = testR2;
 const encryptedArchive = Buffer.from([0x43,0x47,0x42,0x41,...Array(28).fill(7)]).toString("base64");
-const archiveUpload = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+const acmeOwnerArchiveDenied = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
   method: "POST",
   headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "AC1", label: "Denied owner archive", payloadBase64: encryptedArchive, allowPrune: false })
+}), env);
+ok(acmeOwnerArchiveDenied.status === 403, "منع مالك الشركة من إدارة النسخ الاحتياطية؛ الصلاحية لحساب gold فقط");
+const goldAcmeHeaders = { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" };
+const archiveUpload = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+  method: "POST",
+  headers: goldAcmeHeaders,
   body: JSON.stringify({ branchCode: "AC1", label: "Test archive", payloadBase64: encryptedArchive, allowPrune: false })
 }), env);
 const archiveUploadJson = await archiveUpload.json();
 ok(archiveUpload.status === 201 && archiveUploadJson.storage === "r2" && archiveUploadJson.encrypted === true, "رفع أرشيف Windows مشفر إلى R2 مع نطاق الشركة والفرع: " + archiveUpload.status + " " + JSON.stringify(archiveUploadJson));
-const archiveDownload = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC1", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
+const archiveDownload = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC1", { headers: goldAcmeHeaders }), env);
 const archiveDownloadJson = await archiveDownload.json();
 ok(archiveDownload.status === 200 && archiveDownloadJson.payloadBase64 === encryptedArchive, "تنزيل أحدث أرشيف R2 والتحقق من تطابق البايتات");
 const crossCompanyArchive = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${archiveUploadJson.id}`, { headers: { "X-CashierGold-Key": "owner-secret" } }), env);
