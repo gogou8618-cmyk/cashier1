@@ -701,7 +701,7 @@ async function handleMobileSummary(url, env, auth) {
       shopPurchases: Number(entity.ShopPurchases ?? entity.shopPurchases ?? 0)
     };
     if (!latestShift) latestShift = shiftObj;
-    if (!userLatestShift && shiftObj.userName.toLowerCase() === String(auth.username || "").toLowerCase()) {
+    if (!userLatestShift && actorMatchesUser(shiftObj.userName, auth.username, auth.displayName)) {
       userLatestShift = shiftObj;
     }
   }
@@ -1028,12 +1028,15 @@ async function handleMobileOperations(req, url, env, auth) {
     for (const key of ["EmployeeName", "employeeName", "CashierName", "cashierName", "CreatedBy", "createdBy"]) {
       if (Object.prototype.hasOwnProperty.call(b.payload, key)) b.payload[key] = auth.username;
     }
-    if (b.payload.Sale && typeof b.payload.Sale === "object") {
-      b.payload.Sale.CashierName = auth.username;
-      b.payload.Sale.EmployeeName = auth.username;
+    const salePayload = b.payload.Sale ?? b.payload.sale;
+    if (salePayload && typeof salePayload === "object") {
+      salePayload.CashierName = auth.username;
+      salePayload.EmployeeName = auth.username;
     }
-    if (b.payload.Expense && typeof b.payload.Expense === "object") b.payload.Expense.UserName = auth.username;
-    if (b.payload.Purchase && typeof b.payload.Purchase === "object") b.payload.Purchase.UserName = auth.username;
+    const expensePayload = b.payload.Expense ?? b.payload.expense;
+    if (expensePayload && typeof expensePayload === "object") expensePayload.UserName = auth.username;
+    const purchasePayload = b.payload.Purchase ?? b.payload.purchase;
+    if (purchasePayload && typeof purchasePayload === "object") purchasePayload.UserName = auth.username;
   }
   if (isStaffScoped && (type === "ShopPurchase" || type === "TraderPayment" || (type === "Expense" && isShiftScopedExpenseEvent(type, b.payload)))) {
     const openShift = await getOpenShiftForUser(env, auth, branch);
