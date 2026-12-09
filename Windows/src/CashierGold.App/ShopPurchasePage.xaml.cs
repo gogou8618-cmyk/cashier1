@@ -19,7 +19,7 @@ public partial class ShopPurchasePage:Page{
  void Save_Click(object s,RoutedEventArgs e){
   var branchId=Session.CurrentUser?.BranchId??1;
   var userId=Session.CurrentUser?.Id??1;
-  using(var check=new AppDbContext()){if(ShiftService.OpenShift(check,branchId,userId)==null){LanguageManager.Box(LanguageManager.T("ابدأ شفت جديد أولاً."));return;}}
+  if(!Session.IsOwner){using var check=new AppDbContext();if(ShiftService.OpenShift(check,branchId,userId)==null){LanguageManager.Box(LanguageManager.T("ابدأ شفت جديد أولاً."));return;}}
   if(!decimal.TryParse(Amount.Text,out var amount)||amount<=0){LanguageManager.Box(LanguageManager.T("أدخل مبلغاً صحيحاً."));return;}
   var d=Description.Text.Trim();if(string.IsNullOrWhiteSpace(d)){LanguageManager.Box(LanguageManager.T("اكتب وصف الشراء."));return;}
   using var db=new AppDbContext();
