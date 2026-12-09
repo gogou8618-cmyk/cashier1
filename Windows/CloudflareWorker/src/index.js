@@ -190,7 +190,7 @@ async function issueSession(env, username, companyCode = "MAIN") {
 const ALLOWED_USER_ROLES = new Set(["owner", "admin", "manager", "cashier"]);
 const MANAGER_AND_ABOVE_ROLES = new Set(["owner", "admin", "manager"]);
 const CASHIER_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
-const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
+const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
 
 function isAllowedMobileWriteOperation(type, operation) {
   if (type === "Shift") return operation === "Start" || operation === "Close";
@@ -741,7 +741,7 @@ async function handleMobileSummary(url, env, auth) {
 }
 
 const MOBILE_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
-const MOBILE_WRITE_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
+const MOBILE_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
 function eventPayload(value) { try { return typeof value === "string" ? JSON.parse(value) : value; } catch { return {}; } }
 
 function normalizeIsoComparable(raw) {
@@ -971,6 +971,27 @@ async function handleMobileOperations(req, url, env, auth) {
   if (!isAllowedMobileWriteOperation(type, operation))
     return { status: 400, body: { error: "نوع الحدث غير صالح" } };
   if (!b.payload || typeof b.payload !== "object" || Array.isArray(b.payload)) return { status: 400, body: { error: "بيانات العملية غير صالحة" } };
+  if (isStaffScoped) {
+    const suppliedActor = String(b.payload.UserName || b.payload.userName || b.payload.EmployeeName || b.payload.employeeName || b.payload.CashierName || b.payload.cashierName || auth.username).trim();
+    if (!actorMatchesUser(suppliedActor, auth.username, auth.displayName)) {
+      return { status: 403, body: { error: "لا يمكن تسجيل عملية باسم مستخدم آخر" } };
+    }
+    b.payload.UserName = auth.username;
+    b.payload.DisplayName = auth.displayName || auth.username;
+    for (const key of ["EmployeeName", "employeeName", "CashierName", "cashierName", "CreatedBy", "createdBy"]) {
+      if (Object.prototype.hasOwnProperty.call(b.payload, key)) b.payload[key] = auth.username;
+    }
+    if (b.payload.Sale && typeof b.payload.Sale === "object") {
+      b.payload.Sale.CashierName = auth.username;
+      b.payload.Sale.EmployeeName = auth.username;
+    }
+    if (b.payload.Expense && typeof b.payload.Expense === "object") b.payload.Expense.UserName = auth.username;
+    if (b.payload.Purchase && typeof b.payload.Purchase === "object") b.payload.Purchase.UserName = auth.username;
+  }
+  if (isStaffScoped && (type === "ShopPurchase" || type === "TraderPayment" || (type === "Expense" && isShiftScopedExpenseEvent(type, b.payload)))) {
+    const openShift = await getOpenShiftForUser(env, auth, branch);
+    if (!openShift) return { status: 409, body: { error: "ابدأ شفتك أولاً قبل تسجيل مشتريات المحل أو مدفوعات التجار" } };
+  }
   if (type === "Product") {
     const bc = String(b.payload.Barcode || b.payload.barcode || "").trim();
     const nm = String(b.payload.Name || b.payload.name || "").trim();
@@ -989,12 +1010,6 @@ async function handleMobileOperations(req, url, env, auth) {
     const items = Array.isArray(b.payload.Items) ? b.payload.Items : (Array.isArray(b.payload.items) ? b.payload.items : []);
     if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0))) {
       return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة البيع" } };
-    }
-  }
-  if (type === "Return") {
-    const items = Array.isArray(b.payload.Items) ? b.payload.Items : (Array.isArray(b.payload.items) ? b.payload.items : []);
-    if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0))) {
-      return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة المرتجع" } };
     }
   }
   if (type === "Expense" && (!(Number(b.payload.Expense?.Amount ?? b.payload.Amount ?? b.payload.amount) > 0))) return { status: 400, body: { error: "مبلغ المصروف غير صالح" } };
