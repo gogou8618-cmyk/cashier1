@@ -110,7 +110,7 @@ public partial class BranchesPage : Page
         Pick(TimeoutCombo, s.TimeoutSeconds, 1); Pick(RetryCombo, s.RetryCount, 2); Pick(IntervalCombo, s.SyncIntervalMinutes, 0);
         AutoCheck.IsChecked = true; AutoCheck.IsEnabled = false; IntervalCombo.SelectedIndex = 0; IntervalCombo.IsEnabled = false; StartupCheck.IsChecked = s.SyncOnStartup; CloseCheck.IsChecked = s.SyncOnClose; NotifyCheck.IsChecked = s.NotifySyncStatus;
         LastOkText.Text = string.IsNullOrWhiteSpace(s.LastSuccessfulSync) ? T("آخر اتصال/مزامنة ناجحة: لم يحدث بعد") : T("آخر اتصال/مزامنة ناجحة: ") + s.LastSuccessfulSync;
-        var canConfigure = Session.IsAdmin;
+        var canConfigure = Session.IsGoldAdmin;
         SaveBtn.IsEnabled = canConfigure;
         SaveBtn.Visibility = canConfigure ? Visibility.Visible : Visibility.Collapsed;
         AddBranchBtn.IsEnabled = AdminCanAddBranch;
