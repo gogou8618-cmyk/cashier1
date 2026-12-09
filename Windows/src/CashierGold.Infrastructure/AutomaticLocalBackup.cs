@@ -71,7 +71,7 @@ internal static class AutomaticLocalBackup
         try
         {
             Gate.Wait();
-            try { CreateRollingSnapshot(); _lastSnapshotUtc = DateTime.UtcNow; return true; }
+            try { CreateRollingSnapshot(immediateCloud: force); _lastSnapshotUtc = DateTime.UtcNow; return true; }
             finally { Gate.Release(); }
         }
         catch (Exception ex)
@@ -88,7 +88,7 @@ internal static class AutomaticLocalBackup
         }
     }
 
-    private static void CreateRollingSnapshot()
+    private static void CreateRollingSnapshot(bool immediateCloud)
     {
         Directory.CreateDirectory(BackupDirectory);
         var id = Guid.NewGuid().ToString("N");
@@ -159,7 +159,8 @@ internal static class AutomaticLocalBackup
             File.Move(tempZip, current, true);
             var user = Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "النظام";
             File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tإنشاء نسخة محلية تلقائية\tنجاح\t{user}\tتم إنشاء النسخة والتحقق من سلامتها{Environment.NewLine}", Encoding.UTF8);
-            CloudBackupUploader.RequestThrottledUpload(current);
+            if (immediateCloud) CloudBackupUploader.RequestImmediateUpload(current);
+            else CloudBackupUploader.RequestThrottledUpload(current);
         }
         finally
         {
