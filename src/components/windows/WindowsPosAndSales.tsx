@@ -144,16 +144,15 @@ export const DesktopPosPanel: React.FC<{
         fetchMobileOperationsCompat(client, realBranches, targetBranch, undefined, { limit: 1000 }),
       ]);
 
-      const isOwner = isOwnerOrAdmin(session.role);
       const userTargets = new Set([session.username, session.displayName].map((v) => (v || '').trim().toLowerCase()).filter(Boolean));
       const fallbackShiftEv = allOps.events.find((ev) =>
         ev.entityType === 'Shift' &&
-        (isOwner || userTargets.has((ev.userName || getStr(ev.payload, 'UserName', 'userName')).trim().toLowerCase()))
+        userTargets.has((ev.userName || getStr(ev.payload, 'UserName', 'userName')).trim().toLowerCase())
       );
       const fallbackShiftObj = fallbackShiftEv
         ? ((fallbackShiftEv.payload?.Shift ?? fallbackShiftEv.payload?.shift ?? fallbackShiftEv.payload) as Record<string, unknown>)
         : null;
-      const shiftSummary = isOwner ? summary?.latestShift : summary?.userLatestShift;
+      const shiftSummary = summary?.userLatestShift;
       const latestShift =
         shiftSummary ??
         (fallbackShiftEv && fallbackShiftObj
