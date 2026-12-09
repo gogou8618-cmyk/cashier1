@@ -1289,7 +1289,7 @@ export const DesktopShopPurchasePanel: React.FC<{
   const save = async () => {
     const branch = selectedBranch || 'MAIN';
     const summary = await client.mobileSummary(branch).catch(() => null);
-    const activeShift = isOwner ? summary?.latestShift : summary?.userLatestShift;
+    const activeShift = summary?.userLatestShift;
     if (activeShift?.status !== 'Open') {
       setMsg(tr(english, 'ابدأ شفت جديد أولاً.', 'Start a new shift first.'));
       return;
@@ -1465,7 +1465,7 @@ export const DesktopTraderPaymentPanel: React.FC<{
   const save = async () => {
     const branch = selectedBranch || 'MAIN';
     const summary = await client.mobileSummary(branch).catch(() => null);
-    const activeShift = isOwner ? summary?.latestShift : summary?.userLatestShift;
+    const activeShift = summary?.userLatestShift;
     if (activeShift?.status !== 'Open') {
       setMsg(tr(english, 'ابدأ شفت جديد أولاً.', 'Start a new shift first.'));
       return;
