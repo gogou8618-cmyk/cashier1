@@ -21,6 +21,10 @@ android {
     def ksAlias = System.getenv("CASHIERGOLD_KEY_ALIAS") ?: project.findProperty("CASHIERGOLD_KEY_ALIAS")
     def ksKeyPass = System.getenv("CASHIERGOLD_KEY_PASSWORD") ?: project.findProperty("CASHIERGOLD_KEY_PASSWORD")
     def hasReleaseKeystore = ksPath && file(ksPath.toString()).exists() && ksPass && ksAlias && ksKeyPass
+    def isReleaseTask = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
+    if (isReleaseTask && !hasReleaseKeystore) {
+        throw new GradleException("Cashier Gold Release APK requires the original release keystore and matching passwords. Debug signing is not allowed for Release builds.")
+    }
 
     signingConfigs {
         if (hasReleaseKeystore) {
