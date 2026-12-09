@@ -809,7 +809,8 @@ async function getOpenShiftForUser(env, auth, branch) {
     if (!matches) continue;
     const status = String(shift.Status || shift.status || "").trim().toLowerCase();
     if (row.operation === "Start" && status !== "closed") {
-      return { startedAt: normalizeIsoComparable(shift.StartedAt || shift.startedAt || row.created_at) };
+      const startedAtRaw = String(shift.StartedAt || shift.startedAt || row.created_at || "");
+      return { startedAt: normalizeIsoComparable(startedAtRaw), startedAtRaw };
     }
     return null;
   }
@@ -1083,10 +1084,10 @@ async function handleMobileOperations(req, url, env, auth) {
     if (operation === "Close") {
       const openShift = await getOpenShiftForUser(env, auth, branch);
       if (openShift) {
-        const totals = await calculateShiftTotalsForUser(env, auth, branch, openShift.startedAt);
+        const totals = await calculateShiftTotalsForUser(env, auth, branch, openShift.startedAtRaw || openShift.startedAt);
         const shift = (b.payload.Shift ?? b.payload.shift ?? {}) ;
         shift.Status = "Closed";
-        shift.StartedAt = openShift.startedAt;
+        shift.StartedAt = openShift.startedAtRaw || openShift.startedAt;
         shift.ClosedAt = String(shift.ClosedAt || shift.closedAt || b.payload.ClosedAt || now());
         shift.CashSales = totals.cashSales;
         shift.CardSales = totals.cardSales;
