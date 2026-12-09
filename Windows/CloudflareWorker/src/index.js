@@ -1434,8 +1434,8 @@ async function handleAdmin(req, url, env, auth) {
     return { status: 403, body: { error: "إدارة الفروع متاحة لصاحب الشركة أو مدير النظام فقط" } };
   }
   const isPriceAdminPath = path === "/api/admin/prices" || /^\/api\/admin\/prices\//.test(path);
-  if (isPriceAdminPath && !isOwnerActor) {
-    return { status: 403, body: { error: "اعتماد الأسعار متاح لصاحب الشركة أو مدير النظام فقط" } };
+  if (isPriceAdminPath && !isGoldAdmin(auth)) {
+    return { status: 403, body: { error: "تعديل واعتماد سعر البيع الموحد متاح لحساب gold فقط" } };
   }
   const isStaffStatusPath = m === "GET" && path === "/api/admin/status";
   if (!isStaffStatusPath && !isOwnerActor) {
