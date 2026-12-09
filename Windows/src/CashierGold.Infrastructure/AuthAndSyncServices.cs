@@ -13,6 +13,7 @@ public static class Session
     public static bool IsLoggedIn => CurrentUser != null;
     public static bool Is(string role) => CurrentUser?.Role.Equals(role, StringComparison.OrdinalIgnoreCase) == true;
     public static bool IsAdmin => Is("Admin") || (CurrentUser?.UserName.Equals("gold", StringComparison.OrdinalIgnoreCase) ?? false);
+    public static bool IsGoldAdmin => CurrentUser?.UserName.Equals("gold", StringComparison.OrdinalIgnoreCase) == true;
     public static bool IsOwner => Is("Owner") || IsAdmin;
     public static bool IsManager => IsOwner || Is("Manager");
     public static bool Can(string feature) => feature switch
@@ -31,7 +32,7 @@ public static class Session
         "Reports" => IsManager,
         "Settings" => IsOwner,
         "Users" => IsOwner,
-        "Backup" => IsOwner,
+        "Backup" => IsGoldAdmin,
         _ => false
     };
 }
