@@ -23,8 +23,11 @@ public partial class ExpensePage : Page
         if (string.IsNullOrWhiteSpace(description)) { LanguageManager.Box(LanguageManager.T("اكتب وصف المصروف.")); return; }
         var branchId = Session.CurrentUser?.BranchId ?? 1;
         var userId = Session.CurrentUser?.Id ?? 1;
-        using (var check = new AppDbContext())
+        if (!Session.IsOwner)
+        {
+            using var check = new AppDbContext();
             if (ShiftService.OpenShift(check, branchId, userId) == null) { LanguageManager.Box(LanguageManager.T("ابدأ شفت جديد أولاً.")); return; }
+        }
         using var db = new AppDbContext();
         var expense = new Expense { BranchId = branchId, UserId = userId, Description = description, Amount = amount, CreatedAt = DateTime.Now };
         db.Expenses.Add(expense); db.SaveChanges();
