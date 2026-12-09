@@ -70,6 +70,7 @@ export interface ShiftSummary {
   cardSales: number;
   traderPayments: number;
   shopPurchases: number;
+  generalExpenses?: number;
 }
 
 export interface MobileSummary {
