@@ -93,6 +93,8 @@ public class ReturnService
         var original = db.Sales.FirstOrDefault(x => x.Id == originalSaleId)
             ?? throw new Exception("الفاتورة الأصلية غير موجودة");
         if (original.IsReturn) throw new Exception("لا يمكن إرجاع فاتورة مرتجع");
+        if (!Session.IsOwner && ShiftService.OpenShift(db, original.BranchId, userId) == null)
+            throw new Exception("ابدأ شفت جديد قبل تسجيل المرتجع");
 
         var items = db.SaleItems.Where(x => x.SaleId == originalSaleId)
             .ToDictionary(x => x.Id);
