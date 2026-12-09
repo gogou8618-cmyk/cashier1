@@ -33,15 +33,13 @@ if not "%JAVA_MAJOR%"=="21" (
   exit /b 1
 )
 
-if not defined ANDROID_HOME (
-  if exist "%LOCALAPPDATA%\Android\Sdk" (
-    set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
-  )
-)
+if not defined ANDROID_HOME if defined ANDROID_SDK_ROOT set "ANDROID_HOME=%ANDROID_SDK_ROOT%"
+if not defined ANDROID_HOME if exist "C:\Android\Sdk" set "ANDROID_HOME=C:\Android\Sdk"
+if not defined ANDROID_HOME if exist "%LOCALAPPDATA%\Android\Sdk" set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
 
 if not defined ANDROID_HOME (
-  echo [ERROR] Android SDK not found in %LOCALAPPDATA%\Android\Sdk.
-  echo Please open Android Studio once to complete the initial SDK setup.
+  echo [ERROR] Android SDK not found. Checked ANDROID_SDK_ROOT, C:\Android\Sdk, and %LOCALAPPDATA%\Android\Sdk.
+  echo Set ANDROID_HOME or ANDROID_SDK_ROOT to your Android SDK folder.
   pause
   exit /b 1
 )
