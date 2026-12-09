@@ -17,7 +17,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { ApiError, createClient } from '../../api';
+import { createClient } from '../../api';
 import { tr } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
@@ -144,15 +144,21 @@ export const DesktopPosPanel: React.FC<{
         fetchMobileOperationsCompat(client, realBranches, targetBranch, undefined, { limit: 1000 }),
       ]);
 
-      const fallbackShiftEv = allOps.events.find((ev) => ev.entityType === 'Shift');
+      const isOwner = isOwnerOrAdmin(session.role);
+      const userTargets = new Set([session.username, session.displayName].map((v) => (v || '').trim().toLowerCase()).filter(Boolean));
+      const fallbackShiftEv = allOps.events.find((ev) =>
+        ev.entityType === 'Shift' &&
+        (isOwner || userTargets.has((ev.userName || getStr(ev.payload, 'UserName', 'userName')).trim().toLowerCase()))
+      );
       const fallbackShiftObj = fallbackShiftEv
         ? ((fallbackShiftEv.payload?.Shift ?? fallbackShiftEv.payload?.shift ?? fallbackShiftEv.payload) as Record<string, unknown>)
         : null;
+      const shiftSummary = isOwner ? summary?.latestShift : summary?.userLatestShift;
       const latestShift =
-        summary?.latestShift ??
+        shiftSummary ??
         (fallbackShiftEv && fallbackShiftObj
           ? {
-              userName: getStr(fallbackShiftEv.payload, 'UserName', 'userName') || session.displayName,
+              userName: getStr(fallbackShiftEv.payload, 'UserName', 'userName') || session.username,
               status:
                 getStr(fallbackShiftObj, 'Status', 'status') ||
                 (fallbackShiftEv.operation === 'Close' ? 'Closed' : 'Open'),
@@ -282,7 +288,8 @@ export const DesktopPosPanel: React.FC<{
                 operation: 'Start',
                 payload: {
                   Shift: { Status: 'Open', StartedAt: nowIso, CashSales: 0, CardSales: 0 },
-                  UserName: session.displayName || session.username,
+                  UserName: session.username,
+                  DisplayName: session.displayName,
                   BranchCode: branchCode,
                 },
               });
@@ -339,7 +346,8 @@ export const DesktopPosPanel: React.FC<{
               operation: 'Close',
               payload: {
                 Shift: { Status: 'Closed', StartedAt: nowIso, ClosedAt: nowIso, CashSales: 0, CardSales: 0 },
-                UserName: session.displayName || session.username,
+                UserName: session.username,
+                  DisplayName: session.displayName,
                 BranchCode: branchCode,
               },
             });
@@ -1831,29 +1839,34 @@ interface ReturnLogRow {
 
 function getActiveShiftStartForReturn(
   events: MobileEvent[],
-  latestStatus?: string,
+  latestShiftStatus?: string,
   latestStartedAt?: string,
-  targetUser?: string
+  targetUser?: string | string[]
 ): number | null {
-  const userLow = (targetUser || '').trim().toLowerCase();
-  const shiftEvs = events
-    .filter((ev) => ev.entityType === 'Shift')
+  const userTargets = new Set(
+    (Array.isArray(targetUser) ? targetUser : [targetUser])
+      .map((v) => (v || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const shifts = events
+    .filter((e) => e.entityType === 'Shift')
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-  for (const ev of shiftEvs) {
+  for (const ev of shifts) {
     const p = ev.payload as Record<string, unknown>;
     const sh = (p.Shift ?? p.shift ?? p) as Record<string, unknown>;
-    const evUser = getStr(sh, 'UserName', 'userName', 'CashierName', 'cashierName', 'EmployeeName', 'employeeName').trim().toLowerCase();
-    if (userLow && evUser && evUser !== userLow) continue;
+    const evUser = (ev.userName || getStr(p, 'UserName', 'userName') || getStr(sh, 'UserName', 'userName')).trim().toLowerCase();
+    if (userTargets.size && !userTargets.has(evUser)) continue;
     const action = getStr(sh, 'Action', 'action', 'Status', 'status', 'State', 'state').trim().toLowerCase();
     const isClosed = action.includes('close') || action.includes('end') || action.includes('closed') || Boolean(getStr(sh, 'EndedAt', 'endedAt', 'ClosedAt', 'closedAt'));
-    if (isClosed) return null;
+    if (isClosed || ev.operation.toLowerCase() === 'close') return null;
     if (action.includes('open') || action.includes('start') || ev.operation.toLowerCase() === 'start') {
       const t = new Date(getStr(sh, 'StartedAt', 'startedAt') || ev.createdAt).getTime();
       return Number.isFinite(t) ? t : Date.now();
     }
   }
-  if (latestStatus === 'Open' && latestStartedAt) {
+
+  if (latestShiftStatus === 'Open' && latestStartedAt) {
     const t = new Date(latestStartedAt).getTime();
     return Number.isFinite(t) ? t : null;
   }
@@ -1903,11 +1916,12 @@ export const DesktopReturnsPanel: React.FC<{
         const returnedByInvoice = new Map<string, Map<string, number>>();
         const meUser = (session.username || '').trim().toLowerCase();
         const meDisplay = (session.displayName || '').trim().toLowerCase();
+        const currentShift = isOwner ? summary?.latestShift : summary?.userLatestShift;
         const openStart = getActiveShiftStartForReturn(
           ops.events,
-          summary?.latestShift?.status,
-          summary?.latestShift?.startedAt,
-          isOwner ? undefined : session.displayName || session.username
+          currentShift?.status,
+          currentShift?.startedAt,
+          isOwner ? undefined : [session.username, session.displayName]
         );
 
         const logs: ReturnLogRow[] = [];
@@ -2055,47 +2069,13 @@ export const DesktopReturnsPanel: React.FC<{
     }
 
     try {
-      const reqId = crypto.randomUUID();
-      const targetBranch = selectedBranch || 'MAIN';
-      const userLabel = session.displayName || session.username;
-      let retNo = '';
-      try {
-        const res = await client.createMobileReturn({
-          requestId: reqId,
-          branchCode: targetBranch,
-          originalInvoiceNo: selectedSale.invoiceNo,
-          items: picked.map((p) => ({ barcode: p.barcode, quantity: p.qty })),
-        });
-        retNo = res.invoiceNo || `RET-${Date.now().toString().slice(-5)}`;
-      } catch (apiErr) {
-        if (!(apiErr instanceof ApiError && (apiErr.status === 404 || apiErr.status === 405))) {
-          throw apiErr;
-        }
-        retNo = `RET-${Date.now().toString().slice(-5)}`;
-        const tot = picked.reduce((acc, p) => acc + p.qty * p.unitPrice, 0);
-        await client.createMobileOperation({
-          requestId: reqId,
-          branchCode: targetBranch,
-          entityType: 'Return',
-          operation: 'Create',
-          payload: {
-            InvoiceNo: selectedSale.invoiceNo,
-            OriginalInvoiceNo: selectedSale.invoiceNo,
-            ReturnNo: retNo,
-            UserName: userLabel,
-            EmployeeName: userLabel,
-            Total: tot,
-            CreatedAt: new Date().toISOString(),
-            Items: picked.map((p) => ({
-              Barcode: p.barcode,
-              Name: p.name,
-              Quantity: p.qty,
-              UnitPrice: p.unitPrice,
-              Total: p.qty * p.unitPrice,
-            })),
-          },
-        });
-      }
+      const res = await client.createMobileReturn({
+        requestId: crypto.randomUUID(),
+        branchCode: selectedBranch || 'MAIN',
+        originalInvoiceNo: selectedSale.invoiceNo,
+        items: picked.map((p) => ({ barcode: p.barcode, quantity: p.qty })),
+      });
+      const retNo = res.invoiceNo || `RET-${Date.now().toString().slice(-5)}`;
       setStatusMsg(tr(english, `تم تنفيذ المرتجع بنجاح. رقم مستند المرتجع: ${retNo}`, `Return completed. Reference: ${retNo}`));
       setSelectedSale(null);
       setConfirmOpen(false);
