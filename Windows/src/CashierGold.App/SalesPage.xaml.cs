@@ -17,18 +17,18 @@ public partial class SalesPage:Page{
   }
   Load();
  }
- void Load(){using var db=new AppDbContext();Grid.ItemsSource=(from s in db.Shifts.AsNoTracking() join u in db.Users.AsNoTracking() on s.UserId equals u.Id orderby s.StartedAt descending select new ShiftRow{Id=s.Id,UserId=s.UserId,UserName=u.UserName,DisplayName=u.DisplayName,StartedAt=s.StartedAt,ClosedAt=s.ClosedAt,Status=s.Status,CashSales=s.CashSales,CardSales=s.CardSales,TraderPayments=s.TraderPayments,ShopPurchases=s.ShopPurchases}).ToList();}
+ void Load(){using var db=new AppDbContext();Grid.ItemsSource=(from s in db.Shifts.AsNoTracking() join u in db.Users.AsNoTracking() on s.UserId equals u.Id orderby s.StartedAt descending select new ShiftRow{Id=s.Id,UserId=s.UserId,UserName=u.UserName,DisplayName=u.DisplayName,StartedAt=s.StartedAt,ClosedAt=s.ClosedAt,Status=s.Status,CashSales=s.CashSales,CardSales=s.CardSales,TraderPayments=s.TraderPayments,ShopPurchases=s.ShopPurchases,GeneralExpenses=s.GeneralExpenses}).ToList();}
  void Open_Click(object s,RoutedEventArgs e)
  {
   if((s as Button)?.Tag is not ShiftRow r)return;
   using var db=new AppDbContext();
   var currentSales=r.CashSales+r.CardSales;
-  var actualCash = Math.Max(0m, r.CashSales - r.TraderPayments - r.ShopPurchases);
+  var actualCash = Math.Max(0m, r.CashSales - r.TraderPayments - r.ShopPurchases - r.GeneralExpenses);
   var day=r.StartedAt.Date;
   var branchId=Session.CurrentUser?.BranchId??1;
   var previousShift=db.Shifts.AsNoTracking().Where(x=>x.UserId==r.UserId&&x.BranchId==branchId&&x.StartedAt<r.StartedAt).OrderByDescending(x=>x.StartedAt).FirstOrDefault();
   var previousSales=previousShift==null ? 0m : previousShift.CashSales + previousShift.CardSales;
-  var previousActualCash=previousShift==null ? 0m : Math.Max(0m, previousShift.CashSales - previousShift.TraderPayments - previousShift.ShopPurchases);
+  var previousActualCash=previousShift==null ? 0m : Math.Max(0m, previousShift.CashSales - previousShift.TraderPayments - previousShift.ShopPurchases - previousShift.GeneralExpenses);
   var change=previousActualCash==0m ? (actualCash>0m?100m:0m) : ((actualCash-previousActualCash)/previousActualCash)*100m;
   bool ar=LanguageManager.IsArabic; string cur=LanguageManager.Currency;
   var gold=new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#EAB949")); gold.Freeze(); var up=change>=0; 
@@ -47,6 +47,7 @@ public partial class SalesPage:Page{
   M("pay_card","إجمالي البيع بالبطاقة",r.CardSales);
   M("trader_bill","دفع فاتورة لتاجر",r.TraderPayments);
   M("shop_cost","شراء منتج للمحل",r.ShopPurchases);
+  M("expense","مصروفات عامة",r.GeneralExpenses);
   M("shift_net","إجمالي النقدية الفعلية بعد خصم المصاريف",actualCash,true);
   var cmp=new StackPanel();
   var cmpTitle=new TextBlock{Text=LanguageManager.T("مقارنة المبيعات مع آخر يوم بيع لنفس المستخدم"),FontSize=16,FontWeight=FontWeights.Bold};
@@ -71,6 +72,7 @@ public partial class SalesPage:Page{
     new UiKit.ReportLine(LanguageManager.T("إجمالي البيع بالبطاقة"),$"{r.CardSales:#,##0.##} {cur}"),
     new UiKit.ReportLine(LanguageManager.T("دفع فاتورة لتاجر"),$"{r.TraderPayments:#,##0.##} {cur}"),
     new UiKit.ReportLine(LanguageManager.T("شراء منتج للمحل"),$"{r.ShopPurchases:#,##0.##} {cur}"),
+    new UiKit.ReportLine(LanguageManager.T("مصروفات عامة"),$"{r.GeneralExpenses:#,##0.##} {cur}"),
     new UiKit.ReportLine(LanguageManager.T("إجمالي النقدية الفعلية بعد خصم المصاريف"),$"{actualCash:#,##0.##} {cur}",true),
     new UiKit.ReportLine(ar?"النقدية في الشفت السابق":"Previous shift cash",$"{previousActualCash:#,##0.##} {cur}"),
     new UiKit.ReportLine(ar?"نسبة التغير":"Change",$"{(up?"+":"-")}{Math.Abs(change):0.#}%",true)});
@@ -90,7 +92,7 @@ public partial class SalesPage:Page{
 
  public class ShiftRow
  {
-  public long Id{get;set;}public int UserId{get;set;}public string UserName{get;set;}="";public string DisplayName{get;set;}="";public DateTime StartedAt{get;set;}public DateTime? ClosedAt{get;set;}public string Status{get;set;}="";public decimal CashSales{get;set;}public decimal CardSales{get;set;}public decimal TraderPayments{get;set;}public decimal ShopPurchases{get;set;}
+  public long Id{get;set;}public int UserId{get;set;}public string UserName{get;set;}="";public string DisplayName{get;set;}="";public DateTime StartedAt{get;set;}public DateTime? ClosedAt{get;set;}public string Status{get;set;}="";public decimal CashSales{get;set;}public decimal CardSales{get;set;}public decimal TraderPayments{get;set;}public decimal ShopPurchases{get;set;}public decimal GeneralExpenses{get;set;}
   public string DateOnlyText => StartedAt.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
   public string StartedText => Fmt.DateTime12(StartedAt);
   public string ClosedText => Fmt.DateTime12(ClosedAt);
