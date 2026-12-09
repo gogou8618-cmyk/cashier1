@@ -9,7 +9,7 @@ $installer = Join-Path $root "installer"
 $setupProject = Join-Path $root "SetupBootstrapper\CashierGold.Setup.csproj"
 $setupWork = Join-Path $root "SetupBootstrapper"
 $setupPublish = Join-Path $root "SetupBootstrapper\bin\Release\net8.0-windows\win-x64\publish"
-$setup = Join-Path $installer "output\CashierGold-Setup-1.1.1.exe"
+$setup = Join-Path $installer "output\CashierGold-Setup-1.3.1.exe"
 $payload = Join-Path $setupWork "payload.zip"
 
 Write-Host "Building Cashier Gold..." -ForegroundColor Cyan
