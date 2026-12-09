@@ -820,7 +820,7 @@ async function getOpenShiftForUser(env, auth, branch) {
 
 async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
   const startMs = new Date(startedAt || "").getTime();
-  if (!Number.isFinite(startMs)) return { cashSales: 0, cardSales: 0, traderPayments: 0, shopPurchases: 0 };
+  if (!Number.isFinite(startMs)) return { cashSales: 0, cardSales: 0, traderPayments: 0, shopPurchases: 0, generalExpenses: 0 };
   const rs = await env.DB.prepare(
     "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 ORDER BY id ASC LIMIT 20000"
   ).bind(auth.companyCode, branch).all();
