@@ -99,6 +99,13 @@ public partial class StockPage : Page
         {
             using var db = new AppDbContext();
             var product = d.Product;
+            var bid = Session.CurrentUser?.BranchId ?? 1;
+            var wh = db.Warehouses.FirstOrDefault(x => x.BranchId == bid && x.IsActive);
+            if (wh == null)
+            {
+                LanguageManager.Box(LanguageManager.T("لا يوجد مخزن نشط تابع لهذا الفرع. أنشئ مخزنًا للفرع أولاً."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             if (db.Products.Any(x => x.Barcode == product.Barcode))
             {
                 LanguageManager.Box(LanguageManager.T("هذا الباركود مستخدم بالفعل."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -118,9 +125,7 @@ public partial class StockPage : Page
                 db.SyncQueue.Add(new SyncQueue { EntityType = "Product", EntityId = product.Id, Operation = "Upsert", Payload = SyncPayload.Product(product) });
                 db.SaveChanges();
             }
-            var bid = Session.CurrentUser?.BranchId ?? 1;
-            var wh = db.Warehouses.FirstOrDefault(x => x.BranchId == bid) ?? db.Warehouses.OrderBy(x => x.Id).FirstOrDefault();
-            if (wh != null && !db.StockBalances.Any(x => x.WarehouseId == wh.Id && x.ProductId == product.Id))
+            if (!db.StockBalances.Any(x => x.WarehouseId == wh.Id && x.ProductId == product.Id))
             {
                 db.StockBalances.Add(new StockBalance { WarehouseId = wh.Id, ProductId = product.Id, Quantity = 0 });
                 db.SaveChanges();
