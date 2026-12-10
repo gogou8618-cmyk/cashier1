@@ -24,8 +24,30 @@ internal static class MegaBackupUploader
     private const string RemoteFolderName = "CashierGold-Backups";
     private const string ExistingFolderId = "bD4XRaYQ";
     private const int KeepVerifiedCopies = 2;
+    // MegaApiClient's default HttpClient timeout is infinite. Bound every API response.
+    private const int MegaApiResponseTimeoutMilliseconds = 90_000;
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    private static MegaApiClient CreateClient()
+    {
+        // Bound retries too: the library default allows 17 attempts with exponential delays.
+        return new MegaApiClient(
+            new Options(computeApiRequestRetryWaitDelay: ComputeRetryDelay),
+            new WebClient(responseTimeout: MegaApiResponseTimeoutMilliseconds));
+    }
+
+    private static bool ComputeRetryDelay(int attempt, out TimeSpan delay)
+    {
+        if (attempt > 3)
+        {
+            delay = default;
+            return false;
+        }
+
+        delay = TimeSpan.FromSeconds(Math.Min(attempt, 2));
+        return true;
+    }
     private static readonly string Root = AppDataPaths.Root;
     private static readonly string PendingPath = Path.Combine(Root, "backup-cloud-pending.txt");
     private static readonly string LastSuccessPath = Path.Combine(Root, "mega-last-upload.txt");
@@ -155,10 +177,12 @@ internal static class MegaBackupUploader
         var output = Path.Combine(Root, "Backups", "CashierGold_Mega_Latest.zip");
         var tempZip = output + ".tmp";
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-        var client = new MegaApiClient();
+        var client = CreateClient();
         try
         {
+            Log("MEGA restore: connecting to account");
             await client.LoginAsync(email, password);
+            Log("MEGA restore: account login succeeded; locating existing backup folder");
             var folder = await GetExistingFolderAsync(client);
             var nodes = await client.GetNodesAsync(folder);
             var prefix = BuildScopePrefix(company, profile, branch);
@@ -263,14 +287,17 @@ internal static class MegaBackupUploader
         var key = GetKey();
         byte[]? plain = null;
         byte[]? encrypted = null;
-        var client = new MegaApiClient();
+        var client = CreateClient();
         try
         {
             plain = await File.ReadAllBytesAsync(archivePath, cancellationToken);
             encrypted = EncryptPayload(plain, key);
 
+            Log("MEGA upload: connecting to account");
             await client.LoginAsync(email, password);
+            Log("MEGA upload: account login succeeded; locating existing backup folder");
             var folder = await GetExistingFolderAsync(client);
+            Log("MEGA upload: existing backup folder located; uploading encrypted archive");
             // Fixed-width UTC ticks plus a random suffix keep names unique and sortable within the same second.
             var fileName = MegaBackupRetentionPolicy.BuildFileName(prefix, DateTime.UtcNow, Guid.NewGuid().ToString("N").Substring(0, 8));
 
@@ -278,6 +305,7 @@ internal static class MegaBackupUploader
             using (var ms = new MemoryStream(encrypted))
                 uploaded = await client.UploadAsync(ms, fileName, folder);
 
+            Log("MEGA upload: encrypted archive uploaded; verifying remote bytes");
             // Read the exact object back and compare its hash before recording success and pruning.
             byte[] remoteBytes;
             using (var remote = await client.DownloadAsync(uploaded))
@@ -297,6 +325,7 @@ internal static class MegaBackupUploader
             }
             finally { CryptographicOperations.ZeroMemory(remoteBytes); }
 
+            Log("MEGA upload: remote SHA-256 verification succeeded");
             if (safeToPrune) await PruneOldCopiesAsync(client, folder, prefix, uploaded.Id);
         }
         finally
