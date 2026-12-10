@@ -278,8 +278,8 @@ public static class BackupExtras
         var safetyArchive = Path.Combine(backupsRoot,
             $"CashierGold_ExtraFiles_PreRestore_{DateTime.UtcNow:yyyyMMdd_HHmmss}_{token}.zip");
         var rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var staged = new List<(string Relative, string Target, string Staged, string? Previous, bool Existed)>();
-        var applied = new List<(string Target, string? Previous, bool Existed)>();
+        var staged = new List<(string Relative, string Target, string Staged, string? Previous, bool Existed, bool DirectoryExisted)>();
+        var applied = new List<(string Target, string? Previous, bool Existed, bool DirectoryExisted)>();
         var preserveRollbackFiles = false;
         var safetyArchiveComplete = false;
 
@@ -326,6 +326,7 @@ public static class BackupExtras
 
                 string? previous = null;
                 var existed = File.Exists(target);
+                var directoryExisted = Directory.Exists(target);
                 if (existed)
                 {
                     previous = Path.Combine(rollbackRoot, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -333,7 +334,7 @@ public static class BackupExtras
                     File.Copy(target, previous, false);
                 }
                 desired.Add(relative);
-                staged.Add((relative, target, stagePath, previous, existed));
+                staged.Add((relative, target, stagePath, previous, existed, directoryExisted));
             }
 
             // Build a durable, local pre-restore safety archive of every currently
@@ -376,7 +377,7 @@ public static class BackupExtras
                     var previous = Path.Combine(rollbackRoot, relative.Replace('/', Path.DirectorySeparatorChar));
                     Directory.CreateDirectory(Path.GetDirectoryName(previous)!);
                     File.Copy(target, previous, false);
-                    staged.Add((relative, target, string.Empty, previous, true));
+                    staged.Add((relative, target, string.Empty, previous, true, false));
                 }
             }
 
@@ -386,6 +387,9 @@ public static class BackupExtras
             // the restore fail safely and triggers rollback.
             foreach (var item in staged.OrderBy(x => x.Staged.Length == 0 ? 0 : 1))
             {
+                // Register before touching disk so even a failure halfway through a
+                // file/directory shape change can restore the original empty directory.
+                applied.Add((item.Target, item.Previous, item.Existed, item.DirectoryExisted));
                 if (item.Staged.Length == 0)
                 {
                     if (File.Exists(item.Target)) File.Delete(item.Target);
@@ -396,7 +400,6 @@ public static class BackupExtras
                     Directory.CreateDirectory(Path.GetDirectoryName(item.Target)!);
                     File.Move(item.Staged, item.Target, true);
                 }
-                applied.Add((item.Target, item.Previous, item.Existed));
             }
             if (hasManifest) SaveManagedFiles(root, desired);
             return applied.Count(x => File.Exists(x.Target));
@@ -415,6 +418,9 @@ public static class BackupExtras
                     }
                     else if (File.Exists(item.Target))
                         File.Delete(item.Target);
+
+                    if (item.DirectoryExisted && !Directory.Exists(item.Target))
+                        Directory.CreateDirectory(item.Target);
                 }
                 catch (Exception ex) { rollbackErrors.Add(ex); }
             }
