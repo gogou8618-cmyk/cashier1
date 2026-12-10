@@ -710,12 +710,10 @@ ok(ownerNoShiftExpense.status === 201, "صاحب الشركة يستطيع تس�
     headers: { Authorization: `Bearer ${ownerBearer}` }
   }), env);
   const mobileReadJson = await mobileRead.json();
-  const mobileCanSeeRestoredSale = (mobileReadJson.events || []).some(row => {
-    const ev = row.event || {};
-    let payload = {};
-    try { payload = typeof ev.payload === "string" ? JSON.parse(ev.payload) : (ev.payload || {}); } catch {}
-    return ev.entityType === "Sale" && (payload.Sale?.InvoiceNo || payload.sale?.invoiceNo) === "RESTORE-INV-1";
-  });
+  const mobileCanSeeRestoredSale = (mobileReadJson.events || []).some(ev =>
+    ev.entityType === "Sale" &&
+    (ev.payload?.Sale?.InvoiceNo || ev.payload?.sale?.invoiceNo) === "RESTORE-INV-1"
+  );
   ok(mobileRead.status === 200 && mobileCanSeeRestoredSale, "الموبايل يستطيع قراءة الفاتورة المستعادة من عمليات الفرع");
   const duplicateInvoice = env2("RESTORE-SALE-2", "BR1", "Sale", "Create", {
     Sale: { InvoiceNo: "RESTORE-INV-1", Total: 999, CreatedAt: new Date().toISOString() },
