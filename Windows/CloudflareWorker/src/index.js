@@ -548,6 +548,12 @@ async function handleRestoreReplay(req, env, auth) {
     if (!(await isCompanyBranchValid(env, auth, branch))) {
       rejected.push({ eventId: rawId, reason: "الفرع غير مسجل أو موقوف داخل الشركة" }); continue;
     }
+    if (type === "Transfer") {
+      const destination = String(payload.ToBranchCode ?? payload.toBranchCode ?? "").trim().toUpperCase();
+      if (!destination || !(await isCompanyBranchValid(env, auth, destination))) {
+        rejected.push({ eventId: rawId, reason: "فرع وجهة التحويل غير مسجل أو موقوف داخل الشركة" }); continue;
+      }
+    }
     const validOperation = (type === "Product" && op === "Upsert") ||
       (type === "Shift" && op === "Upsert") ||
       (type === "StockDelta" && op === "Create") ||
@@ -625,6 +631,21 @@ async function handleRestoreReplay(req, env, auth) {
     }
 
     if (businessDuplicate) {
+      // Repair legacy sale return limits without changing the existing cloud invoice or
+      // its returned quantity. INSERT OR IGNORE is safe to repeat.
+      if (type === "Sale") {
+        const sale = normalizedPayload.Sale ?? normalizedPayload.sale ?? normalizedPayload;
+        const invoice = String(sale.InvoiceNo ?? sale.invoiceNo ?? "").trim();
+        const items = Array.isArray(normalizedPayload.Items) ? normalizedPayload.Items : [];
+        if (invoice) for (const item of items) {
+          const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
+          const qty = Number(item.Quantity ?? item.quantity ?? 0);
+          if (barcode && Number.isFinite(qty) && qty > 0) {
+            await env.DB.prepare("INSERT OR IGNORE INTO mobile_return_balances(company_code,branch_code,invoice_no,barcode,sold_quantity,returned_quantity) VALUES(?,?,?,?,?,0)")
+              .bind(auth.companyCode, branch, invoice, barcode, qty).run();
+          }
+        }
+      }
       acceptedEventIds.push(rawId); skipped.push({ eventId: rawId, reason: "السجل موجود بالفعل؛ تم الحفاظ على سجل الخادم" }); continue;
     }
 
