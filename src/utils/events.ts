@@ -206,3 +206,20 @@ export function parsePurchaseEvent(e: MobileEvent): ParsedPurchase {
     items,
   };
 }
+
+/**
+ * Return the newest snapshot for each branch/invoice pair.
+ * PurchaseEdit events are append-only snapshots, so they replace the original
+ * Purchase in invoice lists and financial purchase totals.
+ */
+export function latestPurchaseEvents(events: MobileEvent[]): MobileEvent[] {
+  const latest = new Map<string, MobileEvent>();
+  const ordered = [...events].sort((a, b) => (a.id || 0) - (b.id || 0));
+  for (const event of ordered) {
+    if (event.entityType !== 'Purchase' && event.entityType !== 'PurchaseEdit') continue;
+    const parsed = parsePurchaseEvent(event);
+    const key = `${parsed.branchCode.toUpperCase()}:${parsed.invoiceNo.toLowerCase()}`;
+    latest.set(key, event);
+  }
+  return [...latest.values()].sort((a, b) => (b.id || 0) - (a.id || 0));
+}
