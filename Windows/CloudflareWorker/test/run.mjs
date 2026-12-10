@@ -627,7 +627,13 @@ ok(
   mOpenRet.events.length === 1 && mOpenRet.events[0].payload?.Sale?.InvoiceNo === managerReturnJson.invoiceNo &&
   cOpenShop.events.length >= 1 && cOpenTrader.events.length >= 1 &&
   mOpenShop.events.length === 0 && mOpenTrader.events.length === 0,
-  "كل حساب يرى مرتجعات ومشتريات ومدفوعات شفته فقط دون معاملات موظف آخر"
+  "كل حساب يرى مرتجعات ومشتريات ومدفوعات شفته فقط دون معاملات موظف آخر " + JSON.stringify({
+    cashierReturns: cOpenRet.events.map(e => ({ invoice: e.payload?.Sale?.InvoiceNo, userName: e.userName, createdAt: e.createdAt })),
+    managerReturns: mOpenRet.events.map(e => ({ invoice: e.payload?.Sale?.InvoiceNo, userName: e.userName, createdAt: e.createdAt })),
+    cashierShop: cOpenShop.events.length, cashierTrader: cOpenTrader.events.length,
+    managerShop: mOpenShop.events.length, managerTrader: mOpenTrader.events.length,
+    expectedCashierReturn: cashierReturnJson.invoiceNo, expectedManagerReturn: managerReturnJson.invoiceNo
+  })
 );
 
 const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
