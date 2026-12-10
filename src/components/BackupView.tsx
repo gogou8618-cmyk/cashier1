@@ -558,8 +558,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <div className="text-xs leading-relaxed whitespace-pre-line p-3.5 rounded-2xl glass-inset">
               {tr(
                 english,
-                '• لقطات Worker تُشفّر بـ AES-256-GCM وتُحفظ في D1 مع الاحتفاظ بآخر نسختين.\\n• النسخة الكاملة لقاعدة Windows تُشفّر على الجهاز وتُرفع إلى مجلد MEGA الموجود مسبقًا.\\n• إعداد MEGA على Windows: CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
-                '• Worker snapshots are encrypted with AES-256-GCM and stored in D1, retaining the latest two snapshots.\\n• The full Windows database archive is encrypted on the PC and uploaded to the existing MEGA folder.\\n• Configure Windows MEGA with CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD and CASHIERGOLD_BACKUP_KEY (Base64 32-byte key). Keep any old decryption key only during an intentional key rotation; never place secrets in the app or repository.',
+                '• لقطات Worker تُشفّر بـ AES-256-GCM وتُحفظ في D1 مع الاحتفاظ بآخر نسختين.\n• النسخة الكاملة لقاعدة Windows تُشفّر على الجهاز وتُرفع إلى مجلد MEGA الموجود مسبقًا.\n• إعداد MEGA على Windows: CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
+                '• Worker snapshots are encrypted with AES-256-GCM and stored in D1, retaining the latest two snapshots.\n• The full Windows database archive is encrypted on the PC and uploaded to the existing MEGA folder.\n• Configure Windows MEGA with CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD and CASHIERGOLD_BACKUP_KEY (Base64 32-byte key). Keep any old decryption key only during an intentional key rotation; never place secrets in the app or repository.',
               )}
             </div>
             <div className="flex justify-end">
