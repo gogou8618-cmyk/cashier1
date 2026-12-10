@@ -316,10 +316,13 @@ public partial class BranchesPage : Page
     /// <summary>يقترح كود فرع تلقائي (BR002, BR003, ...) بناءً على أعلى كود BR موجود محليًا، عشان صاحب الشركة متحتاجش يخترع كود بنفسه.</summary>
     string SuggestNextBranchCode()
     {
-        int max = 1;
+        int max = 0;
         try
         {
             using var db = new AppDbContext();
+            // Existing shops retain the historical BR002-first sequence after MAIN;
+            // a completely new shop starts its first branch at BR001.
+            if (db.Branches.Any()) max = 1;
             foreach (var c in db.Branches.Select(x => x.Code).ToList())
             {
                 var m = Regex.Match(c ?? "", @"^BR0*([0-9]+)$", RegexOptions.IgnoreCase);
