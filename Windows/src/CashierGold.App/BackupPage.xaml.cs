@@ -461,8 +461,12 @@ public partial class BackupPage : Page
                     catch (Exception ex) { settingsRollbackError = ex; }
 
                     if (databaseRollbackError is not null || settingsRollbackError is not null)
-                        throw new AggregateException("Restore settings failed and one or more rollback operations also failed. Recovery files were retained.",
-                            new[] { settingsError, databaseRollbackError, settingsRollbackError }.Where(x => x is not null)!);
+                    {
+                        var rollbackErrors = new List<Exception> { settingsError };
+                        if (databaseRollbackError is not null) rollbackErrors.Add(databaseRollbackError);
+                        if (settingsRollbackError is not null) rollbackErrors.Add(settingsRollbackError);
+                        throw new AggregateException("Restore settings failed and one or more rollback operations also failed. Recovery files were retained.", rollbackErrors);
+                    }
                     throw new InvalidOperationException("Restore settings failed. The original database and settings were rolled back.", settingsError);
                 }
             }
