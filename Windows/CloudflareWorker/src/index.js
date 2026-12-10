@@ -939,7 +939,11 @@ async function handleMobileSummary(url, env, auth) {
       cardSales: Number(entity.CardSales ?? entity.cardSales ?? 0),
       traderPayments: Number(entity.TraderPayments ?? entity.traderPayments ?? 0),
       shopPurchases: Number(entity.ShopPurchases ?? entity.shopPurchases ?? 0),
-      generalExpenses: Number(entity.GeneralExpenses ?? entity.generalExpenses ?? 0)
+      generalExpenses: Number(entity.GeneralExpenses ?? entity.generalExpenses ?? 0),
+      otherExpenses: Number(entity.OtherExpenses ?? entity.otherExpenses ?? entity.GeneralExpenses ?? entity.generalExpenses ?? 0),
+      generalExpensesTotal: Number(entity.GeneralExpensesTotal ?? entity.generalExpensesTotal ?? (Number(entity.TraderPayments ?? entity.traderPayments ?? 0) + Number(entity.ShopPurchases ?? entity.shopPurchases ?? 0))),
+      totalExpenses: Number(entity.TotalExpenses ?? entity.totalExpenses ?? (Number(entity.TraderPayments ?? entity.traderPayments ?? 0) + Number(entity.ShopPurchases ?? entity.shopPurchases ?? 0) + Number(entity.GeneralExpenses ?? entity.generalExpenses ?? 0))),
+      netAfterExpenses: Number(entity.NetAfterExpenses ?? entity.netAfterExpenses ?? (Number(entity.CashSales ?? entity.cashSales ?? 0) + Number(entity.CardSales ?? entity.cardSales ?? 0) - Number(entity.TraderPayments ?? entity.traderPayments ?? 0) - Number(entity.ShopPurchases ?? entity.shopPurchases ?? 0) - Number(entity.GeneralExpenses ?? entity.generalExpenses ?? 0)))
     };
     if (!latestShift) latestShift = shiftObj;
     if (!userLatestShift && actorMatchesUser(shiftObj.userName, auth.username, auth.displayName)) {
