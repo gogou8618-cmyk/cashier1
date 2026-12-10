@@ -46,7 +46,17 @@ public sealed class RestoreSyncService
         try { if (File.Exists(PendingMarkerPath)) File.Delete(PendingMarkerPath); } catch { }
     }
 
+    private static readonly SemaphoreSlim RestoreGate = new(1, 1);
+
     public async Task<(bool ok, string message)> RepublishAfterRestoreAsync()
+    {
+        if (!await RestoreGate.WaitAsync(0))
+            return (false, "إعادة نشر بيانات النسخة قيد التنفيذ بالفعل؛ انتظر انتهاء المحاولة الحالية.");
+        try { return await RepublishCoreAsync(); }
+        finally { RestoreGate.Release(); }
+    }
+
+    private async Task<(bool ok, string message)> RepublishCoreAsync()
     {
         try { MarkPending(); } catch { /* retry state is best-effort; never stop local restore */ }
         var settings = AppSettingsStore.Load();
