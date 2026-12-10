@@ -56,7 +56,6 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   const [schedule, setSchedule] = useState(savedPrefs.schedule ?? '0');
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [busy, setBusy] = useState(false);
-  const [r2Enabled, setR2Enabled] = useState(false);
   const [latestCloud, setLatestCloud] = useState<CloudBackupMeta | null>(null);
   const [lastBackupTime, setLastBackupTime] = useState<string>(
     savedLocalMeta.time || tr(english, 'لم يتم إنشاء نسخة يدوية بعد', 'No manual snapshot yet')
@@ -97,7 +96,6 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     if (!allowed) return;
     try {
       const ov = await client.backupOverview();
-      setR2Enabled(!!ov.r2Enabled);
       setLatestCloud(ov.latestCloud || null);
       if (ov.latestCloud?.createdAt) {
         setLastUploadTime(formatDateTime12(ov.latestCloud.createdAt, english));
@@ -200,8 +198,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         setStatusMsg(
           tr(
             english,
-            `تم رفع النسخة المشفرة (${res.eventsCount} عملية · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${res.storage === 'r2' ? 'R2' : 'D1'}).`,
-            `Encrypted cloud backup uploaded (${res.eventsCount} events · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${res.storage === 'r2' ? 'R2' : 'D1'}).`
+            `تم رفع النسخة المشفرة (${res.eventsCount} عملية · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${'D1'}).`,
+            `Encrypted cloud backup uploaded (${res.eventsCount} events · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${'D1'}).`
           )
         );
         if (isScheduled) {
@@ -560,7 +558,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <div className="text-xs leading-relaxed whitespace-pre-line p-3.5 rounded-2xl glass-inset">
               {tr(
                 english,
-                '• يتم تشفير النسخ السحابية فعليًا بخوارزمية AES-256-GCM مع التحقق ببصمة SHA-256 والاحتفاظ بآخر نسختين تلقائيًا.\n• لربط Cloudflare R2 على الـ Worker: فعّل [[r2_buckets]] (BACKUP_BUCKET) في wrangler.toml.\n• لنسخ قاعدة SQLite من جهاز Windows إلى MEGA: اضبط المتغيرات CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
+                '• لقطات Worker تُشفّر بـ AES-256-GCM وتُحفظ في D1 مع الاحتفاظ بآخر نسختين.\\n• النسخة الكاملة لقاعدة Windows تُشفّر على الجهاز وتُرفع إلى مجلد MEGA الموجود مسبقًا.\\n• إعداد MEGA على Windows: CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
                 '• Cloud snapshots use AES-256-GCM encryption + SHA-256 verification and retain the latest 2 snapshots automatically.\n• Windows full-database archives are encrypted on the PC with AES-256-GCM before upload to Cloudflare R2.\n• Create the R2 bucket cashier-gold-backups and bind BACKUP_BUCKET in wrangler.toml.\n• Set CASHIERGOLD_BACKUP_KEY on Windows to a Base64-encoded 32-byte key. Keep CASHIERGOLD_BACKUP_KEY_OLD temporarily when rotating keys; never place either key in the app or repository.'
               )}
             </div>
