@@ -646,7 +646,7 @@ const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobil
 ok(managerShiftCloseRes.status === 201, "إغلاق شفت المدير بعد تسجيل المصروف العام");
 const managerClosedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' AND lower(json_extract(payload,'$.UserName'))='desktopmgr' ORDER BY id DESC LIMIT 1").first();
 const managerClosedShift = JSON.parse(managerClosedShiftRow.payload).Shift;
-ok(managerClosedShift.GeneralExpenses === 25, "احتساب المصروفات العامة في إجمالي الشفت للمستخدم الصحيح");
+ok(managerClosedShift.GeneralExpenses === 0, "المصروفات العامة في الشفت تقتصر على مدفوعات التجار ومشتريات المحل");
 
 // Close cashier shift -> cashier returns, shop purchases, trader payments disappear for cashier
 const shiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
