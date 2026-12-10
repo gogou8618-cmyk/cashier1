@@ -30,4 +30,5 @@ public sealed class BackupRotationPolicyTests
         long currentRows, long previousRows)
     {
         Assert.Equal(expected, BackupRotationPolicy.ShouldRotateCurrentToPrevious(currentValid, currentHasData, previousHasData, currentRows, previousRows));
-    }}
+    }
+}
