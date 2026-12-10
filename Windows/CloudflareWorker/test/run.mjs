@@ -345,7 +345,7 @@ const managerTransferPush = await worker.fetch(new Request("https://x/api/sync/p
 const managerTransferPushJson = await managerTransferPush.json();
 ok(managerTransferPushJson.rejected?.length === 1, "منع Manager من إرسال تحويل مخزون إلى فرع آخر عبر واجهة المزامنة");
 
-const branchKeyTransferPush = await call("POST", "/api/sync/push", k1, [
+const branchKeyTransferPush = await call("POST", "/api/sync/push", b1, [
   env2("BRANCH-KEY-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
     FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "BRANCH-KEY-CROSS-TRANSFER",
     Items: [{ Barcode: "111", Quantity: 1 }]
