@@ -706,6 +706,15 @@ ok(ownerNoShiftExpense.status === 201, "صاحب الشركة يستطيع تس�
   replay = await call("POST", "/api/sync/restore-replay", b1, [restoredSale]);
   const exactCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE company='MAIN' AND event_id='MAIN:RESTORE-SALE-1'").get().c;
   ok(replay.s === 200 && exactCount === 1, "إعادة المحاولة بنفس المعرف لا تكرر حدث الاستعادة");
+  const mobileRead = await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Sale", {
+    headers: { Authorization: `Bearer ${ownerBearer}` }
+  }), env);
+  const mobileReadJson = await mobileRead.json();
+  const mobileCanSeeRestoredSale = (mobileReadJson.events || []).some(ev =>
+    (ev.entityType || ev.EntityType) === "Sale" &&
+    ((ev.payload?.Sale?.InvoiceNo || ev.payload?.sale?.invoiceNo || "") === "RESTORE-INV-1")
+  );
+  ok(mobileRead.status === 200 && mobileCanSeeRestoredSale, "الموبايل يستطيع قراءة الفاتورة المستعادة من عمليات الفرع");
   const duplicateInvoice = env2("RESTORE-SALE-2", "BR1", "Sale", "Create", {
     Sale: { InvoiceNo: "RESTORE-INV-1", Total: 999, CreatedAt: new Date().toISOString() },
     BranchCode: "BR1", Items: [{ Barcode: "RESTORE-SKU", Quantity: 9, UnitPrice: 111, Total: 999 }]
