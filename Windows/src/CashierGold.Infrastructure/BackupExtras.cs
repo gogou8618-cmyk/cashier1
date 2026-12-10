@@ -19,6 +19,33 @@ public static class BackupExtras
     const string ManifestEntry = Prefix + ".cashiergold-manifest-v1";
     const long MaxFileBytes = 256L * 1024 * 1024;
 
+    static bool HasReparsePointInPath(string root, string fullPath)
+    {
+        var fullRoot = Path.GetFullPath(root);
+        var full = Path.GetFullPath(fullPath);
+        var prefix = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+
+        if (Directory.Exists(fullRoot) &&
+            (File.GetAttributes(fullRoot) & FileAttributes.ReparsePoint) != 0) return true;
+
+        var relative = Path.GetRelativePath(fullRoot, full);
+        var parts = relative.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries);
+        var current = fullRoot;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            current = Path.Combine(current, parts[i]);
+            if (i < parts.Length - 1 && Directory.Exists(current))
+            {
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return true;
+            }
+            else if (File.Exists(current) &&
+                     (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return true;
+        }
+        return false;
+    }
+
     static bool IsExtra(string relativePath)
     {
         if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath)) return false;
@@ -128,7 +155,7 @@ public static class BackupExtras
         {
             var relative = Path.GetRelativePath(rootFull, file);
             if (!IsExtra(relative)) continue;
-            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+            if (HasReparsePointInPath(rootFull, file)) continue;
 
             var info = new FileInfo(file);
             if (info.Length > MaxFileBytes)
@@ -212,8 +239,9 @@ public static class BackupExtras
                 if (!seen.Add(relative)) throw new InvalidDataException($"Backup contains duplicate file '{relative}'.");
 
                 var target = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-                if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Backup contains a file path outside the Cashier Gold data folder.");
+                if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) ||
+                    HasReparsePointInPath(root, target))
+                    throw new InvalidDataException("Backup contains an unsafe file path or a reparse-point destination.");
 
                 var stagePath = Path.Combine(stagingRoot, relative.Replace('/', Path.DirectorySeparatorChar));
                 Directory.CreateDirectory(Path.GetDirectoryName(stagePath)!);
@@ -256,7 +284,7 @@ public static class BackupExtras
                     {
                         var relative = Path.GetRelativePath(root, file);
                         if (!IsExtra(relative)) continue;
-                        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+                        if (HasReparsePointInPath(root, file)) continue;
                         var info = new FileInfo(file);
                         if (info.Length > MaxFileBytes)
                             throw new InvalidDataException($"Current app data file '{relative}' exceeds the safety-backup limit.");
@@ -278,7 +306,7 @@ public static class BackupExtras
                 {
                     var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
                     if (!IsExtra(relative) || desired.Contains(relative)) continue;
-                    if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+                    if (HasReparsePointInPath(root, file)) continue;
                     var target = Path.GetFullPath(file);
                     if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("Current app data contains a path outside the Cashier Gold data folder.");
