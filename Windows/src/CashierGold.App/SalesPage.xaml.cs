@@ -52,11 +52,11 @@ public partial class SalesPage:Page{
   M("expenses_log","مصروفات عامة",generalExpenses);
    M("expense_log","مصروفات أخرى",otherExpenses);
    M("expense_log","إجمالي المصروفات",totalExpenses);
-  M("shift_net","إجمالي النقدية الفعلية بعد خصم المصاريف",actualCash,true);
+  M("shift_net","صافي الشفت بعد خصم المصروفات",actualCash,true);
   var cmp=new StackPanel();
   var cmpTitle=new TextBlock{Text=LanguageManager.T("مقارنة المبيعات مع آخر يوم بيع لنفس المستخدم"),FontSize=16,FontWeight=FontWeights.Bold};
   cmpTitle.SetResourceReference(TextBlock.ForegroundProperty,"TextBrush");
-  var cmpSub=new TextBlock{Text=ar ? $"النقدية الفعلية اليوم: {actualCash:#,##0.##} ج.م   |   في الشفت السابق: {previousActualCash:#,##0.##} ج.م" : $"Actual cash today: {actualCash:#,##0.##} EGP   |   Previous shift: {previousActualCash:#,##0.##} EGP",FontSize=13,Margin=new Thickness(0,8,0,8),TextWrapping=TextWrapping.Wrap};
+  var cmpSub=new TextBlock{Text=ar ? $"صافي الشفت اليوم: {actualCash:#,##0.##} ج.م   |   الشفت السابق: {previousActualCash:#,##0.##} ج.م" : $"Net shift today: {actualCash:#,##0.##} EGP   |   Previous shift: {previousActualCash:#,##0.##} EGP",FontSize=13,Margin=new Thickness(0,8,0,8),TextWrapping=TextWrapping.Wrap};
   cmpSub.SetResourceReference(TextBlock.ForegroundProperty,"MutedTextBrush");
   cmp.Children.Add(cmpTitle);
   cmp.Children.Add(cmpSub);
@@ -78,7 +78,7 @@ public partial class SalesPage:Page{
     new UiKit.ReportLine(LanguageManager.T("مصروفات عامة"),$"{generalExpenses:#,##0.##} {cur}"),
     new UiKit.ReportLine(LanguageManager.T("مصروفات أخرى"),$"{otherExpenses:#,##0.##} {cur}"),
     new UiKit.ReportLine(LanguageManager.T("إجمالي المصروفات"),$"{totalExpenses:#,##0.##} {cur}"),
-    new UiKit.ReportLine(LanguageManager.T("إجمالي النقدية الفعلية بعد خصم المصاريف"),$"{actualCash:#,##0.##} {cur}",true),
+    new UiKit.ReportLine(LanguageManager.T("صافي الشفت بعد خصم المصروفات"),$"{actualCash:#,##0.##} {cur}",true),
     new UiKit.ReportLine(ar?"النقدية في الشفت السابق":"Previous shift cash",$"{previousActualCash:#,##0.##} {cur}"),
     new UiKit.ReportLine(ar?"نسبة التغير":"Change",$"{(up?"+":"-")}{Math.Abs(change):0.#}%",true)});
   btns.Children.Add(close); btns.Children.Add(print); panel.Children.Add(btns);
