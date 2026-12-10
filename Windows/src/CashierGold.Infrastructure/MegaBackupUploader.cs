@@ -246,8 +246,8 @@ internal static class MegaBackupUploader
     {
         var (email, password) = GetCredentials();
         var settings = AppSettingsStore.Load();
-        var branch = NormalizeBranch(settings.BranchCode);
-        var company = NormalizeBranch(settings.CompanyCode);
+        var branch = MegaBackupScope.Normalize(settings.BranchCode);
+        var company = MegaBackupScope.Normalize(settings.CompanyCode);
         var profile = GetProfileCode();
         var prefix = BuildScopePrefix(company, profile, branch);
         bool safeToPrune;
