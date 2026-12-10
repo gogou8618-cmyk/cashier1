@@ -461,6 +461,11 @@ async function handlePush(req, env, auth) {
       continue;
     }
 
+    if (type === "Transfer" && !ownerOrAdmin) {
+      rejected.push({ eventId, reason: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" });
+      await log(env, upperBranch, "push", type, 1, "blocked", "محاولة تحويل بين الفروع بدون صلاحية المالك", auth.companyCode);
+      continue;
+    }
     let held = 0, note = null;
     if (!ownerOrAdmin && OWNER_ONLY.has(type)) { held = 2; note = "للمالك فقط"; }
     let payloadToStore = payload, priceChange = null;
