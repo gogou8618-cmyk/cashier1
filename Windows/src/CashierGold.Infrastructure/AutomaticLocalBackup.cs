@@ -201,6 +201,18 @@ internal static class AutomaticLocalBackup
                 completedArchive = Path.Combine(BackupDirectory, $"CashierGold_CloudPending_{DateTime.UtcNow:yyyyMMddHHmmss}_{id}.zip");
                 File.Move(tempZip, completedArchive, false);
             }
+            try { BackupExtras.RecordManagedFilesFromArchive(completedArchive); }
+            catch (Exception manifestError)
+            {
+                try
+                {
+                    var detail = manifestError.Message.Replace('\\t', ' ').Replace('\\r', ' ').Replace('\\n', ' ');
+                    File.AppendAllText(LogPath,
+                        $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\\tتحديث سجل ملفات النسخ\\tتحذير\\tالنظام\\t{detail}{Environment.NewLine}", Encoding.UTF8);
+                }
+                catch { }
+            }
+
             var user = Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "النظام";
             File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tإنشاء نسخة تلقائية\tنجاح\t{user}\tتم إنشاء النسخة والتحقق من سلامتها{Environment.NewLine}", Encoding.UTF8);
             if (requestCloudUpload)
