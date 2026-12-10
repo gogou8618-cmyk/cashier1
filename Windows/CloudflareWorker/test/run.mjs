@@ -614,7 +614,7 @@ const managerReturnRes = await worker.fetch(new Request("https://x/api/mobile/re
   body: JSON.stringify({ requestId: "ret-m-1", branchCode: "BR1", originalInvoiceNo: "BR1-900", items: [{ barcode: "SKU-BR1", quantity: 1 }] })
 }), env);
 const managerReturnJson = await managerReturnRes.json();
-ok(managerReturnRes.status === 201, "المدير ينفذ المرتجع عبر المسار المحقق من الفاتورة والكمية");
+ok(managerReturnRes.status === 201, "المدير ينفذ المرتجع عبر المسار المحقق من الفاتورة والكمية " + JSON.stringify({ status: managerReturnRes.status, body: managerReturnJson }));
 
 const cOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
 const mOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
