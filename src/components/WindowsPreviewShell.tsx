@@ -1258,7 +1258,7 @@ const DesktopBackupPanel: React.FC<{
           </div>
           <div className="rounded-xl p-3 space-y-2 text-xs glass-inset">
             <div>{tr(english, 'لقطات Worker محفوظة في D1؛ النسخ الكامل لـ Windows على MEGA', 'Worker snapshots use D1; full Windows backup uses MEGA')}</div>
-            <div>{tr(english, `المسار السحابي: CashierGold-Backups | الشركة: ${session.companyCode || 'MAIN'}`, `Cloud profile: CashierGold-Backups | Company: ${session.companyCode || 'MAIN'}`)}</div>
+            <div>{tr(english, `المسار السحابي: CashierGold-Backups | الشركة: ${session.companyCode || 'MAIN'}`, `Worker D1 snapshot | Company: ${session.companyCode || 'MAIN'}`)}</div>
             <div>{tr(english, 'التشفير: AES-256-GCM + SHA-256 قبل الحفظ', 'Encryption: AES-256-GCM + SHA-256 before save')}</div>
             <div className="font-semibold pt-1" style={{ color: 'var(--gold)' }}>
               {latestCloud
@@ -1289,8 +1289,8 @@ const DesktopBackupPanel: React.FC<{
             <div className="rounded-xl border p-3 text-[11px] leading-relaxed whitespace-pre-line glass-modal" style={{ borderColor: 'var(--gold)' }}>
               {tr(
                 english,
-                '• لقطات Worker تُحفظ مشفرة في D1.\\n• النسخة الكاملة لقاعدة Windows تُرفع إلى مجلد MEGA الموجود مسبقًا بعد التشفير على الجهاز.\\n• لإعداد MEGA على Windows، اضبط: CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY (مفتاح AES-256 بصيغة Base64).',
-                '• Worker snapshots are stored encrypted in D1.\\n• The full Windows database archive is encrypted locally and uploaded to the existing MEGA folder.\\n• Configure Windows MEGA with CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD and CASHIERGOLD_BACKUP_KEY (Base64 32-byte key).'
+                '• لقطات Worker تُحفظ مشفرة في D1.\n• النسخة الكاملة لقاعدة Windows تُرفع إلى مجلد MEGA الموجود مسبقًا بعد التشفير على الجهاز.\n• لإعداد MEGA على Windows، اضبط: CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY (مفتاح AES-256 بصيغة Base64).',
+                '• Worker snapshots are stored encrypted in D1.\n• The full Windows database archive is encrypted locally and uploaded to the existing MEGA folder.\n• Configure Windows MEGA with CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD and CASHIERGOLD_BACKUP_KEY (Base64 32-byte key).'
               )}
             </div>
           )}
