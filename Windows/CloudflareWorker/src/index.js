@@ -551,6 +551,10 @@ async function handleRestoreReplay(req, env, auth) {
     }
     if (branch !== "CENTRAL") touchedBranches.add(branch);
     if (type === "Transfer") {
+      if (!isOwnerOrAdminActor(auth)) {
+        rejected.push({ eventId: rawId, reason: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" });
+        continue;
+      }
       const destination = String(payload.ToBranchCode ?? payload.toBranchCode ?? "").trim().toUpperCase();
       if (!destination || !(await isCompanyBranchValid(env, auth, destination))) {
         rejected.push({ eventId: rawId, reason: "فرع وجهة التحويل غير مسجل أو موقوف داخل الشركة" }); continue;
