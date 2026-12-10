@@ -172,9 +172,6 @@ public partial class MainWindow : Window
         activeButton.Tag = true;
         CurrentSectionText.Text = title;
         MainFrame.Navigate(page);
-        // Hide only the faint workspace watermark while the cashier sale page is active.
-        // All other pages retain the existing watermark and the application branding.
-        WorkspaceWatermark.Visibility = page is PosPage ? Visibility.Collapsed : Visibility.Visible;
         page.FlowDirection = LanguageManager.Direction;
         LanguageManager.ApplyToTree(page);
         PlaceholderService.RefreshAll(page);
