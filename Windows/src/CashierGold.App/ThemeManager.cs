@@ -109,15 +109,15 @@ public static class ThemeManager
             ? new[] { ("#38FFFFFF", 0d), ("#22FFFFFF", 0.48d), ("#3A5CE1F6", 1d) }
             : new[] { ("#F5FFFFFF", 0d), ("#2E0F172A", 0.52d), ("#440369A1", 1d) });
 
-        // ---- Sidebar: ALWAYS translucent dark crystal glass (.win-sidebar) ----
-        Set("SidebarBrush", dark ? "#B8080E18" : "#D6080E18");
+        // ---- Sidebar: translucent dark crystal glass, matched to the Returns-page reference ----
+        Set("SidebarBrush", dark ? "#96080E18" : "#C6080E18");
         Set("SidebarBorderBrush", "#665CE1F6");
         SetGradient("SidebarAccentBrush", new[] { ("#665CE1F6", 0d), ("#50EAB949", 0.52d), ("#665CE1F6", 1d) });
         Set("SidebarDividerBrush", "#24FFFFFF");
-        Set("SidebarButtonBrush", "#85070C15");
+        Set("SidebarButtonBrush", "#70070C15");
         Set("SidebarButtonTextBrush", "#F4F7FB");
         Set("SidebarButtonBorderBrush", "#24FFFFFF");
-        Set("SidebarButtonHoverBrush", "#9E18263A");
+        Set("SidebarButtonHoverBrush", "#8818263A");
         SetVerticalGradient("NavSelectedBrush", new[] { ("#305CE1F6", 0d), ("#B8162A40", 0.58d), ("#C4102032", 1d) });
         Set("NavSelectedBorderBrush", "#B85CE1F6");
         Set("NavSelectedTextBrush", "#F7D378");
