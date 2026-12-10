@@ -892,7 +892,7 @@ const DesktopBackupPanel: React.FC<{
   const [latestCloud, setLatestCloud] = useState<CloudBackupMeta | null>(null);
   const [lastBackupTime, setLastBackupTime] = useState<string>(savedLocalMeta.time || tr(english, 'لم يتم إنشاء نسخة يدوية بعد', 'No manual snapshot yet'));
   const [lastBackupSize, setLastBackupSize] = useState<string>(savedLocalMeta.size || '—');
-  const [lastUploadTime, setLastUploadTime] = useState<string>(tr(english, 'لم يُسجل رفع سحابي بعد', 'No verified upload recorded'));
+  const [lastUploadTime] = useState<string>(tr(english, 'يتم التحقق من MEGA داخل Windows', 'MEGA is verified in Windows'));
   const [settingsUpdated, setSettingsUpdated] = useState<string>('—');
   const [showMegaModal, setShowMegaModal] = useState<boolean>(false);
   const [restoreConfirm, setRestoreConfirm] = useState<{
