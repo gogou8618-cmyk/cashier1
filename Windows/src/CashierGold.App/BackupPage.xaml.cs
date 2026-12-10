@@ -620,28 +620,42 @@ public partial class BackupPage : Page
 
     private async void UploadCloud_Click(object sender, RoutedEventArgs e)
     {
+        // Disable immediately and update the visible status before any database or archive work.
+        // Snapshot creation used to run synchronously on the WPF UI thread, making the page
+        // appear frozen and leaving the user with no visible indication that upload had started.
+        UploadCloudButton.IsEnabled = false;
+        CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تجهيز نسخة حديثة للرفع..." : "Preparing a fresh backup for upload...";
+        StatusText.Text = CloudStatusText.Text;
         try
         {
             RequireAuthorization();
-            // Always snapshot the live database immediately before a manual upload.
-            // This avoids uploading a stale CashierGold_Current.zip left by an earlier run.
-            var freshArchive = AutomaticLocalBackup.TryCreateForManualUpload();
+
+            // Create the snapshot off the UI thread so progress and error messages remain visible.
+            var freshArchive = await System.Threading.Tasks.Task.Run(
+                () => AutomaticLocalBackup.TryCreateForManualUpload());
+
             if (string.IsNullOrWhiteSpace(freshArchive) || !File.Exists(freshArchive))
-                throw new InvalidOperationException(LanguageManager.IsArabic ? "تعذر إنشاء نسخة حديثة للرفع." : "Could not create a fresh backup for upload.");
-            UploadCloudButton.IsEnabled = false;
-            CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تشفير النسخة ورفعها إلى MEGA..." : "Encrypting and uploading to MEGA...";
+                throw new InvalidOperationException(LanguageManager.IsArabic ? "تعذر إنشاء نسخة حديثة للرفع. راجع سجل نشاط النسخ الاحتياطي لمعرفة السبب." : "Could not create a fresh backup for upload. Check the backup activity log for details.");
+
+            CloudStatusText.Text = LanguageManager.IsArabic ? "تم تجهيز النسخة. جارٍ الاتصال بحساب MEGA..." : "Backup prepared. Connecting to MEGA...";
+            StatusText.Text = CloudStatusText.Text;
+            await System.Threading.Tasks.Task.Yield();
+
             await MegaBackupUploader.UploadNowAsync(freshArchive);
             File.WriteAllText(CloudUploadStampPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-            CloudStatusText.Text = LanguageManager.IsArabic ? "MEGA: تم الرفع بنجاح" : "MEGA: upload succeeded";
-            LogActivity("رفع مشفر إلى MEGA", "نجاح", "تم الرفع؛ النسخة المحلية محفوظة");
-            LanguageManager.Box(LanguageManager.IsArabic ? "تم رفع النسخة المشفرة إلى MEGA بنجاح." : "Encrypted backup uploaded to MEGA successfully.", "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
+            CloudStatusText.Text = LanguageManager.IsArabic ? "MEGA: تم الرفع والتحقق من سلامة الملف بنجاح" : "MEGA: upload and remote verification succeeded";
+            StatusText.Text = CloudStatusText.Text;
+            LogActivity("رفع مشفر إلى MEGA", "نجاح", "تم الرفع والتحقق من الملف؛ النسخة المحلية محفوظة");
+            LanguageManager.Box(LanguageManager.IsArabic ? "تم رفع النسخة المشفرة إلى MEGA والتحقق من سلامتها بنجاح." : "Encrypted backup uploaded to MEGA and verified successfully.", "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
             RefreshStatus(); LoadActivity();
         }
         catch (Exception ex)
         {
-            CloudStatusText.Text = LanguageManager.IsArabic ? "MEGA: لم يكتمل الرفع؛ النسخة المحلية محفوظة" : "MEGA: upload incomplete; local backup retained";
-            LogActivity("رفع مشفر إلى MEGA", "فشل", ex.Message);
-            LanguageManager.Box((LanguageManager.IsArabic ? "فشل رفع النسخة إلى MEGA. النسخة المحلية لم تُحذف: " : "MEGA upload failed. The local backup was retained: ") + ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error);
+            CloudStatusText.Text = LanguageManager.IsArabic ? "MEGA: فشل الرفع؛ النسخة المحلية محفوظة" : "MEGA: upload failed; local backup retained";
+            StatusText.Text = CloudStatusText.Text;
+            LogActivity("رفع مشفر إلى MEGA", "فشل", ex.ToString());
+            LanguageManager.Box((LanguageManager.IsArabic ? "لم يكتمل رفع النسخة إلى MEGA. النسخة المحلية محفوظة.\n\nالسبب: " : "MEGA upload did not complete. The local backup was retained.\n\nReason: ") + ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error);
+            LoadActivity();
         }
         finally { UploadCloudButton.IsEnabled = true; }
     }
@@ -750,9 +764,14 @@ public partial class BackupPage : Page
             : lastUploadVerified
                 ? (ar ? $"آخر رفع تم التحقق منه بنجاح: {uploadStamp}" : $"Last upload verified successfully: {uploadStamp}")
                 : (ar ? "الإعداد موجود؛ لم يُسجل رفع ناجح تم التحقق منه بعد" : "Settings present; no verified successful upload recorded yet");
-        StatusText.Text = ar
+        var preferencesCorrupt = File.Exists(Path.Combine(dataDir, "backup-settings-corrupt.marker"));
+        var preferencesWarning = preferencesCorrupt
+            ? (ar ? "تحذير: تعذر قراءة إعدادات النسخ سابقًا، وتم إيقاف النسخ التلقائي حتى تحفظ إعدادات سليمة." : "Warning: backup settings were unreadable; automatic backups are disabled until valid settings are saved.")
+            : "";
+        StatusText.Text = (ar
             ? $"حالة الإنترنت: {(online ? "متصل بالشبكة" : "غير متصل")}\nإعداد MEGA: {r2Status}\nملف التعريف: {profileLabel}\nالنسخة المحلية الحالية: {currentStamp}\nالنسخة المحلية السابقة: {previousStamp}\nآخر رفع ناجح مسجل: {uploadStamp}\nمجلد البيانات: {dataDir}\nمجلد النسخ: {backupDir}\nمستخدم الجلسة: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "غير معروف"}"
-            : $"Internet: {(online ? "Network available" : "Offline")}\nMEGA setup: {r2Status}\nProfile: {profileLabel}\nCurrent local backup: {currentStamp}\nPrevious local backup: {previousStamp}\nLast successful upload recorded: {uploadStamp}\nData root: {dataDir}\nBackup folder: {backupDir}\nSession user: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "Unknown"}";
+            : $"Internet: {(online ? "Network available" : "Offline")}\nMEGA setup: {r2Status}\nProfile: {profileLabel}\nCurrent local backup: {currentStamp}\nPrevious local backup: {previousStamp}\nLast successful upload recorded: {uploadStamp}\nData root: {dataDir}\nBackup folder: {backupDir}\nSession user: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "Unknown"}")
+            + (preferencesWarning.Length == 0 ? "" : "\n" + preferencesWarning);
         CloudStatusText.Text = configured
             ? (ar ? $"MEGA: الإعدادات موجودة | آخر رفع ناجح: {uploadStamp}" : $"MEGA: configured | Last successful upload: {uploadStamp}")
             : (ar ? "MEGA: يحتاج إعداد الحساب" : "MEGA: account setup required");

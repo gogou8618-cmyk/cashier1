@@ -567,7 +567,10 @@ const br1CashierToken = freshCashierLogin.j.accessToken;
 const freshMgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
 const br1MgrToken = freshMgrLogin.j.accessToken;
 
-const cashierShiftStartedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+// The fixture's ShopPurchase/TraderPayment timestamps are 09:00-09:05 UTC.
+// Start the test shift before those events so the test validates actor isolation,
+// not an accidental timestamp-before-shift exclusion.
+const cashierShiftStartedAt = today + "T08:00:00";
 const shiftStartRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sh-c-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: cashierShiftStartedAt }, UserName: "cashier-br1" } })
@@ -607,7 +610,7 @@ const cashierReturnJson = await cashierReturnRes.json();
 ok(cashierReturnRes.status === 201 && cashierReturnJson.total === 50, "المرتجع الجزئي يعيد نصف صافي الفاتورة بعد خصم الخصم الأصلي");
 await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() }, UserName: "desktopmgr" } })
+  body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: today + "T09:30:00" }, UserName: "desktopmgr" } })
 }), env);
 const managerReturnRes = await worker.fetch(new Request("https://x/api/mobile/returns", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
