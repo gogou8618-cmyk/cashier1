@@ -54,3 +54,4 @@ public partial class ShopPurchasePage:Page{
    LanguageManager.Box(LanguageManager.T("تعذر تسجيل شراء المنتج للمحل. لم يتم اعتماد أي تغيير.")+"\n\n"+(ex.InnerException?.Message??ex.Message));
   }
 }
+}
