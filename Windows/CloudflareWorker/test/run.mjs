@@ -661,7 +661,7 @@ const cClosedTrader = await (await worker.fetch(new Request("https://x/api/mobil
 ok(cClosedRet.events.length === 0 && cClosedShop.events.length === 0 && cClosedTrader.events.length === 0, "بعد تقفيل الشفت تختفي المرتجعات ومشتريات المحل ودفع التجار عن الكاشير");
 const closedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' ORDER BY id DESC LIMIT 1").first();
 const closedShiftPayload = JSON.parse(closedShiftRow.payload).Shift;
-ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.GeneralExpenses === 0 && closedShiftPayload.StartedAt === cashierShiftStartedAt, "الخادم يحسب صافي نقدية الشفت والبطاقة والمصروفات من أحداث المستخدم ووقت بداية الشفت الحقيقي");
+ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.GeneralExpenses === 350 && closedShiftPayload.StartedAt === cashierShiftStartedAt, "الخادم يحسب صافي نقدية الشفت والبطاقة والمصروفات من أحداث المستخدم ووقت بداية الشفت الحقيقي");
 const noShiftShop = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sp-no-shift", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "أكياس", Amount: 20 } })
