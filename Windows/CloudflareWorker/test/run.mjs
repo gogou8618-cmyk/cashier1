@@ -338,7 +338,7 @@ const managerTransferPush = await worker.fetch(new Request("https://x/api/sync/p
   method: "POST",
   headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
   body: JSON.stringify([env2("MGR-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
-    FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "MGR-CROSS-TRANSFER",
+    FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "MGR-CROSS-TRANSFER",
     Items: [{ Barcode: "111", Quantity: 1 }]
   })])
 }), env);
@@ -349,7 +349,7 @@ const ownerTransferPush = await worker.fetch(new Request("https://x/api/sync/pus
   method: "POST",
   headers: { Authorization: `Bearer ${caseLogin.j.accessToken}`, "content-type": "application/json" },
   body: JSON.stringify([env2("OWNER-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
-    FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "OWNER-CROSS-TRANSFER",
+    FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "OWNER-CROSS-TRANSFER",
     Items: [{ Barcode: "111", Quantity: 1 }]
   })])
 }), env);
@@ -601,7 +601,7 @@ const managerCrossBranchTransfer = await worker.fetch(new Request("https://x/api
     branchCode: "BR1",
     entityType: "Transfer",
     operation: "Create",
-    payload: { FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "MGR-TRF-DENIED", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] }
+    payload: { FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "MGR-TRF-DENIED", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] }
   })
 }), env);
 ok(managerCrossBranchTransfer.status === 403, "منع مدير الفرع من التحويل إلى فرع آخر");
@@ -614,7 +614,7 @@ const ownerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/m
     branchCode: "BR1",
     entityType: "Transfer",
     operation: "Create",
-    payload: { FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "OWNER-TRF-ALLOWED", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] }
+    payload: { FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "OWNER-TRF-ALLOWED", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] }
   })
 }), env);
 const ownerCrossBranchTransferJson = await ownerCrossBranchTransfer.json();
