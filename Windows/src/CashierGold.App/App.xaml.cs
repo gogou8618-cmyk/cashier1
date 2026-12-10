@@ -188,6 +188,16 @@ public partial class App : Application
             }
         }
 
+        if (branch == null)
+        {
+            bool hasUnassignedBusinessData = db.Products.Any() || db.Sales.Any() || db.Purchases.Any()
+                || db.Customers.Any() || db.Suppliers.Any() || db.Expenses.Any()
+                || db.StockMovements.Any() || db.StockTransfers.Any() || db.SyncQueue.Any()
+                || db.Shifts.Any() || db.StockBalances.Any();
+            if (hasUnassignedBusinessData)
+                throw new InvalidOperationException("توجد بيانات تشغيلية في قاعدة البيانات لكن لا يوجد فرع مرتبط بها. تم إيقاف التشغيل لحماية البيانات؛ لا تنشئ فرعًا جديدًا قبل مراجعة ربط البيانات الحالية.");
+        }
+
         // A fresh shop installation starts without a branch. The gold System Admin
         // creates its first real branch through the protected Branches page.
         // Existing databases keep their current branch and warehouse unchanged.
