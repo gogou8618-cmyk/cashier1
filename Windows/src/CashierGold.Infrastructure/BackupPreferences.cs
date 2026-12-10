@@ -50,9 +50,14 @@ internal sealed class BackupPreferences
         try
         {
             Directory.CreateDirectory(AppDataPaths.Root);
-            var safeReason = reason.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
-            File.AppendAllText(Path.Combine(AppDataPaths.Root, "backup-activity.log"),
-                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tتحميل إعدادات النسخ\tتحذير\tالنظام\tتعذر قراءة الإعدادات؛ تم إيقاف النسخ التلقائي لحين حفظ إعدادات سليمة: {safeReason}{Environment.NewLine}", System.Text.Encoding.UTF8);
+            var warningMarker = Path.Combine(AppDataPaths.Root, "backup-settings-corrupt.marker");
+            if (!File.Exists(warningMarker))
+            {
+                var safeReason = reason.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+                File.WriteAllText(warningMarker, DateTime.UtcNow.ToString("O"));
+                File.AppendAllText(Path.Combine(AppDataPaths.Root, "backup-activity.log"),
+                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tتحميل إعدادات النسخ\tتحذير\tالنظام\tتعذر قراءة الإعدادات؛ تم إيقاف النسخ التلقائي لحين حفظ إعدادات سليمة: {safeReason}{Environment.NewLine}", System.Text.Encoding.UTF8);
+            }
         }
         catch { }
         return new BackupPreferences { LocalAuto = false, CloudAuto = false };
@@ -73,6 +78,7 @@ internal sealed class BackupPreferences
                 stream.Flush(true);
             }
             File.Move(tempPath, FilePath, true);
+            try { File.Delete(Path.Combine(AppDataPaths.Root, "backup-settings-corrupt.marker")); } catch { }
         }
         finally { try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { } }
     }
