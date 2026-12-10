@@ -146,7 +146,7 @@ internal static class MegaBackupUploader
         try
         {
             await client.LoginAsync(email, password);
-            var folder = await GetOrCreateFolderAsync(client);
+            var folder = await GetExistingFolderAsync(client);
             var nodes = await client.GetNodesAsync(folder);
             var prefix = BuildScopePrefix(company, profile, branch);
             var node = nodes
@@ -156,7 +156,9 @@ internal static class MegaBackupUploader
 
             // Backward compatibility: only the original MAIN company may fall back to
             // the legacy branch-only names. New uploads never use this ambiguous format.
-            if (node is null && string.Equals(company, "MAIN", StringComparison.OrdinalIgnoreCase))
+            if (node is null && string.Equals(company, "MAIN", StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(profile, "MAIN", StringComparison.OrdinalIgnoreCase) && string.Equals(branch, "MAIN", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(profile, branch, StringComparison.OrdinalIgnoreCase)))
             {
                 var legacyPrefix = branch + "_";
                 node = nodes
@@ -288,7 +290,7 @@ internal static class MegaBackupUploader
         catch (Exception ex) { Log("MEGA backup retention cleanup failed (old copies left in place): " + ex.Message); }
     }
 
-    private static async Task<INode> GetOrCreateFolderAsync(MegaApiClient client)
+    private static async Task<INode> GetExistingFolderAsync(MegaApiClient client)
     {
         var nodes = (await client.GetNodesAsync()).ToList();
 
