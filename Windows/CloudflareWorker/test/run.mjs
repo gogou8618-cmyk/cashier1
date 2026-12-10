@@ -567,6 +567,32 @@ const br1CashierToken = freshCashierLogin.j.accessToken;
 const freshMgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
 const br1MgrToken = freshMgrLogin.j.accessToken;
 
+const managerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({
+    requestId: "manager-cross-branch-transfer-denied",
+    branchCode: "BR1",
+    entityType: "Transfer",
+    operation: "Create",
+    payload: { FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "MGR-TRF-DENIED", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] }
+  })
+}), env);
+ok(managerCrossBranchTransfer.status === 403, "منع مدير الفرع من التحويل إلى فرع آخر");
+
+const ownerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  body: JSON.stringify({
+    requestId: "owner-cross-branch-transfer-allowed",
+    branchCode: "BR1",
+    entityType: "Transfer",
+    operation: "Create",
+    payload: { FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "OWNER-TRF-ALLOWED", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] }
+  })
+}), env);
+ok(ownerCrossBranchTransfer.status === 201, "السماح لصاحب الشركة بالتحويل بين الفروع");
+
 // The fixture's ShopPurchase/TraderPayment timestamps are 09:00-09:05 UTC.
 // Start the test shift before those events so the test validates actor isolation,
 // not an accidental timestamp-before-shift exclusion.
