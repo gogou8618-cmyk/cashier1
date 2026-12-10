@@ -168,33 +168,38 @@ internal static class MegaBackupUploader
                 .ThenByDescending(n => n.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
 
-            // Older releases used readable slugs without fingerprints. Reuse that
-            // scope only when it identifies exactly one object; if old names collide,
-            // refuse to guess and risk restoring another branch's data.
-            if (node is null)
+            // Older releases used readable slugs without fingerprints. Only query
+            // those names when every scope component is plain ASCII alphanumeric;
+            // punctuation, Unicode and truncation can make distinct identifiers collide.
+            if (node is null &&
+                MegaBackupScope.CanUseLegacy(settings.CompanyCode) &&
+                MegaBackupScope.CanUseLegacy(GetProfileCodeRaw()) &&
+                MegaBackupScope.CanUseLegacy(settings.BranchCode))
             {
                 var legacyPrefix = MegaBackupScope.NormalizeLegacy(settings.CompanyCode) + "_" +
                     MegaBackupScope.NormalizeLegacy(GetProfileCodeRaw()) + "_" +
                     MegaBackupScope.NormalizeLegacy(settings.BranchCode) + "_";
-                var legacyMatches = nodes
+                node = nodes
                     .Where(n => n.Type == NodeType.File && n.Name.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenByDescending(n => n.Id, StringComparer.Ordinal)
-                    .ToList();
-                if (legacyMatches.Count == 1) node = legacyMatches[0];
+                    .FirstOrDefault();
             }
 
-            // Original branch-only names are inherently ambiguous. Keep this final
-            // compatibility path restricted to the original MAIN profile only.
+            // The original branch-only format existed only for the default MAIN profile.
+            // It is still safe for plain alphanumeric branch codes; otherwise refuse
+            // to guess between branches that once shared the same normalized slug.
             if (node is null &&
                 string.Equals(MegaBackupScope.NormalizeLegacy(settings.CompanyCode), "MAIN", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(MegaBackupScope.NormalizeLegacy(GetProfileCodeRaw()), "MAIN", StringComparison.OrdinalIgnoreCase))
+                string.Equals(MegaBackupScope.NormalizeLegacy(GetProfileCodeRaw()), "MAIN", StringComparison.OrdinalIgnoreCase) &&
+                MegaBackupScope.CanUseLegacy(settings.BranchCode))
             {
                 var legacyPrefix = MegaBackupScope.NormalizeLegacy(settings.BranchCode) + "_";
-                var legacyMatches = nodes
+                node = nodes
                     .Where(n => n.Type == NodeType.File && n.Name.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                if (legacyMatches.Count == 1) node = legacyMatches[0];
+                    .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenByDescending(n => n.Id, StringComparer.Ordinal)
+                    .FirstOrDefault();
             }
             if (node is null) throw new InvalidOperationException("No MEGA backup was found for this company, profile, and branch.");
 
