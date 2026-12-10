@@ -13,7 +13,6 @@ namespace CashierGold.Infrastructure;
 public sealed class RestoreSyncService
 {
     private const int BatchSize = 50;
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     public async Task<(bool ok, string message)> RepublishAfterRestoreAsync()
     {
@@ -61,7 +60,6 @@ public sealed class RestoreSyncService
         var branchById = branches.ToDictionary(x => x.Id, x => x.Code);
         var allowedBranchCodes = targetBranches.Select(x => x.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var envelopes = new List<SyncEnvelope>();
-        var queueEnvelopeIds = new Dictionary<string, long>(StringComparer.Ordinal);
 
         void Add(string eventId, string branchCode, string type, string operation, object payload, DateTime createdAt)
         {
@@ -88,19 +86,22 @@ public sealed class RestoreSyncService
         {
             var id = settings.CompanyCode + ":" + settings.BranchCode + ":" + settings.DeviceId + ":" + q.Id;
             var branchCode = settings.BranchCode;
+            JsonElement queuePayload;
             try
             {
                 using var payloadDoc = JsonDocument.Parse(q.Payload);
-                var root = payloadDoc.RootElement;
+                queuePayload = payloadDoc.RootElement.Clone();
                 foreach (var key in new[] { "BranchCode", "branchCode", "FromBranchCode", "fromBranchCode" })
                 {
-                    if (root.TryGetProperty(key, out var bp) && bp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(bp.GetString()))
+                    if (queuePayload.TryGetProperty(key, out var bp) && bp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(bp.GetString()))
                     { branchCode = bp.GetString()!.Trim().ToUpperInvariant(); break; }
                 }
             }
-            catch { }
-            Add(id, branchCode, q.EntityType, q.Operation, JsonDocument.Parse(q.Payload).RootElement.Clone(), q.CreatedAt);
-            queueEnvelopeIds[id] = q.Id;
+            catch (Exception ex)
+            {
+                return (false, "تعذر قراءة حدث محفوظ في طابور المزامنة المحلي؛ لم يتم إرسال الدفعة: " + ex.Message);
+            }
+            Add(id, branchCode, q.EntityType, q.Operation, queuePayload, q.CreatedAt);
         }
 
         // Rebuild missing historical operations from the restored SQLite database.
@@ -198,38 +199,8 @@ public sealed class RestoreSyncService
                 Add(settings.CompanyCode + ":restore:v1:shift:" + shift.Id, branch.Code, "Shift", "Upsert", payload, shift.ClosedAt ?? shift.StartedAt);
             }
 
-            var transfers = db.StockTransfers.AsNoTracking().Where(x => x.Status != "Cancelled").OrderBy(x => x.Id).ToList();
-            var transferIds = transfers.Select(x => x.Id).ToHashSet();
-            var transferItems = db.StockTransferItems.AsNoTracking().Where(x => transferIds.Contains(x.StockTransferId)).ToList();
-            foreach (var transfer in transfers)
-            {
-                var fromWh = warehouses.GetValueOrDefault(transfer.FromWarehouseId);
-                var toWh = warehouses.GetValueOrDefault(transfer.ToWarehouseId);
-                if (fromWh == null || toWh == null || !fromWh.BranchId.Equals(branch.Id)) continue;
-                var fromBranch = branchById.GetValueOrDefault(fromWh.BranchId, "");
-                var toBranch = branchById.GetValueOrDefault(toWh.BranchId, "");
-                var user = users.GetValueOrDefault(transfer.UserId);
-                foreach (var item in transferItems.Where(x => x.StockTransferId == transfer.Id))
-                {
-                    var product = products.GetValueOrDefault(item.ProductId);
-                    if (product == null || string.IsNullOrWhiteSpace(toBranch)) continue;
-                    var payload = new
-                    {
-                        FromBranchCode = fromBranch,
-                        FromWarehouseName = fromWh.Name,
-                        ToBranchCode = toBranch,
-                        ToWarehouseName = toWh.Name,
-                        Barcode = product.Barcode,
-                        Name = product.Name,
-                        SalePrice = product.SalePrice,
-                        Quantity = item.Quantity,
-                        Reference = "RESTORE-TRF-" + transfer.Id + "-" + item.Id,
-                        UserName = user?.UserName ?? ""
-                    };
-                    Add(settings.CompanyCode + ":restore:v1:transfer:" + transfer.Id + ":" + item.Id, fromBranch, "Transfer", "Create", payload, transfer.CreatedAt);
-                }
-            }
-
+            // Cross-branch transfers are replayed from the original durable outbox
+            // below; do not synthesize a second transfer from relational stock rows.
             var warehouseIds = db.Warehouses.AsNoTracking().Where(x => x.BranchId == branch.Id).Select(x => x.Id).ToHashSet();
             var adjustmentMoves = db.StockMovements.AsNoTracking()
                 .Where(x => warehouseIds.Contains(x.WarehouseId) && x.Type == "Adjustment")
