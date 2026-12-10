@@ -59,7 +59,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     savedLocalMeta.time || tr(english, 'لم يتم إنشاء نسخة يدوية بعد', 'No manual snapshot yet')
   );
   const [lastBackupSize, setLastBackupSize] = useState<string>(savedLocalMeta.size || '—');
-  const [lastUploadTime, setLastUploadTime] = useState<string>(tr(english, 'لم يُسجل رفع سحابي بعد', 'No cloud upload yet'));
+  const [lastUploadTime] = useState<string>(tr(english, 'يتم الرفع من برنامج Windows', 'Managed from Windows desktop'));
   const [showMegaModal, setShowMegaModal] = useState(false);
   const [restoreConfirm, setRestoreConfirm] = useState<{
     mode: 'local' | 'cloud';
@@ -70,8 +70,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   const [statusMsg, setStatusMsg] = useState<string>(
     tr(
       english,
-      'النسخ الاحتياطي جاهز لتصدير بيانات الفروع والعمليات والرفع السحابي المشفر والاستعادة الفعلية.',
-      'Backup tools are ready to export full snapshots, upload encrypted cloud backups, and perform real restores.'
+      'يمكنك إنشاء نسخة محلية واستعادتها هنا؛ النسخ السحابي عبر MEGA من برنامج Windows.',
+      'Create and restore local snapshots here; MEGA cloud backups are managed by the Windows desktop app.'
     )
   );
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
@@ -94,9 +94,6 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     if (!allowed) return;
     try {
       const ov = await client.backupOverview();
-      if (ov.latestCloud?.createdAt) {
-        setLastUploadTime(formatDateTime12(ov.latestCloud.createdAt, english));
-      }
       if (Array.isArray(ov.activities)) {
         setActivities(
           ov.activities.map((a) => ({
