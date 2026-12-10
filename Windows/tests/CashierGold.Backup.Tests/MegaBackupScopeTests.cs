@@ -27,4 +27,15 @@ public sealed class MegaBackupScopeTests
         Assert.DoesNotContain("/", a);
         Assert.DoesNotContain("\\", a);
     }
+    [Fact]
+    public void LegacyLookupIsAllowedOnlyForUnambiguousAsciiCodes()
+    {
+        Assert.True(MegaBackupScope.CanUseLegacy("MAIN"));
+        Assert.True(MegaBackupScope.CanUseLegacy("BR002"));
+        Assert.False(MegaBackupScope.CanUseLegacy("BR-002"));
+        Assert.False(MegaBackupScope.CanUseLegacy("BR_002"));
+        Assert.False(MegaBackupScope.CanUseLegacy("فرع002"));
+        Assert.False(MegaBackupScope.CanUseLegacy("BRANCH-CODE-THAT-IS-LONGER-THAN-32-CHARS"));
+    }
+
 }
