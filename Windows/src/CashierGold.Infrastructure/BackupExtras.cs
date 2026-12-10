@@ -46,28 +46,30 @@ public static class BackupExtras
             || name.EndsWith(".pem", StringComparison.OrdinalIgnoreCase)
             || name.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase)) return false;
 
-        if (name.Contains("password", StringComparison.OrdinalIgnoreCase)
+        if (name.Equals(".env", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith(".env.", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("password", StringComparison.OrdinalIgnoreCase)
             || name.Contains("secret", StringComparison.OrdinalIgnoreCase)
             || name.Contains("credential", StringComparison.OrdinalIgnoreCase)
             || name.Contains("access-token", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("refresh-token", StringComparison.OrdinalIgnoreCase)) return false;
+            || name.Contains("refresh-token", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("api-key", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("owner-key", StringComparison.OrdinalIgnoreCase)) return false;
 
         return true;
     }
 
-    static bool IsSensitiveProperty(string name) =>
-        name.Equals("SyncKey", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("Password", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("Token", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("AccessToken", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("RefreshToken", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("ApiKey", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("ClientSecret", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("Secret", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("BackupKey", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("EncryptionKey", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("PrivateKey", StringComparison.OrdinalIgnoreCase)
-        || name.Equals("MegaPassword", StringComparison.OrdinalIgnoreCase);
+    static bool IsSensitiveProperty(string name)
+    {
+        // Normalize separators so JWT_SECRET, jwt-secret and JwtSecret receive the
+        // same treatment. Any property ending in Key is considered device/account-bound.
+        var compact = new string(name.Where(char.IsLetterOrDigit).ToArray());
+        return compact.Contains("password", StringComparison.OrdinalIgnoreCase)
+            || compact.Contains("secret", StringComparison.OrdinalIgnoreCase)
+            || compact.Contains("token", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("key", StringComparison.OrdinalIgnoreCase)
+            || compact.Equals("syncid", StringComparison.OrdinalIgnoreCase);
+    }
 
     static void RemoveSecrets(JsonNode? node)
     {
