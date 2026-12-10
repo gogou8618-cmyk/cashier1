@@ -396,7 +396,7 @@ export const PurchasesView: React.FC<Props> = ({
       </div>
 
       {purchaseEditSyncWarning && (
-        <div className="rounded-xl border p-3 text-xs" style={{ borderColor: 'color-mix(in srgb, var(--warning) 45%, var(--border))', color: 'var(--text-secondary)' }}>
+        <div className="rounded-xl border p-3 text-xs" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))', color: 'var(--text-secondary)' }}>
           {tr(english, 'تعذر تحميل تحديثات تعديل فواتير المشتريات من الخادم. ستظهر الفواتير الأصلية حتى يتم تحديث خدمة المزامنة.', 'Purchase invoice edit updates are not available from the server yet. Original invoices remain visible until the sync service is updated.')}
         </div>
       )}
