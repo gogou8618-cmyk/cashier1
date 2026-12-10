@@ -146,6 +146,47 @@ public partial class PurchasesPage
             var p = db.Purchases.First(x => x.Id == purchase.Id);
             p.Total = db.PurchaseItems.Where(x => x.PurchaseId == p.Id).ToList().Sum(x => x.Total);
             db.SaveChanges();
+
+            var branchCode = db.Branches.FirstOrDefault(x => x.Id == p.BranchId)?.Code ?? "MAIN";
+            var userRecord = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == uid);
+            var userName = userRecord?.UserName ?? Session.CurrentUser?.UserName ?? "";
+            var displayName = string.IsNullOrWhiteSpace(userRecord?.DisplayName) ? userName : userRecord!.DisplayName;
+            var updatedItems = (from item in db.PurchaseItems.AsNoTracking()
+                                where item.PurchaseId == p.Id
+                                join product in db.Products.AsNoTracking() on item.ProductId equals product.Id
+                                select new
+                                {
+                                    Barcode = product.Barcode,
+                                    Name = product.Name,
+                                    Quantity = item.Quantity,
+                                    UnitPrice = item.UnitPrice,
+                                    Total = item.Total
+                                }).ToList();
+            var adjustments = changed.Select(line => new
+            {
+                Barcode = line.Barcode,
+                Name = line.Name,
+                Delta = line.Quantity - line.Original
+            }).ToList();
+
+            db.SyncQueue.Add(new SyncQueue
+            {
+                EntityType = "PurchaseEdit",
+                EntityId = p.Id,
+                Operation = "Create",
+                Payload = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    Purchase = p,
+                    BranchCode = branchCode,
+                    Items = updatedItems,
+                    Adjustments = adjustments,
+                    EditedAt = DateTime.Now,
+                    UserName = userName,
+                    DisplayName = displayName,
+                    EmployeeName = displayName
+                })
+            });
+            db.SaveChanges();
             transaction.Commit();
             LanguageManager.Box(T2("تم تعديل الفاتورة وتحديث رصيد المخزن.", "Invoice updated and stock adjusted."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
             return true;
