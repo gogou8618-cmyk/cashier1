@@ -380,7 +380,11 @@ public static class BackupExtras
                 }
             }
 
-            foreach (var item in staged)
+            // Remove stale managed files first so a historical file/directory shape
+            // change (for example "cache" becoming "cache/index.json") can be applied.
+            // Unknown files are never deleted; a non-empty conflicting directory makes
+            // the restore fail safely and triggers rollback.
+            foreach (var item in staged.OrderBy(x => x.Staged.Length == 0 ? 0 : 1))
             {
                 if (item.Staged.Length == 0)
                 {
@@ -388,6 +392,7 @@ public static class BackupExtras
                 }
                 else
                 {
+                    if (Directory.Exists(item.Target)) Directory.Delete(item.Target, false);
                     Directory.CreateDirectory(Path.GetDirectoryName(item.Target)!);
                     File.Move(item.Staged, item.Target, true);
                 }
