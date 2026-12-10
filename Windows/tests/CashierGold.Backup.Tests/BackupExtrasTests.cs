@@ -20,10 +20,11 @@ public sealed class BackupExtrasTests
             Directory.CreateDirectory(Path.Combine(root, "future"));
             Directory.CreateDirectory(Path.Combine(root, "Backups"));
             File.WriteAllText(Path.Combine(root, "settings.json"), "{\"SyncKey\":\"live-key\",\"Language\":\"ar\"}");
-            File.WriteAllText(Path.Combine(root, "future", "settings-v2.json"), "{\"ApiKey\":\"private\",\"JWT_SECRET\":\"private-jwt\",\"Theme\":\"dark\"}");
+            File.WriteAllText(Path.Combine(root, "future", "settings-v2.json"), "{\"ApiKey\":\"private\",\"JWT_SECRET\":\"private-jwt\",\"Authorization\":\"Bearer private\",\"AccessKeyId\":\"private-id\",\"Cookie\":\"private-cookie\",\"Theme\":\"dark\"}");
             File.WriteAllText(Path.Combine(root, "future", "new-data.bin"), "future-data");
             File.WriteAllText(Path.Combine(root, "dbkey.protected"), "device-key");
             File.WriteAllText(Path.Combine(root, ".env"), "MEGA_PASSWORD=private");
+            File.WriteAllText(Path.Combine(root, "auth-config.json"), "{\"token\":\"private\"}");
             File.WriteAllText(Path.Combine(root, "settings.json.pre-restore.test.bak"), "{\"SyncKey\":\"local-secret\"}");
             File.WriteAllText(Path.Combine(root, "settings.json.restore.test.tmp"), "{\"SyncKey\":\"local-secret\"}");
             File.WriteAllText(Path.Combine(root, "cashier.db"), "live-db");
@@ -46,6 +47,7 @@ public sealed class BackupExtrasTests
             Assert.DoesNotContain("extra/dbkey.protected", names);
             Assert.DoesNotContain("extra/cashier.db", names);
             Assert.DoesNotContain("extra/.env", names);
+            Assert.DoesNotContain("extra/auth-config.json", names);
             Assert.DoesNotContain("extra/settings.json.pre-restore.test.bak", names);
             Assert.DoesNotContain("extra/settings.json.restore.test.tmp", names);
             Assert.DoesNotContain("extra/Backups/old-backup.zip", names);
@@ -58,6 +60,9 @@ public sealed class BackupExtrasTests
             var futureSettings = futureReader.ReadToEnd();
             Assert.Contains("\"ApiKey\":\"\"", futureSettings);
             Assert.Contains("\"JWT_SECRET\":\"\"", futureSettings);
+            Assert.Contains("\"Authorization\":\"\"", futureSettings);
+            Assert.Contains("\"AccessKeyId\":\"\"", futureSettings);
+            Assert.Contains("\"Cookie\":\"\"", futureSettings);
             Assert.Contains("\"Theme\":\"dark\"", futureSettings);
         }
         finally
