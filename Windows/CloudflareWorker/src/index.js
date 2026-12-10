@@ -1,4 +1,4 @@
-// Cashier Gold central sync service - Cloudflare Worker + D1 (+ optional R2)
+// Cashier Gold central sync service - Cloudflare Worker + D1
 // البروتوكول متوافق مع SyncService في البرنامج (push/pull/health) مع إضافات إدارة الفروع والأسعار والنسخ الاحتياطي.
 const DISTRIBUTED = new Set(["Product", "Branch"]); // أنواع البيانات المشتركة فقط. المبيعات/المشتريات/المخزون لا تُوزَّع أبدًا.
 const OWNER_ONLY = new Set(["Branch"]);
@@ -1705,7 +1705,6 @@ async function handleAdmin(req, url, env, auth) {
     const latestCloud = backups.find(b => b.kind === "cloud") || null;
     return { status: 200, body: {
       companyCode: auth.companyCode,
-      r2Enabled: false,
       cloudBackups: backups,
       latestCloud,
       activities: (activityRes.results || []).map(a => ({ id: a.id, op: a.op, status: a.status, user: a.user_name || "owner", details: a.details || "", time: a.created_at }))
