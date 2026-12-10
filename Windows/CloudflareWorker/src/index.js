@@ -518,7 +518,7 @@ async function handleRestoreReplay(req, env, auth) {
     return { status: 400, body: { error: "يجب إرسال دفعة من 1 إلى 100 حدث" } };
 
   const acceptedEventIds = [], rejected = [], skipped = [];
-  const allowed = new Set(["Product", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment", "StockDelta"]);
+  const allowed = new Set(["Product", "Branch", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment", "StockDelta"]);
   for (const e of list) {
     const rawId = String(e?.eventId ?? e?.EventId ?? "").trim();
     const rawBranch = String(e?.branchCode ?? e?.BranchCode ?? "").trim().toUpperCase();
@@ -555,9 +555,10 @@ async function handleRestoreReplay(req, env, auth) {
       }
     }
     const validOperation = (type === "Product" && op === "Upsert") ||
+      (type === "Branch" && op === "Upsert") ||
       (type === "Shift" && op === "Upsert") ||
       (type === "StockDelta" && op === "Create") ||
-      (type !== "Product" && type !== "Shift" && type !== "StockDelta" && op === "Create");
+      (type !== "Product" && type !== "Branch" && type !== "Shift" && type !== "StockDelta" && op === "Create");
     if (!validOperation) {
       rejected.push({ eventId: rawId, reason: "نوع العملية غير مدعوم في الاستعادة" }); continue;
     }
@@ -569,6 +570,18 @@ async function handleRestoreReplay(req, env, auth) {
 
     const normalizedPayload = { ...payload };
     let held = 0;
+    if (type === "Branch") {
+      const code = String(payload.Code ?? payload.code ?? "").trim().toUpperCase();
+      const name = String(payload.Name ?? payload.name ?? "").trim();
+      if (!code || !name) { rejected.push({ eventId: rawId, reason: "بيانات الفرع غير مكتملة" }); continue; }
+      const registered = await env.DB.prepare("SELECT code,name,active FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=?")
+        .bind(code, auth.companyCode).first();
+      if (!registered) { rejected.push({ eventId: rawId, reason: "يجب تسجيل الفرع أولًا من حساب gold قبل مزامنة بياناته" }); continue; }
+      normalizedPayload.Code = registered.code;
+      normalizedPayload.Name = registered.name;
+      normalizedPayload.IsActive = !!registered.active;
+      if (!isGoldAdmin(auth)) held = 2;
+    }
     if (type === "Product") {
       const barcode = String(payload.Barcode ?? payload.barcode ?? "").trim();
       const name = String(payload.Name ?? payload.name ?? "").trim();
