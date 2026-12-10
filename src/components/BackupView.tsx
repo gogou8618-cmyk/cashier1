@@ -350,9 +350,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <span>{tr(english, 'التخزين السحابي', 'Cloud Backup')}</span>
           </div>
           <div className="mt-2 text-base font-extrabold" style={{ color: 'var(--gold)' }}>
-            {r2Enabled
-              ? tr(english, 'Cloudflare R2 متصل', 'Cloudflare R2 Ready')
-              : tr(english, 'تخزين سحابي مشفر (D1/R2)', 'Encrypted Cloud Ready')}
+            {tr(english, 'لقطات سحابية عبر Worker D1', 'Worker D1 snapshots')}
           </div>
         </div>
 
@@ -421,13 +419,13 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           </button>
         </div>
 
-        {/* Cloud Backup (R2 / D1 / Windows MEGA Sync) */}
+        {/* Worker D1 snapshots; full Windows database backups use MEGA in the desktop app. */}
         <div className="rounded-2xl p-5 border glass-card space-y-3">
           <h3 className="text-sm font-extrabold" style={{ color: 'var(--cyan)' }}>
-            {tr(english, 'النسخ السحابي المشفر (R2 / MEGA)', 'Encrypted Cloud Backup')}
+            {tr(english, 'النسخ السحابي المشفر (Worker D1)', 'Encrypted Worker Snapshot')}
           </h3>
           <div className="p-3.5 rounded-xl glass-inset space-y-1.5 text-xs">
-            <div>{tr(english, 'المسار السحابي:', 'Cloud storage:')} <strong>{r2Enabled ? 'Cloudflare R2 (CashierGold)' : 'CashierGold-Backups'}</strong></div>
+            <div>{tr(english, 'مسار اللقطات:', 'Snapshot storage:')} <strong>Cloudflare D1</strong></div>
             <div>{tr(english, 'الشركة:', 'Company:')} <strong className="font-mono">{session.companyCode}</strong></div>
             <div>{tr(english, 'التشفير والاحتفاظ:', 'Encryption & Retention:')} <strong>AES-256-GCM · {tr(english, 'آخر نسختين', 'Latest 2')}</strong></div>
           </div>
@@ -438,7 +436,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             style={{ color: 'var(--cyan)' }}
           >
             <Info className="w-4 h-4" />
-            <span>{tr(english, 'تفاصيل الربط السحابي (R2 / MEGA)', 'View Cloud Storage Setup')}</span>
+            <span>{tr(english, 'تفاصيل النسخ السحابي وMEGA على Windows', 'View D1 snapshots and Windows MEGA backup')}</span>
           </button>
           <button
             type="button"
