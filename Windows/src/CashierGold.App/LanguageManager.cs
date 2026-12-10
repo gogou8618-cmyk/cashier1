@@ -302,6 +302,7 @@ public static class LanguageManager
         ["إجمالي البيع بالبطاقة"]="Total Card Sales",
         ["دفع فاتورة لتاجر"]="Merchant Invoice Payment",
         ["إجمالي النقدية الفعلية بعد خصم المصاريف"]="Actual Cash After Expenses",
+        ["صافي الشفت بعد خصم المصروفات"]="Net Shift After Expenses",
         ["مقارنة المبيعات مع آخر يوم بيع لنفس المستخدم"]="Compare sales with the previous sales day for the same user",
         ["تقارير الشفتات"]="Shift Reports",
         ["شفتات الكاشير وأوقات البداية والنهاية وتقرير المصروفات والمبيعات."]="Cashier shifts, start/end times, expenses and sales reports.",
