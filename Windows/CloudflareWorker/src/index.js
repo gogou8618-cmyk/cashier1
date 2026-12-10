@@ -833,7 +833,7 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
   const rs = await env.DB.prepare(
     "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 AND created_at>=? ORDER BY id ASC LIMIT 20000"
   ).bind(auth.companyCode, branch, String(startedAt || "")).all();
-  let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0, generalExpenses = 0;
+  let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0;
   for (const row of (rs.results || [])) {
     const p = eventPayload(row.payload);
     const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
@@ -872,7 +872,7 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
     cardSales: roundMoney(cardSales),
     traderPayments: roundMoney(traderPayments),
     shopPurchases: roundMoney(shopPurchases),
-    generalExpenses: roundMoney(generalExpenses)
+    generalExpenses: roundMoney(traderPayments + shopPurchases)
   };
 }
 
