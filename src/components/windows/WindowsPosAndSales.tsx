@@ -1915,9 +1915,8 @@ export const DesktopReturnsPanel: React.FC<{
       try {
         const st = await client.status();
         const real = filterRealBranches(st.branches);
-        const branch = selectedBranch || real[0]?.code || '';
+        const branch = selectedBranch;
         if (!branch) { setSales([]); return; }
-        if (!selectedBranch) onSelectBranch(branch);
         const [ops, summary] = await Promise.all([
           fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 1200 }),
           client.mobileSummary(branch).catch(() => null),
@@ -2036,7 +2035,7 @@ export const DesktopReturnsPanel: React.FC<{
         // ignore
       }
     },
-    [client, english, isOwner, onSelectBranch, selectedBranch, session.displayName, session.username]
+    [client, english, isOwner, selectedBranch, session.displayName, session.username]
   );
 
   useEffect(() => {
