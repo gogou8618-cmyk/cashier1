@@ -183,7 +183,9 @@ internal static class AutomaticLocalBackup
 
                 // Only rotate a readable Current archive. If Current is empty/corrupt while
                 // Previous contains the last good data, leave Previous untouched.
-                if (BackupRotationPolicy.ShouldRotateCurrentToPrevious(currentIsValid, currentHasData, previousHasData))
+                if (BackupRotationPolicy.ShouldRotateCurrentToPrevious(
+                    currentIsValid, currentHasData, previousHasData,
+                    currentCounts.BusinessRowCount, previousCounts.BusinessRowCount))
                 {
                     var stagedPrevious = Path.Combine(BackupDirectory, "previous-" + id + ".tmp.zip");
                     File.Copy(current, stagedPrevious, false);
