@@ -59,6 +59,49 @@ ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", nam
 const k1 = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR2", name: "فرع 2" })).j.key;
 let b1 = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
 ok(b1 && k1, "مفاتيح الفروع");
+ 
+// Safe restore replay: exact retries and invoice retries must not duplicate cloud history.
+{
+  const restoredSale = env2("RESTORE-SALE-1", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "RESTORE-INV-1", Total: 45, CreatedAt: new Date().toISOString() },
+    BranchCode: "BR1",
+    Items: [{ Barcode: "RESTORE-SKU", Quantity: 1, UnitPrice: 45, Total: 45 }]
+  });
+  let replay = await call("POST", "/api/sync/restore-replay", b1, [restoredSale]);
+  ok(replay.s === 200 && replay.j.acceptedEventIds.includes("RESTORE-SALE-1"), "استعادة سجل مبيعات فرع بمفتاحه");
+  replay = await call("POST", "/api/sync/restore-replay", b1, [restoredSale]);
+  const exactCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE company='MAIN' AND event_id='MAIN:RESTORE-SALE-1'").get().c;
+  ok(replay.s === 200 && exactCount === 1, "إعادة المحاولة بنفس المعرف لا تكرر حدث الاستعادة");
+  const duplicateInvoice = env2("RESTORE-SALE-2", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "RESTORE-INV-1", Total: 999, CreatedAt: new Date().toISOString() },
+    BranchCode: "BR1", Items: [{ Barcode: "RESTORE-SKU", Quantity: 9, UnitPrice: 111, Total: 999 }]
+  });
+  replay = await call("POST", "/api/sync/restore-replay", b1, [duplicateInvoice]);
+  const invoiceCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE company='MAIN' AND branch_code='BR1' AND entity_type='Sale' AND json_extract(payload,'$.Sale.InvoiceNo')='RESTORE-INV-1'").get().c;
+  ok(replay.s === 200 && replay.j.skipped.length === 1 && invoiceCount === 1, "الفاتورة الأحدث الموجودة على الخادم لا تُستبدل ولا تتكرر");
+  const crossBranch = env2("RESTORE-CROSS-BRANCH", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "FORGED-RESTORE", Total: 1 }, BranchCode: "BR2", Items: [{ Barcode: "X", Quantity: 1 }]
+  });
+  replay = await call("POST", "/api/sync/restore-replay", b1, [crossBranch]);
+  ok(replay.s === 200 && replay.j.rejected.length === 1, "منع مفتاح الفرع من إعادة نشر بيانات فرع آخر");
+}
+
+// A restored old product must never roll back a newer unified sale price.
+{
+  const oldProduct = env2("RESTORE-PRODUCT-OLD", "CENTRAL", "Product", "Upsert", {
+    Barcode: "RESTORE-PRODUCT-1", Name: "Restore Product", SalePrice: 50, IsActive: true
+  });
+  let replay = await call("POST", "/api/sync/restore-replay", "owner-secret", [oldProduct]);
+  ok(replay.s === 200 && replay.j.acceptedEventIds.includes("RESTORE-PRODUCT-OLD"), "gold يعيد نشر منتج غير موجود");
+  await env.DB.prepare("UPDATE product_prices_by_company SET price=77 WHERE company_code='MAIN' AND barcode='RESTORE-PRODUCT-1'").run();
+  const staleProduct = env2("RESTORE-PRODUCT-STALE", "CENTRAL", "Product", "Upsert", {
+    Barcode: "RESTORE-PRODUCT-1", Name: "Restore Product Old", SalePrice: 50, IsActive: true
+  });
+  replay = await call("POST", "/api/sync/restore-replay", "owner-secret", [staleProduct]);
+  const keptPrice = await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code='MAIN' AND barcode='RESTORE-PRODUCT-1'").first();
+  ok(replay.s === 200 && replay.j.skipped.length === 1 && Number(keptPrice.price) === 77, "الاستعادة لا تُرجع سعر البيع الموحد إلى قيمة أقدم");
+}
+
 ok((await call("POST", "/api/admin/branches", b1, { code: "X1", name: "x" })).s === 403, "الفرع لا يدير الفروع");
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "dup" })).s === 409, "منع تكرار الكود");
 
