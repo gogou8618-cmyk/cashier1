@@ -26,7 +26,7 @@ public sealed class RestoreSyncService
             try
             {
                 var raw = File.ReadAllText(PendingMarkerPath);
-                if (!DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var lastAttempt))
+                if (!DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var lastAttempt))
                     return true;
                 return DateTimeOffset.UtcNow - lastAttempt >= TimeSpan.FromMinutes(5);
             }
