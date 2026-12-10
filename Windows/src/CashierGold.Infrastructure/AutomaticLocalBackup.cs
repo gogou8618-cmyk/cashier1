@@ -178,12 +178,12 @@ internal static class AutomaticLocalBackup
                 var previousIsValid = TryReadBackupCounts(previous, out var previousCounts);
                 var currentHasData = currentIsValid && currentCounts.HasBusinessData;
                 var previousHasData = previousIsValid && previousCounts.HasBusinessData;
-                if (!newHasData && (currentHasData || previousHasData))
+                if (BackupRotationPolicy.ShouldRejectNewSnapshot(newHasData, currentHasData, previousHasData))
                     throw new InvalidOperationException("The new database snapshot has no business data; existing data-bearing backups were preserved.");
 
                 // Only rotate a readable Current archive. If Current is empty/corrupt while
                 // Previous contains the last good data, leave Previous untouched.
-                if (currentIsValid && (currentHasData || !previousHasData))
+                if (BackupRotationPolicy.ShouldRotateCurrentToPrevious(currentIsValid, currentHasData, previousHasData))
                 {
                     var stagedPrevious = Path.Combine(BackupDirectory, "previous-" + id + ".tmp.zip");
                     File.Copy(current, stagedPrevious, false);
