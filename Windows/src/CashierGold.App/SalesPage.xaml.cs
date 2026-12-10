@@ -50,8 +50,8 @@ public partial class SalesPage:Page{
   M("pay_card","إجمالي البيع بالبطاقة",r.CardSales);
   M("pay_cash","إجمالي المبيعات قبل خصم المصروفات",currentSales);
   M("expenses_log","مصروفات عامة",generalExpenses);
-   M("expense_log","مصروفات أخرى",otherExpenses);
-   M("expense_log","إجمالي المصروفات",totalExpenses);
+   M("expenses_log","مصروفات أخرى",otherExpenses);
+   M("expenses_log","إجمالي المصروفات",totalExpenses);
   M("shift_net","صافي الشفت بعد خصم المصروفات",actualCash,true);
   var cmp=new StackPanel();
   var cmpTitle=new TextBlock{Text=LanguageManager.T("مقارنة المبيعات مع آخر يوم بيع لنفس المستخدم"),FontSize=16,FontWeight=FontWeights.Bold};
