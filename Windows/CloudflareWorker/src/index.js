@@ -518,6 +518,7 @@ async function handleRestoreReplay(req, env, auth) {
     return { status: 400, body: { error: "يجب إرسال دفعة من 1 إلى 100 حدث" } };
 
   const acceptedEventIds = [], rejected = [], skipped = [];
+  const touchedBranches = new Set();
   const allowed = new Set(["Product", "Branch", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment", "StockDelta"]);
   for (const e of list) {
     const rawId = String(e?.eventId ?? e?.EventId ?? "").trim();
@@ -548,6 +549,7 @@ async function handleRestoreReplay(req, env, auth) {
     if (!(await isCompanyBranchValid(env, auth, branch))) {
       rejected.push({ eventId: rawId, reason: "الفرع غير مسجل أو موقوف داخل الشركة" }); continue;
     }
+    if (branch !== "CENTRAL") touchedBranches.add(branch);
     if (type === "Transfer") {
       const destination = String(payload.ToBranchCode ?? payload.toBranchCode ?? "").trim().toUpperCase();
       if (!destination || !(await isCompanyBranchValid(env, auth, destination))) {
@@ -724,6 +726,10 @@ async function handleRestoreReplay(req, env, auth) {
       }
     }
     acceptedEventIds.push(rawId);
+  }
+  for (const branchCode of touchedBranches) {
+    await env.DB.prepare("UPDATE branches SET last_sync_ok=?,last_seen=?,last_error=NULL WHERE UPPER(code)=UPPER(?) AND company_code=?")
+      .bind(now(), now(), branchCode, auth.companyCode).run();
   }
   const logBranch = auth.role === "branch" ? auth.code : String(list[0]?.branchCode ?? list[0]?.BranchCode ?? "");
   await log(env, logBranch, "restore-replay", null, acceptedEventIds.length, rejected.length ? "partial" : "ok",
