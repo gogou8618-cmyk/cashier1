@@ -183,7 +183,8 @@ export const SalesView: React.FC<Props> = ({
   // Previous shift lookup matching desktop SalesPage.xaml.cs
   const shiftComparison = useMemo(() => {
     if (!detailShift) return null;
-    const actualCash = Math.max(0, (detailShift.cashSales + detailShift.cardSales) - detailShift.traderPayments - detailShift.shopPurchases);
+    const totalExpenses = detailShift.traderPayments + detailShift.shopPurchases;
+    const actualCash = (detailShift.cashSales + detailShift.cardSales) - totalExpenses;
     const prev = parsedShifts
       .filter(
         (x) =>
@@ -193,7 +194,7 @@ export const SalesView: React.FC<Props> = ({
       )
       .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0];
     const previousActualCash = prev
-      ? Math.max(0, (prev.cashSales + prev.cardSales) - prev.traderPayments - prev.shopPurchases)
+      ? (prev.cashSales + prev.cardSales) - prev.traderPayments - prev.shopPurchases
       : 0;
     const change =
       previousActualCash === 0
@@ -576,8 +577,9 @@ export const SalesView: React.FC<Props> = ({
                   { label: tr(english, 'إجمالي البيع بالبطاقة', 'Total Card Sales'), value: detailShift.cardSales, strong: false, icon: 'pay_card' as DesktopIconName },
                   { label: tr(english, 'دفع فاتورة لتاجر', 'Trader Payments'), value: detailShift.traderPayments, strong: false, icon: 'trader_bill' as DesktopIconName },
                   { label: tr(english, 'شراء منتج للمحل', 'Shop Purchases'), value: detailShift.shopPurchases, strong: false, icon: 'shop_cost' as DesktopIconName },
+                  { label: tr(english, 'إجمالي المصروفات', 'Total Expenses'), value: totalExpenses, strong: false, icon: 'expense_log' as DesktopIconName },
                   {
-                    label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual Cash After Expenses'),
+                    label: tr(english, 'صافي الشفت بعد خصم المصروفات', 'Net Shift After Expenses'),
                     value: shiftComparison.actualCash,
                     strong: true,
                     icon: 'shift_net' as DesktopIconName,
