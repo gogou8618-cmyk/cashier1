@@ -733,7 +733,8 @@ ok(ownerNoShiftExpense.status === 201, "صاحب الشركة يستطيع تس�
   });
   replay = await call("POST", "/api/sync/restore-replay", "owner-secret", [staleProduct]);
   const keptPrice = await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code='MAIN' AND barcode='RESTORE-PRODUCT-1'").first();
-  ok(replay.s === 200 && replay.j.skipped.length === 1 && Number(keptPrice.price) === 77, "الاستعادة لا تُرجع سعر البيع الموحد إلى قيمة أقدم");
+  const mobileProductEvent = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND entity_type='Product' AND json_extract(payload,'$.Barcode')='RESTORE-PRODUCT-1' ORDER BY id DESC LIMIT 1").first();
+  ok(replay.s === 200 && replay.j.skipped.length === 1 && Number(keptPrice.price) === 77 && Number(JSON.parse(mobileProductEvent.payload).SalePrice) === 77, "الاستعادة لا تُرجع سعر البيع الموحد وتُبقي سعر الموبايل مطابقًا للخادم");
 }
 
 ok((await call("POST", "/api/admin/branches", b1, { code: "X1", name: "x" })).s === 403, "الفرع لا يدير الفروع");
