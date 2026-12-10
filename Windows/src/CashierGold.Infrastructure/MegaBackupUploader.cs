@@ -148,8 +148,8 @@ internal static class MegaBackupUploader
     {
         var (email, password) = GetCredentials();
         var settings = AppSettingsStore.Load();
-        var branch = NormalizeBranch(settings.BranchCode);
-        var company = NormalizeBranch(settings.CompanyCode);
+        var branch = MegaBackupScope.Normalize(settings.BranchCode);
+        var company = MegaBackupScope.Normalize(settings.CompanyCode);
         var profile = GetProfileCode();
         var key = GetKey();
         var output = Path.Combine(Root, "Backups", "CashierGold_Mega_Latest.zip");
@@ -168,18 +168,33 @@ internal static class MegaBackupUploader
                 .ThenByDescending(n => n.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
 
-            // Backward compatibility: only the original MAIN company may fall back to
-            // the legacy branch-only names. New uploads never use this ambiguous format.
-            if (node is null && string.Equals(company, "MAIN", StringComparison.OrdinalIgnoreCase) &&
-                (string.Equals(profile, "MAIN", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(profile, branch, StringComparison.OrdinalIgnoreCase)))
+            // Older releases used readable slugs without fingerprints. Reuse that
+            // scope only when it identifies exactly one object; if old names collide,
+            // refuse to guess and risk restoring another branch's data.
+            if (node is null)
             {
-                var legacyPrefix = branch + "_";
-                node = nodes
+                var legacyPrefix = MegaBackupScope.NormalizeLegacy(settings.CompanyCode) + "_" +
+                    MegaBackupScope.NormalizeLegacy(GetProfileCodeRaw()) + "_" +
+                    MegaBackupScope.NormalizeLegacy(settings.BranchCode) + "_";
+                var legacyMatches = nodes
                     .Where(n => n.Type == NodeType.File && n.Name.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenByDescending(n => n.Id, StringComparer.Ordinal)
-                    .FirstOrDefault();
+                    .ToList();
+                if (legacyMatches.Count == 1) node = legacyMatches[0];
+            }
+
+            // Original branch-only names are inherently ambiguous. Keep this final
+            // compatibility path restricted to the original MAIN profile only.
+            if (node is null &&
+                string.Equals(MegaBackupScope.NormalizeLegacy(settings.CompanyCode), "MAIN", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(MegaBackupScope.NormalizeLegacy(GetProfileCodeRaw()), "MAIN", StringComparison.OrdinalIgnoreCase))
+            {
+                var legacyPrefix = MegaBackupScope.NormalizeLegacy(settings.BranchCode) + "_";
+                var legacyMatches = nodes
+                    .Where(n => n.Type == NodeType.File && n.Name.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (legacyMatches.Count == 1) node = legacyMatches[0];
             }
             if (node is null) throw new InvalidOperationException("No MEGA backup was found for this company, profile, and branch.");
 
@@ -328,15 +343,16 @@ internal static class MegaBackupUploader
             "The existing MEGA backup folder was not found. No new folder was created; check the saved MEGA folder link.");
     }
 
-    private static string GetProfileCode()
+    private static string GetProfileCodeRaw()
     {
         var rootName = Path.GetFileName(Path.GetFullPath(Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         const string prefix = "CashierGold-";
-        var profile = rootName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        return rootName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             ? rootName.Substring(prefix.Length)
             : "MAIN";
-        return NormalizeBranch(profile);
     }
+
+    private static string GetProfileCode() => MegaBackupScope.Normalize(GetProfileCodeRaw());
 
     private static string BuildScopePrefix(string company, string profile, string branch) =>
         company + "_" + profile + "_" + branch + "_";
@@ -352,43 +368,6 @@ internal static class MegaBackupUploader
         return (email.Trim(), password);
     }
 
-    private static string NormalizeBranch(string? branchCode)
-    {
-        // MEGA object names are not server branch identifiers. Convert human-entered
-        // whitespace/punctuation to a stable filename-safe scope without changing
-        // the actual CompanyCode/BranchCode stored in settings or sent to the server.
-        var raw = string.IsNullOrWhiteSpace(branchCode) ? "MAIN" : branchCode.Trim();
-        raw = raw.Normalize(NormalizationForm.FormKC).ToUpperInvariant();
-
-        var builder = new StringBuilder(raw.Length);
-        bool separator = false;
-        foreach (var c in raw)
-        {
-            if (char.IsLetterOrDigit(c))
-            {
-                builder.Append(c);
-                separator = false;
-            }
-            else if (c == '_' || c == '-' || char.IsWhiteSpace(c) || char.IsPunctuation(c) || char.IsSymbol(c))
-            {
-                if (!separator && builder.Length > 0) builder.Append('_');
-                separator = true;
-            }
-            // Control and formatting characters are ignored in the MEGA filename scope.
-        }
-
-        var normalized = builder.ToString().Trim('_', '-');
-        if (normalized.Length == 0)
-            throw new InvalidOperationException("The company/branch code contains no usable letters or digits for the MEGA backup name.");
-
-        if (normalized.Length > 32)
-        {
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))[..8];
-            normalized = normalized[..23].TrimEnd('_', '-') + "_" + hash;
-        }
-
-        return normalized;
-    }
 
     private static byte[] GetKey()
     {
