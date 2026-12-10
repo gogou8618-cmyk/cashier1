@@ -122,7 +122,7 @@ const DesktopDashboardPanel: React.FC<{
   const [salesMonth, setSalesMonth] = useState<string>(() => monthChoices[0]?.key || '');
   const [recentMonth, setRecentMonth] = useState<string>(() => monthChoices[0]?.key || '');
 
-  const branchCode = selectedBranch || branches[0]?.code || 'MAIN';
+  const branchCode = selectedBranch || branches[0]?.code || '';
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -130,8 +130,14 @@ const DesktopDashboardPanel: React.FC<{
       const st = await client.status();
       const realBranches = filterRealBranches(st.branches);
       setBranches(realBranches);
-      const target = selectedBranch || realBranches[0]?.code || 'MAIN';
-      if (!selectedBranch && target) onSelectBranch(target);
+      const target = selectedBranch || realBranches[0]?.code || '';
+      if (!target) {
+        setSummary(null);
+        setProductEvents([]);
+        setEvents([]);
+        return;
+      }
+      if (!selectedBranch) onSelectBranch(target);
 
       const [sumRes, prodRes, allOps] = await Promise.all([
         client.mobileSummary(target).catch(() => null),
@@ -733,7 +739,8 @@ const DesktopExpensePanel: React.FC<{
     try {
       const st = await client.status();
       const real = filterRealBranches(st.branches);
-      const branch = selectedBranch || real[0]?.code || 'MAIN';
+      const branch = selectedBranch || real[0]?.code || '';
+      if (!branch) { setRows([]); return; }
       const ops = await fetchMobileOperationsCompat(client, real, branch, 'Expense', { limit: 200 });
       setRows(
         ops.events.map((ev) => ({
@@ -766,7 +773,12 @@ const DesktopExpensePanel: React.FC<{
     setBusy(true);
     setMsg(null);
     try {
-      const targetBranch = selectedBranch || 'MAIN';
+      const targetBranch = selectedBranch;
+      if (!targetBranch) {
+        setMsg(tr(english, 'أضف الفرع الأول من حساب الأدمن قبل تسجيل المصروفات.', 'The gold Admin must create the first branch before recording expenses.'));
+        setBusy(false);
+        return;
+      }
       // Enforce open shift just like ExpensePage.xaml.cs line 25
       const sum = await client.mobileSummary(targetBranch).catch(() => null);
       if (sum?.latestShift?.status !== 'Open') {
