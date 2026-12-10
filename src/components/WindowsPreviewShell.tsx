@@ -1029,7 +1029,7 @@ const DesktopBackupPanel: React.FC<{
       setStatusMsg(
         tr(
           english,
-          `تم رفع النسخة المشفرة (${res.eventsCount} عملية · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${res.storage === 'r2' ? 'R2' : 'D1'}).`,
+          `تم رفع النسخة المشفرة (${res.eventsCount} عملية · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${'D1'}).`,
           `Encrypted cloud backup uploaded (${res.eventsCount} events · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${res.storage === 'r2' ? 'R2' : 'D1'}).`
         )
       );
