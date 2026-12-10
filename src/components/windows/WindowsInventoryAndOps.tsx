@@ -1250,6 +1250,7 @@ export const DesktopShopPurchasePanel: React.FC<{
           if (!isOwner) {
             if (openStart === null) return false;
             if (Number.isFinite(evMs) && evMs < openStart) return false;
+          }
 
           const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
           const evUser = (
@@ -1423,6 +1424,7 @@ export const DesktopTraderPaymentPanel: React.FC<{
           if (!isOwner) {
             if (openStart === null) return false;
             if (Number.isFinite(evMs) && evMs < openStart) return false;
+          }
 
           const ex = (ev.payload.Expense ?? ev.payload.expense ?? ev.payload) as Record<string, unknown>;
           const evUser = (
