@@ -2179,7 +2179,7 @@ export default {
           else if (url.pathname === "/api/whoami" && req.method === "GET") {
             r = { status: 200, body: { role: auth.userRole || auth.role, sessionRole: auth.role, userRole: auth.userRole || (auth.role === "owner" ? "owner" : "branch"), branchCode: auth.code ?? auth.assignedBranch ?? null, companyCode: auth.companyCode, username: auth.username || null } };
           }
-          else if (auth.role === "branch" && url.pathname.startsWith("/api/admin/backup/archive")) r = await handleBranchDesktopArchive(req, url, env, auth);
+          else if (url.pathname.startsWith("/api/admin/backup/archive")) r = { status: 410, body: { error: "مسار النسخ القديم متوقف؛ النسخ السحابي يتم عبر MEGA فقط." } };
           else if (url.pathname.startsWith("/api/admin/")) r = await handleAdmin(req, url, env, auth);
           else r = { status: 404, body: { error: "مسار غير معروف" } };
           res = json(r.body, r.status);
