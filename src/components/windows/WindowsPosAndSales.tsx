@@ -351,20 +351,7 @@ export const DesktopPosPanel: React.FC<{
                 BranchCode: branchCode,
               },
             });
-            if (isOwnerOrAdmin(session.role)) {
-              try {
-                const rawPrefs = localStorage.getItem('cg_backup_prefs_v1');
-                const prefs = rawPrefs
-                  ? (JSON.parse(rawPrefs) as { localAuto?: boolean; cloudAuto?: boolean; schedule?: string })
-                  : { cloudAuto: true, schedule: '0' };
-                const sched = prefs.schedule ?? '0';
-                if ((prefs.cloudAuto || prefs.localAuto) && (sched === '0' || sched === '3')) {
-                  client.backupUploadCloud({ branchCode, label: `ShiftClose_${branchCode}` }).catch(() => {});
-                }
-              } catch {
-                // non-blocking auto backup
-              }
-            }
+            // Cloud backup uploads are MEGA-only and handled by the Windows desktop backup service.
             setOrders([{ id: 1, label: tr(english, 'طلب 1', 'Order 1'), cart: [], paidInput: '' }]);
             setActiveOrderId(1);
             nextOrderSeq.current = 2;
