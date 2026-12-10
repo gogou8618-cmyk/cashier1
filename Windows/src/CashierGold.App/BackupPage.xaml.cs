@@ -590,6 +590,7 @@ public partial class BackupPage : Page
                 throw new InvalidOperationException("Extra-file restore failed. The original database and settings were rolled back.", extrasError);
             }
 
+            RestoreSyncService.MarkPending();
             LanguageManager.Box((ar ? "تم استرجاع النسخة والتحقق منها ✓\n" : "Backup restored and verified ✓\n") + Describe(afterCounts)
                 + (ar ? $"\nالملفات الإضافية المستعادة: {restoredExtraFiles}" : $"\nAdditional files restored: {restoredExtraFiles}")
                 + "\n\n" + (ar ? "أغلق البرنامج وافتحه مرة أخرى لإعادة تحميل البيانات." : "Close and reopen the program to reload the data."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
