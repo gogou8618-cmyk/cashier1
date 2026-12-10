@@ -577,7 +577,7 @@ export const SalesView: React.FC<Props> = ({
                   { label: tr(english, 'إجمالي البيع النقدي', 'Total Cash Sales'), value: detailShift.cashSales, strong: false, icon: 'pay_cash' as DesktopIconName },
                   { label: tr(english, 'إجمالي البيع بالبطاقة', 'Total Card Sales'), value: detailShift.cardSales, strong: false, icon: 'pay_card' as DesktopIconName },
                   { label: tr(english, 'إجمالي المبيعات قبل خصم المصروفات', 'Total Sales Before Expenses'), value: shiftComparison.totalSales, strong: false, icon: 'pay_cash' as DesktopIconName },
-                  { label: tr(english, 'دفع فاتورة لتاجر', value: detailShift.traderPayments, strong: false, icon: 'trader_bill' as DesktopIconName },
+                  { label: tr(english, 'دفع فاتورة لتاجر', 'Trader Payments'), value: detailShift.traderPayments, strong: false, icon: 'trader_bill' as DesktopIconName },
                   { label: tr(english, 'شراء منتج للمحل', 'Shop Purchases'), value: detailShift.shopPurchases, strong: false, icon: 'shop_cost' as DesktopIconName },
                   { label: tr(english, 'إجمالي المصروفات', 'Total Expenses'), value: shiftComparison.totalExpenses, strong: false, icon: 'expense_log' as DesktopIconName },
                   {
