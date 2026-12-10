@@ -10,6 +10,7 @@ import {
   formatQty,
   getNum,
   getStr,
+  latestPurchaseEvents,
   money,
   parsePurchaseEvent,
   parseSaleEvent,
@@ -119,7 +120,7 @@ export const AnalyticsView: React.FC<Props> = ({
   const reportData = useMemo(() => {
     const sales = events.filter((e) => e.entityType === 'Sale').map(parseSaleEvent).filter((s) => !s.isReturn);
     const returns = events.filter((e) => e.entityType === 'Return').map(parseSaleEvent);
-    const purchases = events.filter((e) => e.entityType === 'Purchase').map(parsePurchaseEvent);
+    const purchases = latestPurchaseEvents(events).map(parsePurchaseEvent);
     const expenses = events.filter((e) => ['Expense', 'ShopPurchase', 'TraderPayment'].includes(e.entityType));
     const shifts = events.filter((e) => e.entityType === 'Shift');
 
@@ -180,6 +181,20 @@ export const AnalyticsView: React.FC<Props> = ({
         for (const it of extractItems(p)) {
           if (!prodNames.has(it.barcode)) prodNames.set(it.barcode, it.name);
           moves.push({ barcode: it.barcode, name: it.name, branchCode: bc, kind: 'Purchase', delta: it.quantity, createdAt: dt });
+        }
+      } else if (ev.entityType === 'PurchaseEdit') {
+        const pur = asRec(p.Purchase) || asRec(p.purchase) || p;
+        const dt = getStr(p, 'EditedAt', 'editedAt') || ev.createdAt;
+        const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : [];
+        for (const raw of adjustments) {
+          const adjustment = asRec(raw);
+          if (!adjustment) continue;
+          const barcode = getStr(adjustment, 'Barcode', 'barcode');
+          const delta = getNum(adjustment, 'Delta', 'delta');
+          if (!barcode || delta === 0) continue;
+          const name = getStr(adjustment, 'Name', 'name') || prodNames.get(barcode) || barcode;
+          if (!prodNames.has(barcode)) prodNames.set(barcode, name);
+          moves.push({ barcode, name, branchCode: bc, kind: 'Purchase', delta, createdAt: dt });
         }
       } else if (ev.entityType === 'Transfer') {
         const fromBc = (getStr(p, 'FromBranchCode', 'fromBranchCode') || bc).toUpperCase();
