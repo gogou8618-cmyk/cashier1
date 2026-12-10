@@ -123,7 +123,7 @@ public sealed class BackupExtrasTests
             using (var prior = ZipFile.Open(priorBackup, ZipArchiveMode.Create))
             {
                 using (var writer = new StreamWriter(prior.CreateEntry("extra/future/obsolete.json").Open(), Encoding.UTF8))
-                    writer.Write("{\\"Theme\\":\\"light\\"}");
+                    writer.Write("{\"Theme\":\"light\"}");
                 using (var writer = new StreamWriter(prior.CreateEntry("extra/future/keep.txt").Open(), Encoding.UTF8))
                     writer.Write("old");
             }
