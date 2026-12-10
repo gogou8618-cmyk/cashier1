@@ -583,6 +583,15 @@ async function handleRestoreReplay(req, env, auth) {
         const cloudPayload = eventPayload(existingProductEvent.payload);
         const cloudPrice = Number(currentPrice?.price ?? cloudPayload?.SalePrice ?? cloudPayload?.salePrice);
         if (Number.isFinite(cloudPrice)) {
+          // Keep the current catalog event's metadata, but make its displayed price
+          // agree with the authoritative price row (never with the restored old backup).
+          const eventPrice = Number(cloudPayload?.SalePrice ?? cloudPayload?.salePrice);
+          if (eventPrice !== cloudPrice) {
+            cloudPayload.SalePrice = cloudPrice;
+            if (Object.prototype.hasOwnProperty.call(cloudPayload, "salePrice")) cloudPayload.salePrice = cloudPrice;
+            await env.DB.prepare("UPDATE events SET payload=? WHERE company=? AND id=?")
+              .bind(JSON.stringify(cloudPayload), auth.companyCode, existingProductEvent.id).run();
+          }
           normalizedPayload.SalePrice = cloudPrice;
           if (Object.prototype.hasOwnProperty.call(normalizedPayload, "salePrice")) normalizedPayload.salePrice = cloudPrice;
         }
