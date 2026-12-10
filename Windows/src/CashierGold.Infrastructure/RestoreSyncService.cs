@@ -101,6 +101,9 @@ public sealed class RestoreSyncService
         var queue = db.SyncQueue.AsNoTracking().OrderBy(x => x.Id).ToList();
         foreach (var q in queue)
         {
+            // Products are rebuilt once from the current restored catalog below; replaying
+            // historical product upserts first could make an older name/price win.
+            if (q.EntityType.Equals("Product", StringComparison.OrdinalIgnoreCase)) continue;
             var id = settings.CompanyCode + ":" + settings.BranchCode + ":" + settings.DeviceId + ":" + q.Id;
             var branchCode = settings.BranchCode;
             JsonElement queuePayload;
