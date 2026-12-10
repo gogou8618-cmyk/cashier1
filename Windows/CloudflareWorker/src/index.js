@@ -605,8 +605,27 @@ async function handleRestoreReplay(req, env, auth) {
         "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Purchase' AND operation='Create' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Purchase.InvoiceNo'),json_extract(payload,'$.purchase.invoiceNo'))=? LIMIT 1"
       ).bind(auth.companyCode, branch, invoice).first();
     }
+    if (!businessDuplicate && type === "Expense") {
+      const expense = normalizedPayload.Expense ?? normalizedPayload.expense ?? normalizedPayload;
+      const id = Number(expense.Id ?? expense.id ?? 0);
+      if (id > 0) businessDuplicate = await env.DB.prepare(
+        "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Expense' AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Expense.Id'),json_extract(payload,'$.expense.id'),json_extract(payload,'$.Id'))=? LIMIT 1"
+      ).bind(auth.companyCode, branch, id).first();
+    } else if (!businessDuplicate && type === "Shift") {
+      const shift = normalizedPayload.Shift ?? normalizedPayload.shift ?? normalizedPayload;
+      const id = Number(shift.Id ?? shift.id ?? 0);
+      if (id > 0) businessDuplicate = await env.DB.prepare(
+        "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Shift.Id'),json_extract(payload,'$.shift.id'),json_extract(payload,'$.Id'))=? LIMIT 1"
+      ).bind(auth.companyCode, branch, id).first();
+    } else if (!businessDuplicate && type === "Transfer") {
+      const reference = String(normalizedPayload.Reference ?? normalizedPayload.reference ?? "").trim();
+      if (reference) businessDuplicate = await env.DB.prepare(
+        "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Transfer' AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Reference'),json_extract(payload,'$.reference'))=? LIMIT 1"
+      ).bind(auth.companyCode, branch, reference).first();
+    }
+
     if (businessDuplicate) {
-      acceptedEventIds.push(rawId); skipped.push({ eventId: rawId, reason: "الفاتورة موجودة بالفعل؛ تم الحفاظ على سجل الخادم" }); continue;
+      acceptedEventIds.push(rawId); skipped.push({ eventId: rawId, reason: "السجل موجود بالفعل؛ تم الحفاظ على سجل الخادم" }); continue;
     }
 
     const payloadText = JSON.stringify(normalizedPayload);
