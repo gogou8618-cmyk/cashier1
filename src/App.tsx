@@ -187,7 +187,7 @@ export function App() {
       if (autoBackupBusyRef.current) return;
       const isOnline = typeof navigator === 'undefined' || navigator.onLine;
       // This snapshot is exported from the Worker API; do not report a fresh local backup while offline.
-      let prefs: { localAuto?: boolean; cloudAuto?: boolean; schedule?: string } = {};
+      let prefs: { localAuto?: boolean; schedule?: string } = {};
       try {
         const raw = localStorage.getItem('cg_backup_prefs_v1');
         if (raw) prefs = JSON.parse(raw) as typeof prefs;
@@ -195,7 +195,6 @@ export function App() {
         prefs = {};
       }
       const localAuto = prefs.localAuto ?? true;
-      const cloudAuto = prefs.cloudAuto ?? true;
       const schedule = prefs.schedule ?? '0';
       if (!localAuto || schedule === '3') return;
 
@@ -240,7 +239,7 @@ export function App() {
           }
         }
       } catch {
-        // retry failed cloud work on the next interval tick; a verified local save remains valid
+        // A failed local snapshot is retried on the next interval tick.
       } finally {
         autoBackupBusyRef.current = false;
         if (changed) window.dispatchEvent(new CustomEvent('cg-backup-updated'));
