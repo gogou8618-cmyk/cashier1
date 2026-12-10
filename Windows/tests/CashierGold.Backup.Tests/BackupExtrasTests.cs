@@ -88,7 +88,7 @@ public sealed class BackupExtrasTests
             }
             maliciousMemory.Position = 0;
             using (var malicious = new ZipArchive(maliciousMemory, ZipArchiveMode.Read, true))
-                Assert.Throws<InvalidDataException>(() => BackupExtras.RestoreFrom(malicious, root));
+                Assert.Throws<InvalidOperationException>(() => BackupExtras.RestoreFrom(malicious, root));
 
             Assert.False(File.Exists(Path.Combine(Directory.GetParent(root)!.FullName, "escape.txt")));
         }
