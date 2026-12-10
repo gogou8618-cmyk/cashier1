@@ -220,6 +220,9 @@ public partial class BackupPage : Page
         string? safetyDb = null;
         string? settingsTemp = null;
         string? settingsPath = null;
+        string? settingsSafety = null;
+        bool settingsExistedBeforeRestore = false;
+        bool databaseReplaced = false;
         bool safetyDbValidated = false;
         try
         {
@@ -310,6 +313,17 @@ public partial class BackupPage : Page
                 }
             }
 
+            // Preserve the current settings file as a second recovery point before changing either resource.
+            if (settingsPath is not null)
+            {
+                settingsExistedBeforeRestore = File.Exists(settingsPath);
+                if (settingsExistedBeforeRestore)
+                {
+                    settingsSafety = settingsPath + ".pre-restore." + restoreToken + ".bak";
+                    File.Copy(settingsPath, settingsSafety, false);
+                }
+            }
+
             // Preserve current data through SQLite's backup API. Pooling must be disabled:
             // Microsoft.Data.Sqlite can otherwise keep the destination DB handle alive after
             // Dispose, making CreateEntryFromFile fail with a Windows sharing violation.
@@ -381,6 +395,7 @@ public partial class BackupPage : Page
                 live.Open();
                 restored.BackupDatabase(live);
             }
+            databaseReplaced = true;
 
             // Verify the live database before applying settings or optional files.
             var afterCounts = BackupContent.ReadCounts(DbPath);
@@ -407,8 +422,49 @@ public partial class BackupPage : Page
 
             if (settingsTemp is not null && settingsPath is not null)
             {
-                File.Move(settingsTemp, settingsPath, true);
-                settingsTemp = null;
+                try
+                {
+                    File.Move(settingsTemp, settingsPath, true);
+                    settingsTemp = null;
+                }
+                catch (Exception settingsError)
+                {
+                    // The database was already replaced. Roll both resources back together
+                    // so a settings-file failure cannot leave mismatched company/device state.
+                    Exception? databaseRollbackError = null;
+                    Exception? settingsRollbackError = null;
+                    try
+                    {
+                        if (databaseReplaced && safetyDbValidated && safetyDb is not null)
+                        {
+                            using var safetySource = new SqliteConnection(new SqliteConnectionStringBuilder
+                            {
+                                DataSource = safetyDb, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 30
+                            }.ToString());
+                            using var liveRollback = new SqliteConnection(new SqliteConnectionStringBuilder
+                            {
+                                DataSource = DbPath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 30
+                            }.ToString());
+                            safetySource.Open();
+                            liveRollback.Open();
+                            safetySource.BackupDatabase(liveRollback);
+                        }
+                    }
+                    catch (Exception ex) { databaseRollbackError = ex; }
+                    try
+                    {
+                        if (settingsExistedBeforeRestore && settingsSafety is not null && File.Exists(settingsSafety))
+                            File.Copy(settingsSafety, settingsPath, true);
+                        else if (!settingsExistedBeforeRestore && File.Exists(settingsPath))
+                            File.Delete(settingsPath);
+                    }
+                    catch (Exception ex) { settingsRollbackError = ex; }
+
+                    if (databaseRollbackError is not null || settingsRollbackError is not null)
+                        throw new AggregateException("Restore settings failed and one or more rollback operations also failed. Recovery files were retained.",
+                            new[] { settingsError, databaseRollbackError, settingsRollbackError }.Where(x => x is not null)!);
+                    throw new InvalidOperationException("Restore settings failed. The original database and settings were rolled back.", settingsError);
+                }
             }
             try { BackupExtras.RestoreFrom(archive, dataDir); } catch { /* optional files must not interrupt database recovery */ }
             LanguageManager.Box((ar ? "تم استرجاع النسخة والتحقق منها ✓\n" : "Backup restored and verified ✓\n") + Describe(afterCounts)
