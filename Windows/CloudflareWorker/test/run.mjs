@@ -476,7 +476,7 @@ env.BACKUP_KEY = "dedicated-backup-key-for-cashier-gold-tests-2026";
 const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
   method: "POST",
   headers: { "X-CashierGold-Key": "owner-secret", "content-type": "application/json" },
-  body: JSON.stringify({ source: "cloud" })
+  body: JSON.stringify({ source: "local", snapshot: exportedSnap })
 }), env);
 const restoreJson = await restoreRes.json();
 const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
