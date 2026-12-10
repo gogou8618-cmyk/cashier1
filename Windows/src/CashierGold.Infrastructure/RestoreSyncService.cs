@@ -12,7 +12,7 @@ namespace CashierGold.Infrastructure;
 /// </summary>
 public sealed class RestoreSyncService
 {
-    private const int BatchSize = 50;
+    private const int BatchSize = 25;
 
     public async Task<(bool ok, string message)> RepublishAfterRestoreAsync()
     {
@@ -24,6 +24,9 @@ public sealed class RestoreSyncService
 
         settings.CompanyCode = string.IsNullOrWhiteSpace(settings.CompanyCode) ? "MAIN" : settings.CompanyCode.Trim().ToUpperInvariant();
         settings.BranchCode = settings.BranchCode.Trim().ToUpperInvariant();
+        // Restore is a bulk operation; use a longer in-memory timeout without changing
+        // the user's saved sync preference.
+        settings.TimeoutSeconds = Math.Max(settings.TimeoutSeconds, 60);
         if (string.IsNullOrWhiteSpace(settings.DeviceId))
         {
             settings.DeviceId = Environment.MachineName + "-" + Guid.NewGuid().ToString("N")[..8];
