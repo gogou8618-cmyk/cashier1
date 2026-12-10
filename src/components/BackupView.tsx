@@ -386,7 +386,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           </button>
         </div>
 
-        {/* Worker D1 snapshots; full Windows database backups use MEGA in the desktop app. */}
+        {/* New cloud backups use the existing MEGA account from the Windows desktop app. */}
         <div className="rounded-2xl p-5 border glass-card space-y-3">
           <h3 className="text-sm font-extrabold" style={{ color: 'var(--cyan)' }}>
             {tr(english, 'النسخ السحابي المشفر (MEGA)', 'Encrypted MEGA Backup')}
@@ -527,8 +527,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <div className="text-xs leading-relaxed whitespace-pre-line p-3.5 rounded-2xl glass-inset">
               {tr(
                 english,
-                '• لقطات Worker تُشفّر بـ AES-256-GCM وتُحفظ في D1 مع الاحتفاظ بآخر نسختين.\n• النسخة الكاملة لقاعدة Windows تُشفّر على الجهاز وتُرفع إلى مجلد MEGA الموجود مسبقًا.\n• إعداد MEGA على Windows: CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
-                '• Worker snapshots are encrypted with AES-256-GCM and stored in D1, retaining the latest two snapshots.\n• The full Windows database archive is encrypted on the PC and uploaded to the existing MEGA folder.\n• Configure Windows MEGA with CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD and CASHIERGOLD_BACKUP_KEY (Base64 32-byte key). Keep any old decryption key only during an intentional key rotation; never place secrets in the app or repository.',
+                '• النسخ السحابي الجديد يتم عبر مجلد MEGA الموجود مسبقًا فقط.\n• يتم تشفير قاعدة البيانات على جهاز Windows قبل الرفع.\n• لقطات D1 القديمة لم تُحذف، لكن إنشاء نسخ D1 جديدة متوقف.',
+                '• New cloud backups use only the existing MEGA folder.\n• The Windows database is encrypted locally before upload.\n• Historical D1 snapshots are retained, but creating new D1 backups is disabled.',
               )}
             </div>
             <div className="flex justify-end">
