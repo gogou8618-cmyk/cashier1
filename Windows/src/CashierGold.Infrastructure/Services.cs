@@ -175,10 +175,10 @@ public static class ShiftService
             (branchId != current.BranchId || userId != current.Id))
             throw new UnauthorizedAccessException("لا يمكن بدء شفت لفرع أو مستخدم آخر");
 
+        using var transaction = db.Database.BeginTransaction();
         var existing = OpenShift(db, branchId, userId);
         if (existing != null) return existing;
 
-        using var transaction = db.Database.BeginTransaction();
         var shift = new Shift { BranchId = branchId, UserId = userId, StartedAt = DateTime.Now, Status = "Open" };
         db.Shifts.Add(shift);
         db.SaveChanges();
@@ -206,9 +206,10 @@ public static class ShiftService
         if (Session.CurrentUser is { } current && !Session.IsOwner &&
             (shift.BranchId != current.BranchId || shift.UserId != current.Id))
             throw new UnauthorizedAccessException("لا يمكن إغلاق شفت لفرع أو مستخدم آخر");
-        if (shift.Status != "Open") throw new InvalidOperationException("الشفت مغلق بالفعل");
-
         using var transaction = db.Database.BeginTransaction();
+        var latestShift = db.Shifts.AsNoTracking().FirstOrDefault(x => x.Id == shift.Id);
+        if (latestShift == null || latestShift.Status != "Open")
+            throw new InvalidOperationException("الشفت مغلق بالفعل أو لم يعد موجودًا");
         var now = DateTime.Now;
         var sales = db.Sales.Where(x =>
             x.UserId == shift.UserId && x.BranchId == shift.BranchId && !x.IsReturn &&
