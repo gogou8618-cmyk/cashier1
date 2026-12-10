@@ -20,7 +20,7 @@ public sealed class BackupExtrasTests
             Directory.CreateDirectory(Path.Combine(root, "future"));
             Directory.CreateDirectory(Path.Combine(root, "Backups"));
             File.WriteAllText(Path.Combine(root, "settings.json"), "{\"SyncKey\":\"live-key\",\"Language\":\"ar\"}");
-            File.WriteAllText(Path.Combine(root, "future", "settings-v2.json"), "{\"ApiKey\":\"private\",\"Theme\":\"dark\"}");
+            File.WriteAllText(Path.Combine(root, "future", "settings-v2.json"), "{\"ApiKey\":\"private\",\"JWT_SECRET\":\"private-jwt\",\"Theme\":\"dark\"}");
             File.WriteAllText(Path.Combine(root, "future", "new-data.bin"), "future-data");
             File.WriteAllText(Path.Combine(root, "dbkey.protected"), "device-key");
             File.WriteAllText(Path.Combine(root, ".env"), "MEGA_PASSWORD=private");
@@ -53,6 +53,7 @@ public sealed class BackupExtrasTests
             using var futureReader = new StreamReader(read.GetEntry("extra/future/settings-v2.json")!.Open());
             var futureSettings = futureReader.ReadToEnd();
             Assert.Contains("\"ApiKey\":\"\"", futureSettings);
+            Assert.Contains("\"JWT_SECRET\":\"\"", futureSettings);
             Assert.Contains("\"Theme\":\"dark\"", futureSettings);
         }
         finally
