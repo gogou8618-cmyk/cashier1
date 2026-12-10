@@ -5,19 +5,6 @@ const cloudflareSchema = fs.readFileSync(new URL("../schema.sql", import.meta.ur
 const nodeSchema = fs.readFileSync(new URL("../../../server/schema.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 assert.equal(nodeSchema, cloudflareSchema, "Node and Cloudflare D1 schemas must remain identical");
 const env = { DB: makeD1(nodeSchema), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
-const r2Objects = new Map();
-const testR2 = {
-  async put(key, value) { r2Objects.set(key, Buffer.from(value)); },
-  async get(key) {
-    const value = r2Objects.get(key);
-    if (!value) return null;
-    return {
-      async arrayBuffer() { return Uint8Array.from(value).buffer; },
-      async text() { return value.toString("utf8"); }
-    };
-  },
-  async delete(key) { r2Objects.delete(key); }
-};
 const call = async (method, path, key, body) => { const r = await worker.fetch(new Request("https://x" + path, { method, headers: { "X-CashierGold-Key": key ?? "", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env); return { s: r.status, j: await r.json() }; };
 let pass = 0; const ok = (c, m) => { assert.ok(c, m); pass++; console.log("PASS", m); };
 
@@ -193,62 +180,22 @@ const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/b
 }), env);
 const acmeBranch = await acmeBranchResponse.json();
 ok(acmeBranchResponse.status === 200 && !!acmeBranch.key, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
-env.BACKUP_BUCKET = testR2;
 const encryptedArchive = Buffer.from([0x43,0x47,0x42,0x41,...Array(28).fill(7)]).toString("base64");
-const archiveUpload = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+const disabledOwnerArchive = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
   method: "POST",
   headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
-  body: JSON.stringify({ branchCode: "AC1", label: "Test archive", payloadBase64: encryptedArchive, allowPrune: false })
+  body: JSON.stringify({ branchCode: "AC1", label: "Legacy archive route must stay disabled", payloadBase64: encryptedArchive, allowPrune: false })
 }), env);
-const archiveUploadJson = await archiveUpload.json();
-ok(archiveUpload.status === 201 && archiveUploadJson.storage === "r2" && archiveUploadJson.encrypted === true, "رفع أرشيف Windows مشفر إلى R2 مع نطاق الشركة والفرع");
-const archiveDownload = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC1", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
-const archiveDownloadJson = await archiveDownload.json();
-ok(archiveDownload.status === 200 && archiveDownloadJson.payloadBase64 === encryptedArchive, "تنزيل أحدث أرشيف R2 والتحقق من تطابق البايتات");
-const crossCompanyArchive = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${archiveUploadJson.id}`, { headers: { "X-CashierGold-Key": "owner-secret" } }), env);
-ok(crossCompanyArchive.status === 404, "منع شركة أخرى من الوصول إلى أرشيف R2");
-for (let n = 0; n < 3; n++) {
-  await worker.fetch(new Request("https://x/api/admin/backup/archive", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
-    body: JSON.stringify({ branchCode: "AC1", label: "Retention " + n, payloadBase64: encryptedArchive, allowPrune: true })
-  }), env);
-}
-const retainedArchives = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='ACME' AND branch_code='AC1' AND kind='desktop-archive'").first();
-ok(retainedArchives.c === 2, "الاحتفاظ بآخر نسختين مشفرتين لكل فرع بعد تحقق النسخة الجديدة");
+ok(disabledOwnerArchive.status === 503, "تعطيل مسار أرشيف Worker القديم؛ النسخ السحابي أصبح MEGA فقط");
+const disabledBranchArchive = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+  method: "POST",
+  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "AC1", label: "Legacy branch archive route", payloadBase64: encryptedArchive, allowPrune: false })
+}), env);
+ok(disabledBranchArchive.status === 503, "تعطيل مسار أرشيف Worker القديم لمفتاح الفرع أيضًا");
 const acmeSecondBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC2", name: "فرع مركزي" }) }), env);
 const acmeSecondBranch = await acmeSecondBranchResponse.json();
 ok(acmeSecondBranchResponse.status === 200 && !!acmeSecondBranch.key, "مفتاح الإدارة المركزي ينشئ فرعًا داخل الشركة المحددة");
-const branchArchiveUpload = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
-  method: "POST",
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/json" },
-  body: JSON.stringify({ branchCode: "AC1", label: "Branch-only archive", payloadBase64: encryptedArchive, allowPrune: false })
-}), env);
-const branchArchiveJson = await branchArchiveUpload.json();
-ok(branchArchiveUpload.status === 201 && branchArchiveJson.branchCode === "AC1", "مفتاح الفرع يرفع نسخته المشفرة إلى R2 لفرعه فقط");
-const ownerSecondArchive = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
-  method: "POST",
-  headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
-  body: JSON.stringify({ branchCode: "AC2", label: "Second branch archive", payloadBase64: encryptedArchive, allowPrune: false })
-}), env);
-const ownerSecondArchiveJson = await ownerSecondArchive.json();
-const branchCannotUploadOther = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
-  method: "POST",
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/json" },
-  body: JSON.stringify({ branchCode: "AC2", label: "Forbidden", payloadBase64: encryptedArchive, allowPrune: false })
-}), env);
-const branchCannotReadOther = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${ownerSecondArchiveJson.id}`, {
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
-}), env);
-const branchOwnDownload = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${branchArchiveJson.id}`, {
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
-}), env);
-const branchOwnDownloadJson = await branchOwnDownload.json();
-const branchLatest = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC2", {
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
-}), env);
-const branchLatestJson = await branchLatest.json();
-ok(ownerSecondArchive.status === 201 && branchCannotUploadOther.status === 403 && branchCannotReadOther.status === 404 && branchOwnDownload.status === 200 && branchOwnDownloadJson.payloadBase64 === encryptedArchive && branchLatest.status === 200 && branchLatestJson.branchCode === "AC1", "عزل نسخ R2 بين الفروع مع السماح للفرع بتنزيل نسخته فقط");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
 ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 2 && acmeStatus.branches.some(b => b.code === "AC1") && acmeStatus.branches.some(b => b.code === "AC2"), "حصر لوحة إدارة الفروع في الشركة المصادق عليها مع عرض فروعها فقط");
