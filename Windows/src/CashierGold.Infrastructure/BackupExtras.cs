@@ -191,7 +191,7 @@ public static class BackupExtras
     /// been validated and committed. Restore uses this local index to avoid deleting
     /// files that were never previously captured by Cashier Gold.
     /// </summary>
-    public static void RecordManagedFilesFromArchive(string archivePath)
+    public static void RecordManagedFilesFromArchive(string archivePath, string? dataDir = null)
     {
         using var archive = ZipFile.OpenRead(archivePath);
         var files = archive.Entries
@@ -203,8 +203,9 @@ public static class BackupExtras
             .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        var path = Path.Combine(AppDataPaths.Root, ManagedManifestFile);
-        Directory.CreateDirectory(AppDataPaths.Root);
+        var root = Path.GetFullPath(dataDir ?? AppDataPaths.Root);
+        var path = Path.Combine(root, ManagedManifestFile);
+        Directory.CreateDirectory(root);
         var temp = path + ".tmp";
         try
         {
