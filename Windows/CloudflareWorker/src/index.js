@@ -1340,6 +1340,7 @@ async function handleMobileOperations(req, url, env, auth) {
         shift.OtherExpenses = totals.otherExpenses;
         shift.GeneralExpensesTotal = totals.generalExpenses;
         shift.TotalExpenses = totals.totalExpenses;
+        shift.NetAfterExpenses = totals.cashSales + totals.cardSales - totals.totalExpenses;
         b.payload.Shift = shift;
         b.payload.UserName = auth.username;
         b.payload.DisplayName = auth.displayName || auth.username;
