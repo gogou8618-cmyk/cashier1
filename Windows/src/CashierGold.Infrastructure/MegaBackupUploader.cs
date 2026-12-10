@@ -235,7 +235,7 @@ internal static class MegaBackupUploader
             encrypted = EncryptPayload(plain, key);
 
             await client.LoginAsync(email, password);
-            var folder = await GetOrCreateFolderAsync(client);
+            var folder = await GetExistingFolderAsync(client);
             var fileName = prefix + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + ".cgba";
 
             INode uploaded;
