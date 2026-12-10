@@ -17,6 +17,7 @@ public static class BackupExtras
 {
     const string Prefix = "extra/";
     const string ManifestEntry = Prefix + ".cashiergold-manifest-v1";
+    const string ManagedManifestFile = "backup-managed-extras.json";
     const long MaxFileBytes = 256L * 1024 * 1024;
 
     static bool HasReparsePointInPath(string root, string fullPath)
@@ -59,7 +60,8 @@ public static class BackupExtras
             || x.StartsWith(".restore-extra-", StringComparison.OrdinalIgnoreCase))) return false;
 
         var name = parts[^1];
-        if (parts.Length == 1 && name.Equals("settings.json", StringComparison.OrdinalIgnoreCase)) return false;
+        if (parts.Length == 1 && (name.Equals("settings.json", StringComparison.OrdinalIgnoreCase)
+            || name.Equals(ManagedManifestFile, StringComparison.OrdinalIgnoreCase))) return false;
         if (name.Equals("cashier.db", StringComparison.OrdinalIgnoreCase)
             || name.Equals("cashier.db.enc", StringComparison.OrdinalIgnoreCase)
             || name.Equals("dbkey.protected", StringComparison.OrdinalIgnoreCase)
@@ -184,6 +186,62 @@ public static class BackupExtras
         return count;
     }
 
+    /// <summary>
+    /// Records the managed extra-file list only after a complete backup archive has
+    /// been validated and committed. Restore uses this local index to avoid deleting
+    /// files that were never previously captured by Cashier Gold.
+    /// </summary>
+    public static void RecordManagedFilesFromArchive(string archivePath)
+    {
+        using var archive = ZipFile.OpenRead(archivePath);
+        var files = archive.Entries
+            .Where(e => e.FullName.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(e.FullName, ManifestEntry, StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.FullName.Substring(Prefix.Length).Replace('\\', '/'))
+            .Where(IsExtra)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        var path = Path.Combine(AppDataPaths.Root, ManagedManifestFile);
+        Directory.CreateDirectory(AppDataPaths.Root);
+        var temp = path + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, System.Text.Json.JsonSerializer.Serialize(files), new UTF8Encoding(false));
+            File.Move(temp, path, true);
+        }
+        finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
+    }
+
+    private static HashSet<string> LoadManagedFiles(string root)
+    {
+        try
+        {
+            var path = Path.Combine(root, ManagedManifestFile);
+            if (!File.Exists(path)) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var values = System.Text.Json.JsonSerializer.Deserialize<string[]>(File.ReadAllText(path)) ?? Array.Empty<string>();
+            return values.Where(IsExtra).Select(x => x.Replace('\\', '/'))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch { return new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
+    }
+
+    private static void SaveManagedFiles(string root, IEnumerable<string> files)
+    {
+        var path = Path.Combine(root, ManagedManifestFile);
+        var temp = path + ".tmp";
+        try
+        {
+            var values = files.Where(IsExtra).Select(x => x.Replace('\\', '/'))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+            File.WriteAllText(temp, System.Text.Json.JsonSerializer.Serialize(values), new UTF8Encoding(false));
+            File.Move(temp, path, true);
+        }
+        finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
+    }
+
     /// <summary>Writes root settings.json after removing device/connection credentials.</summary>
     public static void WriteRedactedSettings(ZipArchive archive, string root)
     {
@@ -228,6 +286,7 @@ public static class BackupExtras
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var desired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var previouslyManaged = LoadManagedFiles(root);
             foreach (var entry in entries)
             {
                 var relative = entry.FullName.Substring(Prefix.Length).Replace('\\', '/');
@@ -308,7 +367,7 @@ public static class BackupExtras
                 foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
                 {
                     var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-                    if (!IsExtra(relative) || desired.Contains(relative)) continue;
+                    if (!IsExtra(relative) || desired.Contains(relative) || !previouslyManaged.Contains(relative)) continue;
                     if (HasReparsePointInPath(root, file)) continue;
                     var target = Path.GetFullPath(file);
                     if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
@@ -333,6 +392,7 @@ public static class BackupExtras
                 }
                 applied.Add((item.Target, item.Previous, item.Existed));
             }
+            if (hasManifest) SaveManagedFiles(root, desired);
             return applied.Count(x => File.Exists(x.Target));
         }
         catch (Exception restoreError)
