@@ -433,10 +433,27 @@ public partial class BranchesPage : Page
             try
             {
                 using var db = new AppDbContext();
+                using var tx = db.Database.BeginTransaction();
                 var b = new Branch { Code = c, Name = n, Address = addr.Text.Trim(), IsActive = true };
-                db.Branches.Add(b); db.SaveChanges();
-                db.Warehouses.Add(new Warehouse { BranchId = b.Id, Name = T("مخزن ") + n, IsActive = true }); db.SaveChanges();
-                db.SyncQueue.Add(new SyncQueue { EntityType = "Branch", EntityId = b.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(b) }); db.SaveChanges();
+                db.Branches.Add(b);
+                db.SaveChanges();
+                db.Warehouses.Add(new Warehouse { BranchId = b.Id, Name = T("مخزن ") + n, IsActive = true });
+                var settings = AppSettingsStore.Load();
+                if (string.IsNullOrWhiteSpace(settings.DeviceId))
+                    settings.DeviceId = Environment.MachineName + "-" + Guid.NewGuid().ToString("N")[..8];
+                var device = db.Devices.FirstOrDefault(d => d.DeviceId == settings.DeviceId);
+                if (device == null)
+                    db.Devices.Add(new DeviceInfo { DeviceId = settings.DeviceId, DeviceName = Environment.MachineName, BranchId = b.Id, RegisteredAt = DateTime.Now, IsActive = true });
+                var admin = db.Users.FirstOrDefault(u => u.UserName == "gold");
+                if (admin != null && admin.BranchId == null) admin.BranchId = b.Id;
+                db.SyncQueue.Add(new SyncQueue { EntityType = "Branch", EntityId = b.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(b) });
+                db.SaveChanges();
+                tx.Commit();
+                settings.BranchCode = c;
+                AppSettingsStore.Save(settings);
+                if (Session.IsGoldAdmin && Session.CurrentUser != null && Session.CurrentUser.BranchId == null)
+                    Session.CurrentUser.BranchId = b.Id;
+                (Application.Current.MainWindow as MainWindow)?.OnFirstBranchCreated();
             }
             catch (Exception localError)
             {
