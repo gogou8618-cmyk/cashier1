@@ -1060,11 +1060,11 @@ async function getOpenShiftForUser(env, auth, branch) {
 
 async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
   const startMs = new Date(startedAt || "").getTime();
-  if (!Number.isFinite(startMs)) return { cashSales: 0, cardSales: 0, traderPayments: 0, shopPurchases: 0, generalExpenses: 0 };
+  if (!Number.isFinite(startMs)) return { cashSales: 0, cardSales: 0, traderPayments: 0, shopPurchases: 0, generalExpenses: 0, otherExpenses: 0, totalExpenses: 0 };
   const rs = await env.DB.prepare(
     "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 AND created_at>=? ORDER BY id ASC LIMIT 20000"
   ).bind(auth.companyCode, branch, String(startedAt || "")).all();
-  let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0;
+  let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0, otherExpenses = 0;
   for (const row of (rs.results || [])) {
     const p = eventPayload(row.payload);
     const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
@@ -1094,7 +1094,7 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
       const description = String(expense.Description || expense.description || p?.Description || p?.description || "").trim();
       if (row.entity_type === "ShopPurchase" || category === "ShopPurchase" || description.startsWith("شراء منتج للمحل:")) shopPurchases += amount;
       else if (row.entity_type === "TraderPayment" || category === "TraderPayment" || description.startsWith("دفع فاتورة لتاجر:")) traderPayments += amount;
-      // Other expense records are intentionally not part of the shift's defined general-expense total.
+      else otherExpenses += amount;
     }
   }
   const roundMoney = n => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -1103,7 +1103,9 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
     cardSales: roundMoney(cardSales),
     traderPayments: roundMoney(traderPayments),
     shopPurchases: roundMoney(shopPurchases),
-    generalExpenses: roundMoney(traderPayments + shopPurchases)
+    generalExpenses: roundMoney(traderPayments + shopPurchases),
+    otherExpenses: roundMoney(otherExpenses),
+    totalExpenses: roundMoney(traderPayments + shopPurchases + otherExpenses)
   };
 }
 
@@ -1332,7 +1334,12 @@ async function handleMobileOperations(req, url, env, auth) {
         shift.CardSales = totals.cardSales;
         shift.TraderPayments = totals.traderPayments;
         shift.ShopPurchases = totals.shopPurchases;
-        shift.GeneralExpenses = totals.generalExpenses;
+        // Keep the Shift entity's GeneralExpenses field for ordinary expenses;
+        // expose the defined general-expense sum separately for mobile reporting.
+        shift.GeneralExpenses = totals.otherExpenses;
+        shift.OtherExpenses = totals.otherExpenses;
+        shift.GeneralExpensesTotal = totals.generalExpenses;
+        shift.TotalExpenses = totals.totalExpenses;
         b.payload.Shift = shift;
         b.payload.UserName = auth.username;
         b.payload.DisplayName = auth.displayName || auth.username;
