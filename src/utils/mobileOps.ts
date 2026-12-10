@@ -143,7 +143,7 @@ export async function fetchMobileOperationsCompat(
     const collected: MobileEvent[] = [];
     let anySucceeded = false;
     let lastErr: unknown = null;
-    const perBranchTypes = ['Sale', 'Return', 'Purchase', 'Expense', 'Shift', 'Transfer', 'StockAdjustment'];
+    const perBranchTypes = ['Sale', 'Return', 'Purchase', 'PurchaseEdit', 'Expense', 'Shift', 'Transfer', 'StockAdjustment'];
 
     for (const code of branchCodes) {
       try {
