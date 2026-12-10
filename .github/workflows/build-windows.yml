@@ -34,6 +34,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Run Windows backup regression tests
+        run: dotnet test Windows/tests/CashierGold.Backup.Tests/CashierGold.Backup.Tests.csproj --configuration Release
+
       - name: Build Cashier Gold Windows Installer & Portable App
         shell: pwsh
         env:
