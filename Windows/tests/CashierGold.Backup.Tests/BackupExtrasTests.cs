@@ -205,21 +205,21 @@ public sealed class BackupExtrasTests
         try
         {
             var target = Path.Combine(root, "future", "settings-v2.json");
-            File.WriteAllText(target, "{\\"SyncKey\\":\\"device-key\\",\\"Theme\\":\\"light\\"}");
+            File.WriteAllText(target, "{\"SyncKey\":\"device-key\",\"Theme\":\"light\"}");
             using var memory = new MemoryStream();
             using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, true))
             {
                 archive.CreateEntry("extra/.cashiergold-manifest-v1");
                 using var writer = new StreamWriter(archive.CreateEntry("extra/future/settings-v2.json").Open(), Encoding.UTF8);
-                writer.Write("{\\"SyncKey\\":\\"\\",\\"Theme\\":\\"dark\\"}");
+                writer.Write("{\"SyncKey\":\"\",\"Theme\":\"dark\"}");
             }
             memory.Position = 0;
             using (var archive = new ZipArchive(memory, ZipArchiveMode.Read, true))
                 BackupExtras.RestoreFrom(archive, root);
 
             var restored = File.ReadAllText(target);
-            Assert.Contains("\\"SyncKey\\":\\"device-key\\"", restored);
-            Assert.Contains("\\"Theme\\":\\"dark\\"", restored);
+            Assert.Contains("\"SyncKey\":\"device-key\"", restored);
+            Assert.Contains("\"Theme\":\"dark\"", restored);
         }
         finally
         {
