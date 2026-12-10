@@ -168,41 +168,101 @@ public static class ShiftService
 {
     public static Shift? OpenShift(AppDbContext db, int branchId, int userId) =>
         db.Shifts.FirstOrDefault(x => x.BranchId == branchId && x.UserId == userId && x.Status == "Open");
+
     public static Shift Start(AppDbContext db, int branchId, int userId)
     {
-        if(Session.CurrentUser is { } current && !Session.IsOwner &&
-           (branchId!=current.BranchId || userId!=current.Id))
+        if (Session.CurrentUser is { } current && !Session.IsOwner &&
+            (branchId != current.BranchId || userId != current.Id))
             throw new UnauthorizedAccessException("لا يمكن بدء شفت لفرع أو مستخدم آخر");
-        var existing=OpenShift(db,branchId,userId); if(existing!=null) return existing;
-        var sh=new Shift{BranchId=branchId,UserId=userId,StartedAt=DateTime.Now,Status="Open"};
-        db.Shifts.Add(sh); db.SaveChanges();
-        try { var code = db.Branches.FirstOrDefault(x => x.Id == branchId)?.Code ?? "MAIN"; var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == userId); var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? ""; var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code, UserName = uname, DisplayName = dname }) }); db.SaveChanges(); } catch { }
+
+        var existing = OpenShift(db, branchId, userId);
+        if (existing != null) return existing;
+
+        using var transaction = db.Database.BeginTransaction();
+        var shift = new Shift { BranchId = branchId, UserId = userId, StartedAt = DateTime.Now, Status = "Open" };
+        db.Shifts.Add(shift);
+        db.SaveChanges();
+
+        var code = db.Branches.FirstOrDefault(x => x.Id == branchId)?.Code ?? "MAIN";
+        var userRecord = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == userId);
+        var userName = userRecord?.UserName ?? Session.CurrentUser?.UserName ?? "";
+        var displayName = string.IsNullOrWhiteSpace(userRecord?.DisplayName) ? userName : userRecord!.DisplayName;
+        db.SyncQueue.Add(new SyncQueue
+        {
+            EntityType = "Shift",
+            EntityId = shift.Id,
+            Operation = "Upsert",
+            Payload = JsonSerializer.Serialize(new { Shift = shift, BranchCode = code, UserName = userName, DisplayName = displayName })
+        });
+        db.SaveChanges();
+        transaction.Commit();
+
         AutomaticLocalBackup.TryCreateForShiftOpen();
-        return sh;
+        return shift;
     }
-    public static Shift Close(AppDbContext db, Shift sh)
+
+    public static Shift Close(AppDbContext db, Shift shift)
     {
-        if(Session.CurrentUser is { } current && !Session.IsOwner &&
-           (sh.BranchId!=current.BranchId || sh.UserId!=current.Id))
+        if (Session.CurrentUser is { } current && !Session.IsOwner &&
+            (shift.BranchId != current.BranchId || shift.UserId != current.Id))
             throw new UnauthorizedAccessException("لا يمكن إغلاق شفت لفرع أو مستخدم آخر");
-        if(sh.Status!="Open")throw new InvalidOperationException("الشفت مغلق بالفعل");
-        var sales=db.Sales.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&!x.IsReturn&&x.CreatedAt>=sh.StartedAt&&(x.CreatedAt<=DateTime.Now));
-        // المرتجعات (كاملة أو جزئية) تُخصم من شيفت اليوم الحالي بتاريخ تنفيذ المرتجع، وليس من شيفت الفاتورة الأصلية.
-        var returns=db.Sales.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.IsReturn&&x.OriginalSaleId!=null&&x.CreatedAt>=sh.StartedAt&&(x.CreatedAt<=DateTime.Now));
-        sh.CashSales=sales.Where(x=>x.PaymentMethod=="Cash").Select(x=>x.Total).ToList().Sum()
-            - returns.Where(x=>x.PaymentMethod=="Cash").Select(x=>x.Total).ToList().Sum();
-        sh.CardSales=sales.Where(x=>x.PaymentMethod=="Card").Select(x=>x.Total).ToList().Sum()
-            - returns.Where(x=>x.PaymentMethod=="Card").Select(x=>x.Total).ToList().Sum();
-        sh.TraderPayments=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("دفع فاتورة لتاجر:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
-        sh.ShopPurchases=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("شراء منتج للمحل:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
-        // المصروفات الأخرى تظل محفوظة منفصلة؛ المصروفات العامة في التقرير تُحسب من TraderPayments + ShopPurchases.
-        sh.GeneralExpenses = db.Expenses.Where(x => x.UserId == sh.UserId && x.BranchId == sh.BranchId &&
-            !x.Description.StartsWith("شراء منتج للمحل:") && !x.Description.StartsWith("دفع فاتورة لتاجر:") &&
-            x.CreatedAt >= sh.StartedAt && x.CreatedAt <= DateTime.Now).Select(x => x.Amount).ToList().Sum();
-        sh.ClosedAt=DateTime.Now; sh.Status="Closed"; db.SaveChanges();
-        try { var code = db.Branches.FirstOrDefault(x => x.Id == sh.BranchId)?.Code ?? "MAIN"; var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == sh.UserId); var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? ""; var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code, UserName = uname, DisplayName = dname }) }); db.SaveChanges(); } catch { }
+        if (shift.Status != "Open") throw new InvalidOperationException("الشفت مغلق بالفعل");
+
+        using var transaction = db.Database.BeginTransaction();
+        var now = DateTime.Now;
+        var sales = db.Sales.Where(x =>
+            x.UserId == shift.UserId && x.BranchId == shift.BranchId && !x.IsReturn &&
+            x.CreatedAt >= shift.StartedAt && x.CreatedAt <= now);
+        // Returns are deducted from the shift in which the return was performed.
+        var returns = db.Sales.Where(x =>
+            x.UserId == shift.UserId && x.BranchId == shift.BranchId && x.IsReturn &&
+            x.OriginalSaleId != null && x.CreatedAt >= shift.StartedAt && x.CreatedAt <= now);
+
+        shift.CashSales =
+            sales.Where(x => x.PaymentMethod == "Cash").Select(x => x.Total).ToList().Sum() -
+            returns.Where(x => x.PaymentMethod == "Cash").Select(x => x.Total).ToList().Sum();
+        shift.CardSales =
+            sales.Where(x => x.PaymentMethod == "Card").Select(x => x.Total).ToList().Sum() -
+            returns.Where(x => x.PaymentMethod == "Card").Select(x => x.Total).ToList().Sum();
+
+        shift.TraderPayments = db.Expenses.Where(x =>
+            x.UserId == shift.UserId && x.BranchId == shift.BranchId &&
+            x.Description.StartsWith("دفع فاتورة لتاجر:") && x.CreatedAt >= shift.StartedAt && x.CreatedAt <= now)
+            .Select(x => x.Amount).ToList().Sum();
+        shift.ShopPurchases = db.Expenses.Where(x =>
+            x.UserId == shift.UserId && x.BranchId == shift.BranchId &&
+            x.Description.StartsWith("شراء منتج للمحل:") && x.CreatedAt >= shift.StartedAt && x.CreatedAt <= now)
+            .Select(x => x.Amount).ToList().Sum();
+
+        // Ordinary expenses remain stored separately; the shift report's defined total is
+        // calculated from TraderPayments + ShopPurchases in the report layer.
+        shift.GeneralExpenses = db.Expenses.Where(x =>
+            x.UserId == shift.UserId && x.BranchId == shift.BranchId &&
+            !x.Description.StartsWith("شراء منتج للمحل:") &&
+            !x.Description.StartsWith("دفع فاتورة لتاجر:") &&
+            x.CreatedAt >= shift.StartedAt && x.CreatedAt <= now)
+            .Select(x => x.Amount).ToList().Sum();
+
+        shift.ClosedAt = now;
+        shift.Status = "Closed";
+        db.SaveChanges();
+
+        var branchCode = db.Branches.FirstOrDefault(x => x.Id == shift.BranchId)?.Code ?? "MAIN";
+        var userRecord = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == shift.UserId);
+        var userName = userRecord?.UserName ?? Session.CurrentUser?.UserName ?? "";
+        var displayName = string.IsNullOrWhiteSpace(userRecord?.DisplayName) ? userName : userRecord!.DisplayName;
+        db.SyncQueue.Add(new SyncQueue
+        {
+            EntityType = "Shift",
+            EntityId = shift.Id,
+            Operation = "Upsert",
+            Payload = JsonSerializer.Serialize(new { Shift = shift, BranchCode = branchCode, UserName = userName, DisplayName = displayName })
+        });
+        db.SaveChanges();
+        transaction.Commit();
+
         AutomaticLocalBackup.TryCreateForShiftClose();
-        return sh;
+        return shift;
     }
 }
 
