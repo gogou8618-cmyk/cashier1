@@ -165,6 +165,7 @@ internal static class MegaBackupUploader
             var node = nodes
                 .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenByDescending(n => n.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
 
             // Backward compatibility: only the original MAIN company may fall back to
@@ -177,6 +178,7 @@ internal static class MegaBackupUploader
                 node = nodes
                     .Where(n => n.Type == NodeType.File && n.Name.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenByDescending(n => n.Id, StringComparer.Ordinal)
                     .FirstOrDefault();
             }
             if (node is null) throw new InvalidOperationException("No MEGA backup was found for this company, profile, and branch.");
@@ -249,7 +251,9 @@ internal static class MegaBackupUploader
 
             await client.LoginAsync(email, password);
             var folder = await GetExistingFolderAsync(client);
-            var fileName = prefix + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + ".cgba";
+            // Fixed-width UTC ticks plus a random suffix keep names unique and sortable within the same second.
+            var fileName = prefix + DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff") + "_" +
+                Guid.NewGuid().ToString("N").Substring(0, 8) + ".cgba";
 
             INode uploaded;
             using (var ms = new MemoryStream(encrypted))
@@ -291,9 +295,19 @@ internal static class MegaBackupUploader
         {
             var copies = (await client.GetNodesAsync(folder))
                 .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            // Keep the newest KeepVerifiedCopies files (the one we just uploaded and verified is always the newest by name).
+            // Never prune unless the exact just-uploaded node is visible after verification.
+            if (!copies.Any(n => string.Equals(n.Id, justUploadedId, StringComparison.Ordinal)))
+            {
+                Log("MEGA retention skipped: the verified uploaded node was not present in the folder listing.");
+                return;
+            }
+            copies = copies
+                .OrderByDescending(n => string.Equals(n.Id, justUploadedId, StringComparison.Ordinal))
+                .ThenByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenByDescending(n => n.Id, StringComparer.Ordinal)
+                .ToList();
+            // Pin the verified upload as the first retained item; never rely on timestamp ties.
             foreach (var old in copies.Skip(KeepVerifiedCopies))
             {
                 try { await client.DeleteAsync(old); }
