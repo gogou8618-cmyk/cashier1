@@ -218,7 +218,7 @@ await call("POST", "/api/sync/push", "owner-secret", [
   env2("MOBILE-EXPENSE-1", "MAIN", "Expense", "Create", { Expense: { Description: "إيجار", Amount: 18.5, CreatedAt: today + "T09:30:00" } }),
   env2("MOBILE-SHOP-1", "MAIN", "Expense", "Create", { Expense: { Description: "شراء منتج للمحل: بضاعة", Amount: 10, CreatedAt: today + "T09:40:00" }, Category: "ShopPurchase" }),
   env2("MOBILE-TRADER-1", "MAIN", "Expense", "Create", { Expense: { Description: "دفع فاتورة لتاجر: تاجر", Amount: 12, CreatedAt: today + "T09:50:00" }, Category: "TraderPayment" }),
-  env2("MOBILE-SHIFT-START-1", "MAIN", "Shift", "Start", { Shift: { Status: "Open", StartedAt: today + "T08:00:00" }, UserName: "cashier" }),
+  env2("MOBILE-SHIFT-START-1", "MAIN", "Shift", "Start", { Shift: { Status: "Open", StartedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() }, UserName: "cashier" }),
   env2("MOBILE-SHIFT-CLOSE-1", "MAIN", "Shift", "Close", { Shift: { Status: "Closed", StartedAt: today + "T08:00:00", ClosedAt: today + "T16:00:00", CashSales: 75.5, CardSales: 25, TraderPayments: 12, ShopPurchases: 10 }, UserName: "cashier" }),
   env2("MOBILE-PRODUCT-1", "MAIN", "Product", "Upsert", { Barcode: "SKU-1", Name: "منتج اختبار", IsActive: true })
 ]);
@@ -608,7 +608,7 @@ const cashierReturnJson = await cashierReturnRes.json();
 ok(cashierReturnRes.status === 201 && cashierReturnJson.total === 50, "المرتجع الجزئي يعيد نصف صافي الفاتورة بعد خصم الخصم الأصلي");
 await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: today + "T08:30:00" }, UserName: "desktopmgr" } })
+  body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() }, UserName: "desktopmgr" } })
 }), env);
 const managerReturnRes = await worker.fetch(new Request("https://x/api/mobile/returns", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
