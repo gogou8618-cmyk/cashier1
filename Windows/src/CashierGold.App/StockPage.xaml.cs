@@ -98,6 +98,7 @@ public partial class StockPage : Page
         try
         {
             using var db = new AppDbContext();
+            using var transaction = db.Database.BeginTransaction();
             var product = d.Product;
             var bid = Session.CurrentUser?.BranchId ?? 1;
             var wh = db.Warehouses.FirstOrDefault(x => x.BranchId == bid && x.IsActive);
@@ -130,6 +131,7 @@ public partial class StockPage : Page
                 db.StockBalances.Add(new StockBalance { WarehouseId = wh.Id, ProductId = product.Id, Quantity = 0 });
                 db.SaveChanges();
             }
+            transaction.Commit();
             Load();
             LanguageManager.Box(LanguageManager.T("تمت إضافة المنتج بنجاح."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
         }
@@ -154,14 +156,24 @@ public partial class StockPage : Page
         var d = new ProductEditor(p);
         if (d.ShowDialog() == true)
         {
-            db.SaveChanges();
-            bool isBranch002 = string.Equals(Environment.GetEnvironmentVariable("CASHIERGOLD_PROFILE"), "BR002", StringComparison.OrdinalIgnoreCase);
-            if (!isBranch002 && (p.SalePrice != originalSalePrice || p.MinStock != originalMinStock || p.IsWeighed != originalWeighed || p.Name != originalName || p.Sku != originalSku || p.IsActive != originalActive))
+            using var transaction = db.Database.BeginTransaction();
+            try
             {
-                db.SyncQueue.Add(new SyncQueue { EntityType = "Product", EntityId = p.Id, Operation = "Upsert", Payload = SyncPayload.Product(p) });
                 db.SaveChanges();
+                bool isBranch002 = string.Equals(Environment.GetEnvironmentVariable("CASHIERGOLD_PROFILE"), "BR002", StringComparison.OrdinalIgnoreCase);
+                if (!isBranch002 && (p.SalePrice != originalSalePrice || p.MinStock != originalMinStock || p.IsWeighed != originalWeighed || p.Name != originalName || p.Sku != originalSku || p.IsActive != originalActive))
+                {
+                    db.SyncQueue.Add(new SyncQueue { EntityType = "Product", EntityId = p.Id, Operation = "Upsert", Payload = SyncPayload.Product(p) });
+                    db.SaveChanges();
+                }
+                transaction.Commit();
+                Load();
             }
-            Load();
+            catch (Exception ex)
+            {
+                transaction.Rollback();
+                LanguageManager.Box(LanguageManager.T("تعذر حفظ تعديل المنتج. لم يتم اعتماد أي تغيير.\n\n") + (ex.InnerException?.Message ?? ex.Message), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
     }
 
