@@ -13,9 +13,24 @@ namespace CashierGold.Infrastructure;
 public sealed class RestoreSyncService
 {
     private const int BatchSize = 25;
+    private static string PendingMarkerPath => Path.Combine(AppDataPaths.Root, "restore-sync-pending.flag");
+
+    public static bool HasPending => File.Exists(PendingMarkerPath);
+
+    public static void MarkPending()
+    {
+        Directory.CreateDirectory(AppDataPaths.Root);
+        File.WriteAllText(PendingMarkerPath, DateTimeOffset.UtcNow.ToString("O"));
+    }
+
+    private static void ClearPending()
+    {
+        try { if (File.Exists(PendingMarkerPath)) File.Delete(PendingMarkerPath); } catch { }
+    }
 
     public async Task<(bool ok, string message)> RepublishAfterRestoreAsync()
     {
+        try { MarkPending(); } catch { /* retry state is best-effort; never stop local restore */ }
         var settings = AppSettingsStore.Load();
         if (string.IsNullOrWhiteSpace(settings.ServerUrl) || string.IsNullOrWhiteSpace(settings.SyncKey))
             return (false, "تمت الاستعادة محليًا، لكن لم تتم إعادة المزامنة: رابط الخادم أو مفتاح الاتصال غير مضبوط.");
@@ -253,6 +268,7 @@ public sealed class RestoreSyncService
             }
         }
 
+        ClearPending();
         SyncLog.Add(settings.BranchCode, "restore-replay", "استعادة البيانات إلى الخادم", sent, "ok",
             "تم قبول/تأكيد " + sent + " حدثًا؛ سجلات موجودة مسبقًا ومحفوظة: " + skipped);
         return (true, "تمت إعادة نشر بيانات النسخة إلى الخادم بنجاح. الأحداث المؤكدة: " + sent + "، الموجودة مسبقًا دون تكرار: " + skipped + ".");
