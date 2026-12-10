@@ -183,7 +183,6 @@ export const AnalyticsView: React.FC<Props> = ({
           moves.push({ barcode: it.barcode, name: it.name, branchCode: bc, kind: 'Purchase', delta: it.quantity, createdAt: dt });
         }
       } else if (ev.entityType === 'PurchaseEdit') {
-        const pur = asRec(p.Purchase) || asRec(p.purchase) || p;
         const dt = getStr(p, 'EditedAt', 'editedAt') || ev.createdAt;
         const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : [];
         for (const raw of adjustments) {
