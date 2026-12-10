@@ -64,6 +64,7 @@ public partial class PurchasesPage:Page{
   if(d.ShowDialog()!=true)return;
   try{
    using var db=new AppDbContext();
+   using var transaction=db.Database.BeginTransaction();
    var product=d.Product;
    if(db.Products.Any(x=>x.Barcode==product.Barcode)){LanguageManager.Box("هذا الباركود مستخدم بالفعل.","Cashier Gold",MessageBoxButton.OK,MessageBoxImage.Warning);return;}
    var category=db.Categories.OrderBy(x=>x.Id).FirstOrDefault() ?? new Category{Name="عام",IsActive=true};
@@ -78,6 +79,7 @@ public partial class PurchasesPage:Page{
     db.SyncQueue.Add(new SyncQueue{EntityType="Product",EntityId=product.Id,Operation="Upsert",Payload=SyncPayload.Product(product)});
     db.SaveChanges();
    }
+   transaction.Commit();
    LanguageManager.Box("تمت إضافة المنتج بنجاح.","Cashier Gold",MessageBoxButton.OK,MessageBoxImage.Information);
   }catch(Exception ex){LanguageManager.Box("تعذر حفظ المنتج.\n\n"+(ex.InnerException?.Message??ex.Message),"Cashier Gold",MessageBoxButton.OK,MessageBoxImage.Error);}
  }
