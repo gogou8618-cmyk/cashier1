@@ -71,7 +71,10 @@ public static class BackupExtras
             || name.EndsWith(".protected", StringComparison.OrdinalIgnoreCase)
             || name.EndsWith(".key", StringComparison.OrdinalIgnoreCase)
             || name.EndsWith(".pem", StringComparison.OrdinalIgnoreCase)
-            || name.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase)) return false;
+            || name.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+            || name.Contains(".pre-restore.", StringComparison.OrdinalIgnoreCase)
+            || name.Contains(".restore.", StringComparison.OrdinalIgnoreCase)) return false;
 
         if (name.Equals(".env", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith(".env.", StringComparison.OrdinalIgnoreCase)
