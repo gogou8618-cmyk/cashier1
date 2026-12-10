@@ -164,6 +164,7 @@ public static class BackupExtras
         var rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var staged = new List<(string Target, string Staged, string? Previous, bool Existed)>();
         var applied = new List<(string Target, string? Previous, bool Existed)>();
+        var preserveRollbackFiles = false;
 
         try
         {
@@ -226,6 +227,7 @@ public static class BackupExtras
             }
             if (rollbackErrors.Count > 0)
             {
+                preserveRollbackFiles = true;
                 rollbackErrors.Insert(0, restoreError);
                 throw new AggregateException("Extra-file restore failed and rollback was incomplete. Recovery files were retained.", rollbackErrors);
             }
@@ -234,7 +236,8 @@ public static class BackupExtras
         finally
         {
             try { if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true); } catch { }
-            try { if (Directory.Exists(rollbackRoot)) Directory.Delete(rollbackRoot, true); } catch { }
+            if (!preserveRollbackFiles)
+                try { if (Directory.Exists(rollbackRoot)) Directory.Delete(rollbackRoot, true); } catch { }
         }
     }
 }
