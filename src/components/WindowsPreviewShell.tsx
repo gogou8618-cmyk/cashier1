@@ -1144,9 +1144,7 @@ const DesktopBackupPanel: React.FC<{
 
           </div>
           <div className="text-xs mt-1" style={{ color: mutedColor }}>
-            {tr(english, 'لقطات سحابية عبر Worker D1', 'Worker D1 snapshots')}
-
-
+            {tr(english, 'لقطات Worker مشفرة في D1؛ النسخة الكاملة لـ Windows على MEGA', 'Encrypted Worker snapshots in D1; full Windows backup uses MEGA')}
           </div>
         </div>
 
