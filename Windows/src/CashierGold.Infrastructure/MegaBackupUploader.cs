@@ -22,6 +22,7 @@ namespace CashierGold.Infrastructure;
 internal static class MegaBackupUploader
 {
     private const string RemoteFolderName = "CashierGold-Backups";
+    private const string ExistingFolderId = "bD4XRaYQ";
     private const int KeepVerifiedCopies = 2;
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
@@ -133,7 +134,10 @@ internal static class MegaBackupUploader
     public static async Task<string> DownloadLatestAsync(CancellationToken cancellationToken = default)
     {
         var (email, password) = GetCredentials();
-        var branch = NormalizeBranch(AppSettingsStore.Load().BranchCode);
+        var settings = AppSettingsStore.Load();
+        var branch = NormalizeBranch(settings.BranchCode);
+        var company = NormalizeBranch(settings.CompanyCode);
+        var profile = GetProfileCode();
         var key = GetKey();
         var output = Path.Combine(Root, "Backups", "CashierGold_Mega_Latest.zip");
         var tempZip = output + ".tmp";
@@ -143,12 +147,24 @@ internal static class MegaBackupUploader
         {
             await client.LoginAsync(email, password);
             var folder = await GetOrCreateFolderAsync(client);
-            var prefix = branch + "_";
-            var node = (await client.GetNodesAsync(folder))
+            var nodes = await client.GetNodesAsync(folder);
+            var prefix = BuildScopePrefix(company, profile, branch);
+            var node = nodes
                 .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault();
-            if (node is null) throw new InvalidOperationException("No MEGA backup was found for this branch yet.");
+
+            // Backward compatibility: only the original MAIN company may fall back to
+            // the legacy branch-only names. New uploads never use this ambiguous format.
+            if (node is null && string.Equals(company, "MAIN", StringComparison.OrdinalIgnoreCase))
+            {
+                var legacyPrefix = branch + "_";
+                node = nodes
+                    .Where(n => n.Type == NodeType.File && n.Name.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault();
+            }
+            if (node is null) throw new InvalidOperationException("No MEGA backup was found for this company, profile, and branch.");
 
             byte[] encrypted;
             using (var remote = await client.DownloadAsync(node))
@@ -197,7 +213,11 @@ internal static class MegaBackupUploader
     private static async Task UploadAsync(string archivePath, CancellationToken cancellationToken)
     {
         var (email, password) = GetCredentials();
-        var branch = NormalizeBranch(AppSettingsStore.Load().BranchCode);
+        var settings = AppSettingsStore.Load();
+        var branch = NormalizeBranch(settings.BranchCode);
+        var company = NormalizeBranch(settings.CompanyCode);
+        var profile = GetProfileCode();
+        var prefix = BuildScopePrefix(company, profile, branch);
         bool safeToPrune;
         try { safeToPrune = BackupContent.CountsFromZip(archivePath).HasBusinessData; }
         catch { safeToPrune = false; }
@@ -214,7 +234,7 @@ internal static class MegaBackupUploader
 
             await client.LoginAsync(email, password);
             var folder = await GetOrCreateFolderAsync(client);
-            var fileName = branch + "_" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + ".cgba";
+            var fileName = prefix + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + ".cgba";
 
             INode uploaded;
             using (var ms = new MemoryStream(encrypted))
@@ -239,7 +259,7 @@ internal static class MegaBackupUploader
             }
             finally { CryptographicOperations.ZeroMemory(remoteBytes); }
 
-            if (safeToPrune) await PruneOldCopiesAsync(client, folder, branch, uploaded.Id);
+            if (safeToPrune) await PruneOldCopiesAsync(client, folder, prefix, uploaded.Id);
         }
         finally
         {
@@ -250,11 +270,10 @@ internal static class MegaBackupUploader
         }
     }
 
-    private static async Task PruneOldCopiesAsync(MegaApiClient client, INode folder, string branch, string justUploadedId)
+    private static async Task PruneOldCopiesAsync(MegaApiClient client, INode folder, string prefix, string justUploadedId)
     {
         try
         {
-            var prefix = branch + "_";
             var copies = (await client.GetNodesAsync(folder))
                 .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
@@ -272,11 +291,32 @@ internal static class MegaBackupUploader
     private static async Task<INode> GetOrCreateFolderAsync(MegaApiClient client)
     {
         var nodes = (await client.GetNodesAsync()).ToList();
+
+        // Reuse the user's existing MEGA folder by its supplied node handle first.
+        // Fall back to its established name only; never create a second backup folder.
+        var existing = nodes.FirstOrDefault(n => n.Type == NodeType.Directory &&
+            string.Equals(n.Id, ExistingFolderId, StringComparison.Ordinal));
+        if (existing is not null) return existing;
+
         var root = nodes.Single(n => n.Type == NodeType.Root);
-        var folder = nodes.FirstOrDefault(n => n.Type == NodeType.Directory && n.ParentId == root.Id &&
+        var named = nodes.FirstOrDefault(n => n.Type == NodeType.Directory && n.ParentId == root.Id &&
             string.Equals(n.Name, RemoteFolderName, StringComparison.OrdinalIgnoreCase));
-        return folder ?? await client.CreateFolderAsync(RemoteFolderName, root);
+        return named ?? throw new InvalidOperationException(
+            "The existing MEGA backup folder was not found. No new folder was created; check the saved MEGA folder link.");
     }
+
+    private static string GetProfileCode()
+    {
+        var rootName = Path.GetFileName(Path.GetFullPath(Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        const string prefix = "CashierGold-";
+        var profile = rootName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? rootName.Substring(prefix.Length)
+            : "MAIN";
+        return NormalizeBranch(profile);
+    }
+
+    private static string BuildScopePrefix(string company, string profile, string branch) =>
+        company + "_" + profile + "_" + branch + "_";
 
     private static (string email, string password) GetCredentials()
     {
