@@ -119,6 +119,7 @@ public partial class PurchasesPage
                 return false;
             }
             purchase = storedPurchase;
+            using var transaction = db.Database.BeginTransaction();
             var inv = new InventoryService();
             var uid = Session.CurrentUser?.Id ?? 1;
             foreach (var l in changed)
@@ -145,6 +146,7 @@ public partial class PurchasesPage
             var p = db.Purchases.First(x => x.Id == purchase.Id);
             p.Total = db.PurchaseItems.Where(x => x.PurchaseId == p.Id).ToList().Sum(x => x.Total);
             db.SaveChanges();
+            transaction.Commit();
             LanguageManager.Box(T2("تم تعديل الفاتورة وتحديث رصيد المخزن.", "Invoice updated and stock adjusted."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
             return true;
         }
