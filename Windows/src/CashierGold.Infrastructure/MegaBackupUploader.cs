@@ -157,7 +157,7 @@ internal static class MegaBackupUploader
             // Backward compatibility: only the original MAIN company may fall back to
             // the legacy branch-only names. New uploads never use this ambiguous format.
             if (node is null && string.Equals(company, "MAIN", StringComparison.OrdinalIgnoreCase) &&
-                (string.Equals(profile, "MAIN", StringComparison.OrdinalIgnoreCase) && string.Equals(branch, "MAIN", StringComparison.OrdinalIgnoreCase) ||
+                (string.Equals(profile, "MAIN", StringComparison.OrdinalIgnoreCase) ||
                  string.Equals(profile, branch, StringComparison.OrdinalIgnoreCase)))
             {
                 var legacyPrefix = branch + "_";
