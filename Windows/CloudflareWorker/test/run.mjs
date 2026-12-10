@@ -456,6 +456,14 @@ ok(disabledD1Backup.status === 410, "رفض إنشاء لقطات نسخ احت�
 const noNewD1Rows = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='MAIN' AND kind='cloud'").first();
 ok(noNewD1Rows.c === 0, "عدم إنشاء سجلات نسخ سحابي جديدة في D1");
 
+// Seed a pending price approval so export/restore coverage remains independent of D1 cloud backup writes.
+const restorePendingEventId = "MAIN:RESTORE-PENDING-PRICE-SEED";
+await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,1)")
+  .bind(restorePendingEventId, "MAIN", "BR1", "restore-test", "Product", "Upsert", JSON.stringify({ Barcode: "111", Name: "خاتم", SalePrice: 66 }), new Date().toISOString(), new Date().toISOString()).run();
+const restorePendingEventRow = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company='MAIN'").bind(restorePendingEventId).first();
+await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES('MAIN','111','خاتم',77,66,'BR1','pending',?,?)")
+  .bind(restorePendingEventRow.id, new Date().toISOString()).run();
+
 // Add a post-snapshot event, then restore cloud snapshot and verify post-snapshot event is rolled back cleanly
 await call("POST", "/api/sync/push", "owner-secret", [env2("POST-SNAP-EV", "MAIN", "Expense", "Create", { Expense: { Description: "مصروف بعد النسخة", Amount: 999 } })]);
 const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
