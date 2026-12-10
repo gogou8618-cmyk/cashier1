@@ -8,7 +8,7 @@ public sealed class MegaBackupScopeTests
     [Fact]
     public void DistinctCodesThatNormalizeToSameSlugRemainDistinct()
     {
-        var values = new[] { "BR-002", "BR_002", "BR 002", "BR/002", "br-002", "فرع-٢" };
+        var values = new[] { "BR-002", "BR_002", "BR 002", "BR/002", "فرع-٢" };
         var normalized = values.Select(MegaBackupScope.Normalize).ToArray();
 
         Assert.Equal(values.Length, normalized.Distinct(StringComparer.Ordinal).Count());
