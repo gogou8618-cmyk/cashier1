@@ -209,14 +209,34 @@ public sealed class RestoreSyncService
                 Add(settings.CompanyCode + ":restore:v1:expense:" + expense.Id, branch.Code, "Expense", "Create", payload, expense.CreatedAt);
             }
 
-            // Preserve both open and close events from the outbox. Only synthesize a
-            // shift when the restored database has no corresponding queued shift event.
-            var queuedShiftIds = queue.Where(x => x.EntityType == "Shift").Select(x => x.EntityId).ToHashSet();
-            foreach (var shift in db.Shifts.AsNoTracking().Where(x => x.BranchId == branch.Id && !queuedShiftIds.Contains(x.Id)).OrderBy(x => x.Id))
+            // Preserve every queued open/close transition. If a transition is missing
+            // from the outbox, synthesize only the current state from the restored row.
+            var queuedShiftStates = new Dictionary<long, HashSet<string>>();
+            foreach (var queued in queue.Where(x => x.EntityType == "Shift"))
             {
+                try
+                {
+                    using var shiftDoc = JsonDocument.Parse(queued.Payload);
+                    var root = shiftDoc.RootElement;
+                    if (root.TryGetProperty("Shift", out var shiftNode) &&
+                        shiftNode.TryGetProperty("Status", out var statusNode) &&
+                        statusNode.ValueKind == JsonValueKind.String)
+                    {
+                        if (!queuedShiftStates.TryGetValue(queued.EntityId, out var states))
+                            queuedShiftStates[queued.EntityId] = states = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        states.Add(statusNode.GetString() ?? "");
+                    }
+                }
+                catch { }
+            }
+            foreach (var shift in db.Shifts.AsNoTracking().Where(x => x.BranchId == branch.Id).OrderBy(x => x.Id))
+            {
+                if (queuedShiftStates.TryGetValue(shift.Id, out var states) && states.Contains(shift.Status)) continue;
                 var user = users.GetValueOrDefault(shift.UserId);
                 var payload = new { Shift = shift, BranchCode = branch.Code, UserName = user?.UserName ?? "", DisplayName = user?.DisplayName ?? user?.UserName ?? "" };
-                Add(settings.CompanyCode + ":restore:v1:shift:" + shift.Id, branch.Code, "Shift", "Upsert", payload, shift.ClosedAt ?? shift.StartedAt);
+                var stateKey = string.IsNullOrWhiteSpace(shift.Status) ? "Unknown" : shift.Status;
+                Add(settings.CompanyCode + ":restore:v1:shift:" + shift.Id + ":state:" + stateKey.ToLowerInvariant(),
+                    branch.Code, "Shift", "Upsert", payload, shift.ClosedAt ?? shift.StartedAt);
             }
 
             // Cross-branch transfers are replayed from the original durable outbox
