@@ -187,7 +187,7 @@ export function App() {
       if (autoBackupBusyRef.current) return;
       const isOnline = typeof navigator === 'undefined' || navigator.onLine;
       // This snapshot is exported from the Worker API; do not report a fresh local backup while offline.
-      let prefs: { localAuto?: boolean; cloudAuto?: boolean; schedule?: string } = {};
+      let prefs: { localAuto?: boolean; schedule?: string } = {};
       try {
         const raw = localStorage.getItem('cg_backup_prefs_v1');
         if (raw) prefs = JSON.parse(raw) as typeof prefs;
@@ -195,17 +195,14 @@ export function App() {
         prefs = {};
       }
       const localAuto = prefs.localAuto ?? true;
-      const cloudAuto = prefs.cloudAuto ?? true;
       const schedule = prefs.schedule ?? '0';
-      if ((!localAuto && !cloudAuto) || schedule === '3') return;
+      if (!localAuto || schedule === '3') return;
 
       const intervalMs = schedule === '2' ? 60 * 60 * 1000 : 15 * 60 * 1000;
       const nowMs = Date.now();
       const lastLocalAt = Number(localStorage.getItem('cg_backup_last_local_auto_v1') || 0);
-      const lastCloudAt = Number(localStorage.getItem('cg_backup_last_auto_v1') || 0);
       const needLocal = localAuto && isOnline && nowMs - lastLocalAt >= intervalMs;
-      const needCloud = cloudAuto && isOnline && nowMs - lastCloudAt >= intervalMs;
-      if (!needLocal && !needCloud) return;
+      if (!needLocal) return;
 
       autoBackupBusyRef.current = true;
       let changed = false;
@@ -241,13 +238,8 @@ export function App() {
             }).catch(() => {});
           }
         }
-        if (needCloud) {
-          await client.backupUploadCloud({ branchCode: 'ALL', label: 'Auto' });
-          localStorage.setItem('cg_backup_last_auto_v1', String(Date.now()));
-          changed = true;
-        }
       } catch {
-        // retry failed cloud work on the next interval tick; a verified local save remains valid
+        // A failed local snapshot is retried on the next interval tick.
       } finally {
         autoBackupBusyRef.current = false;
         if (changed) window.dispatchEvent(new CustomEvent('cg-backup-updated'));

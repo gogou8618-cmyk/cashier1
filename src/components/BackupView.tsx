@@ -27,7 +27,6 @@ interface Props {
 }
 
 const BACKUP_PREFS_KEY = 'cg_backup_prefs_v1';
-const LAST_CLOUD_AUTO_RUN_KEY = 'cg_backup_last_auto_v1';
 const LAST_LOCAL_META_KEY = 'cg_backup_last_local_v1';
 
 export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate }) => {
@@ -52,7 +51,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   }, []);
 
   const [localAuto, setLocalAuto] = useState(savedPrefs.localAuto ?? true);
-  const [cloudAuto, setCloudAuto] = useState(savedPrefs.cloudAuto ?? true);
+  const [cloudAuto] = useState(savedPrefs.cloudAuto ?? true);
   const [schedule, setSchedule] = useState(savedPrefs.schedule ?? '0');
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [busy, setBusy] = useState(false);
@@ -61,7 +60,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     savedLocalMeta.time || tr(english, 'لم يتم إنشاء نسخة يدوية بعد', 'No manual snapshot yet')
   );
   const [lastBackupSize, setLastBackupSize] = useState<string>(savedLocalMeta.size || '—');
-  const [lastUploadTime, setLastUploadTime] = useState<string>(tr(english, 'لم يُسجل رفع سحابي بعد', 'No cloud upload yet'));
+  const [lastUploadTime] = useState<string>(tr(english, 'يتم الرفع من برنامج Windows', 'Managed from Windows desktop'));
   const [showMegaModal, setShowMegaModal] = useState(false);
   const [restoreConfirm, setRestoreConfirm] = useState<{
     mode: 'local' | 'cloud';
@@ -72,8 +71,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   const [statusMsg, setStatusMsg] = useState<string>(
     tr(
       english,
-      'النسخ الاحتياطي جاهز لتصدير بيانات الفروع والعمليات والرفع السحابي المشفر والاستعادة الفعلية.',
-      'Backup tools are ready to export full snapshots, upload encrypted cloud backups, and perform real restores.'
+      'يمكنك إنشاء نسخة محلية واستعادتها هنا؛ النسخ السحابي عبر MEGA من برنامج Windows.',
+      'Create and restore local snapshots here; MEGA cloud backups are managed by the Windows desktop app.'
     )
   );
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
@@ -97,9 +96,6 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     try {
       const ov = await client.backupOverview();
       setLatestCloud(ov.latestCloud || null);
-      if (ov.latestCloud?.createdAt) {
-        setLastUploadTime(formatDateTime12(ov.latestCloud.createdAt, english));
-      }
       if (Array.isArray(ov.activities)) {
         setActivities(
           ov.activities.map((a) => ({
@@ -187,38 +183,13 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     [client, english, loadOverview, pushActivity, session.companyCode]
   );
 
-  const uploadCloudBackup = useCallback(
-    async (isScheduled = false) => {
-      setBusy(true);
-      try {
-        const res = await client.backupUploadCloud({ branchCode: 'ALL' });
-        const stamp = formatDateTime12(res.createdAt || new Date().toISOString(), english);
-        setLastUploadTime(stamp);
-        await loadOverview();
-        setStatusMsg(
-          tr(
-            english,
-            `تم رفع النسخة المشفرة (${res.eventsCount} عملية · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${'D1'}).`,
-            `Encrypted cloud backup uploaded (${res.eventsCount} events · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${'D1'}).`
-          )
-        );
-        if (isScheduled) {
-          try {
-            localStorage.setItem(LAST_CLOUD_AUTO_RUN_KEY, String(Date.now()));
-          } catch {
-            // ignore
-          }
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : tr(english, 'فشل الرفع السحابي', 'Cloud upload failed');
-        pushActivity(tr(english, 'رفع سحابي مشفر', 'Encrypted cloud upload'), tr(english, 'فشل', 'Failed'), msg);
-        setStatusMsg(msg);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [client, english, loadOverview, pushActivity]
-  );
+  const uploadCloudBackup = useCallback(async () => {
+    setStatusMsg(tr(
+      english,
+      'النسخ السحابي يتم عبر MEGA من برنامج Windows. لن يتم إنشاء نسخ احتياطية جديدة داخل D1.',
+      'Cloud backups are handled by MEGA in the Windows desktop app. New D1 backup snapshots are disabled.'
+    ));
+  }, [english]);
 
   // Listen to global app-level auto-backup completion events
   useEffect(() => {
@@ -345,10 +316,10 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         <div className="rounded-2xl p-4 border glass-card">
           <div className="flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
             <Cloud className="w-4 h-4" style={{ color: 'var(--gold)' }} />
-            <span>{tr(english, 'التخزين السحابي', 'Cloud Backup')}</span>
+            <span>{tr(english, 'النسخ السحابي', 'Cloud Backup')}</span>
           </div>
           <div className="mt-2 text-base font-extrabold" style={{ color: 'var(--gold)' }}>
-            {tr(english, 'لقطات سحابية عبر Worker D1', 'Worker D1 snapshots')}
+            {tr(english, 'MEGA عبر برنامج Windows', 'MEGA via Windows app')}
           </div>
         </div>
 
@@ -368,7 +339,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         <div className="rounded-2xl p-4 border glass-card">
           <div className="flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
             <RefreshCw className="w-4 h-4" style={{ color: 'var(--gold)' }} />
-            <span>{tr(english, 'آخر رفع سحابي', 'Last Cloud Upload')}</span>
+            <span>{tr(english, 'حالة النسخ عبر MEGA', 'MEGA Backup Status')}</span>
           </div>
           <div className="mt-2 text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
             {lastUploadTime}
@@ -393,11 +364,11 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             </div>
           </label>
           <label className="flex items-start gap-2.5 text-xs cursor-pointer">
-            <input type="checkbox" checked={cloudAuto} onChange={(e) => setCloudAuto(e.target.checked)} className="mt-0.5 accent-amber-400" />
+            <input type="checkbox" checked={cloudAuto} disabled className="mt-0.5 accent-amber-400" />
             <div>
-              <div className="font-bold">{tr(english, 'رفع سحابي تلقائي مشفر', 'Auto encrypted cloud upload')}</div>
+              <div className="font-bold">{tr(english, 'نسخ MEGA السحابي', 'MEGA cloud backups')}</div>
               <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {tr(english, 'مزامنة النسخة تلقائيًا عند توفر الاتصال', 'Upload automatically when online')}
+                {tr(english, 'يتم من برنامج Windows فقط؛ لا تُحفظ نسخ جديدة في D1', 'Managed by Windows only; no new D1 snapshots')}
               </div>
             </div>
           </label>
@@ -417,13 +388,13 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           </button>
         </div>
 
-        {/* Worker D1 snapshots; full Windows database backups use MEGA in the desktop app. */}
+        {/* New cloud backups use the existing MEGA account from the Windows desktop app. */}
         <div className="rounded-2xl p-5 border glass-card space-y-3">
           <h3 className="text-sm font-extrabold" style={{ color: 'var(--cyan)' }}>
-            {tr(english, 'النسخ السحابي المشفر (Worker D1)', 'Encrypted Worker Snapshot')}
+            {tr(english, 'النسخ السحابي المشفر (MEGA)', 'Encrypted MEGA Backup')}
           </h3>
           <div className="p-3.5 rounded-xl glass-inset space-y-1.5 text-xs">
-            <div>{tr(english, 'مسار اللقطات:', 'Snapshot storage:')} <strong>Cloudflare D1</strong></div>
+            <div>{tr(english, 'مسار النسخ:', 'Backup storage:')} <strong>MEGA</strong></div>
             <div>{tr(english, 'الشركة:', 'Company:')} <strong className="font-mono">{session.companyCode}</strong></div>
             <div>{tr(english, 'التشفير والاحتفاظ:', 'Encryption & Retention:')} <strong>AES-256-GCM · {tr(english, 'آخر نسختين', 'Latest 2')}</strong></div>
           </div>
@@ -434,17 +405,17 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             style={{ color: 'var(--cyan)' }}
           >
             <Info className="w-4 h-4" />
-            <span>{tr(english, 'تفاصيل النسخ السحابي وMEGA على Windows', 'View D1 snapshots and Windows MEGA backup')}</span>
+            <span>{tr(english, 'تفاصيل النسخ عبر MEGA على Windows', 'MEGA backup details on Windows')}</span>
           </button>
           <button
             type="button"
             disabled={busy || !online}
-            onClick={() => uploadCloudBackup(false)}
+            onClick={() => uploadCloudBackup()}
             className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
             style={{ color: 'var(--gold)' }}
           >
             <UploadCloud className="w-4 h-4" />
-            <span>{tr(english, 'رفع نسخة سحابية مشفرة الآن', 'Upload encrypted cloud backup now')}</span>
+            <span>{tr(english, 'الرفع متاح من برنامج Windows', 'Upload from Windows desktop')}</span>
           </button>
         </div>
 
@@ -487,12 +458,12 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
 
           <button
             type="button"
-            disabled={busy || !latestCloud}
+            disabled={true}
             onClick={() => setRestoreConfirm({ mode: 'cloud' })}
             className="w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-glass disabled:opacity-50"
           >
             <FolderOpen className="w-4 h-4" style={{ color: 'var(--gold)' }} />
-            <span>{tr(english, 'استعادة أحدث نسخة سحابية', 'Restore latest cloud backup')}</span>
+            <span>{tr(english, 'استعادة MEGA من برنامج Windows', 'Restore MEGA backup from Windows app')}</span>
           </button>
 
           <div className="p-3 rounded-xl glass-inset text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
@@ -558,8 +529,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <div className="text-xs leading-relaxed whitespace-pre-line p-3.5 rounded-2xl glass-inset">
               {tr(
                 english,
-                '• لقطات Worker تُشفّر بـ AES-256-GCM وتُحفظ في D1 مع الاحتفاظ بآخر نسختين.\n• النسخة الكاملة لقاعدة Windows تُشفّر على الجهاز وتُرفع إلى مجلد MEGA الموجود مسبقًا.\n• إعداد MEGA على Windows: CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
-                '• Worker snapshots are encrypted with AES-256-GCM and stored in D1, retaining the latest two snapshots.\n• The full Windows database archive is encrypted on the PC and uploaded to the existing MEGA folder.\n• Configure Windows MEGA with CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD and CASHIERGOLD_BACKUP_KEY (Base64 32-byte key). Keep any old decryption key only during an intentional key rotation; never place secrets in the app or repository.',
+                '• النسخ السحابي الجديد يتم عبر مجلد MEGA الموجود مسبقًا فقط.\n• يتم تشفير قاعدة البيانات على جهاز Windows قبل الرفع.\n• لقطات D1 القديمة لم تُحذف، لكن إنشاء نسخ D1 جديدة متوقف.',
+                '• New cloud backups use only the existing MEGA folder.\n• The Windows database is encrypted locally before upload.\n• Historical D1 snapshots are retained, but creating new D1 backups is disabled.',
               )}
             </div>
             <div className="flex justify-end">

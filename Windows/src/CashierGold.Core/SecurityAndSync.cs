@@ -49,7 +49,7 @@ public sealed class SyncSettings
     public string CompanyCode { get; set; } = "MAIN";
     public string SyncKey { get; set; } = "";
     public string DeviceId { get; set; } = "";
-    public string BranchCode { get; set; } = "MAIN";
+    public string BranchCode { get; set; } = "";
     public int LastServerEventId { get; set; }
     /// يُفعَّل يدويًا فقط: أكتر من كاشير على نفس الفرع بيشاركوا نفس أرصدة المخزون عبر المزامنة (شفت كل جهاز مستقل).
     public bool EnableMultiCashier { get; set; } = false;

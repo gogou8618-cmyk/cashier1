@@ -190,26 +190,30 @@ public partial class App : Application
 
         if (branch == null)
         {
-            branch = new Branch
-            {
-                Code = isBranch002 ? "BR-002" : "MAIN",
-                Name = isBranch002 ? "الفرع التجريبي" : "الفرع الرئيسي",
-                IsActive = true
-            };
-            db.Branches.Add(branch);
-            db.SaveChanges();
+            bool hasUnassignedBusinessData = db.Products.Any() || db.Sales.Any() || db.Purchases.Any()
+                || db.Customers.Any() || db.Suppliers.Any() || db.Expenses.Any()
+                || db.StockMovements.Any() || db.StockTransfers.Any() || db.SyncQueue.Any()
+                || db.Shifts.Any() || db.StockBalances.Any() || db.Warehouses.Any() || db.Devices.Any();
+            if (hasUnassignedBusinessData)
+                throw new InvalidOperationException("توجد بيانات تشغيلية في قاعدة البيانات لكن لا يوجد فرع مرتبط بها. تم إيقاف التشغيل لحماية البيانات؛ لا تنشئ فرعًا جديدًا قبل مراجعة ربط البيانات الحالية.");
         }
 
-        if (!db.Warehouses.Any(w => w.BranchId == branch.Id))
+        // A fresh shop installation starts without a branch. The gold System Admin
+        // creates its first real branch through the protected Branches page.
+        // Existing databases keep their current branch and warehouse unchanged.
+        if (branch != null)
         {
-            db.Warehouses.Add(new Warehouse { BranchId = branch.Id, Name = "مخزن " + branch.Name, IsActive = true });
-            db.SaveChanges();
-        }
-        else
-        {
-            foreach (var warehouse in db.Warehouses.Where(w => w.BranchId == branch.Id && w.Name == "مخزن الفرع الرئيسي"))
-                warehouse.Name = "مخزن " + branch.Name;
-            db.SaveChanges();
+            if (!db.Warehouses.Any(w => w.BranchId == branch.Id))
+            {
+                db.Warehouses.Add(new Warehouse { BranchId = branch.Id, Name = "مخزن " + branch.Name, IsActive = true });
+                db.SaveChanges();
+            }
+            else
+            {
+                foreach (var warehouse in db.Warehouses.Where(w => w.BranchId == branch.Id && w.Name == "مخزن الفرع الرئيسي"))
+                    warehouse.Name = "مخزن " + branch.Name;
+                db.SaveChanges();
+            }
         }
 
         if (!db.Categories.Any()) { db.Categories.Add(new Category { Name = "عام", IsActive = true }); db.SaveChanges(); }
@@ -228,23 +232,25 @@ public partial class App : Application
 
         var settings = AppSettingsStore.Load();
         if (string.IsNullOrWhiteSpace(settings.CompanyCode)) settings.CompanyCode = company.Code;
-        // The BR002 profile must never inherit SyncSettings' default MAIN branch code.
-        if (isBranch002) settings.BranchCode = branch.Code;
-        else if (string.IsNullOrWhiteSpace(settings.BranchCode) || !db.Branches.Any(b => b.Code == settings.BranchCode))
-            settings.BranchCode = branch.Code;
+        // Keep existing branch bindings intact. A brand-new installation has no
+        // branch code until the gold administrator creates and registers its first branch.
+        if (branch != null) settings.BranchCode = branch.Code;
         if (string.IsNullOrWhiteSpace(settings.DeviceId)) settings.DeviceId = Environment.MachineName + "-" + Guid.NewGuid().ToString("N")[..8];
         AppSettingsStore.Save(settings);
 
-        var device = db.Devices.FirstOrDefault(d => d.DeviceId == settings.DeviceId);
-        if (device == null)
+        if (branch != null)
         {
-            db.Devices.Add(new DeviceInfo { DeviceId = settings.DeviceId, DeviceName = Environment.MachineName, BranchId = branch.Id, RegisteredAt = DateTime.Now, IsActive = true });
-            db.SaveChanges();
-        }
-        else if (device.BranchId != branch.Id)
-        {
-            // Do not silently reassign a device registered to a different branch.
-            throw new InvalidOperationException("معرّف الجهاز مسجل لفرع آخر. تم إيقاف التشغيل لحماية هوية الفرع.");
+            var device = db.Devices.FirstOrDefault(d => d.DeviceId == settings.DeviceId);
+            if (device == null)
+            {
+                db.Devices.Add(new DeviceInfo { DeviceId = settings.DeviceId, DeviceName = Environment.MachineName, BranchId = branch.Id, RegisteredAt = DateTime.Now, IsActive = true });
+                db.SaveChanges();
+            }
+            else if (device.BranchId != branch.Id)
+            {
+                // Do not silently reassign a device registered to a different branch.
+                throw new InvalidOperationException("معرّف الجهاز مسجل لفرع آخر. تم إيقاف التشغيل لحماية هوية الفرع.");
+            }
         }
 
         // حساب المالك "gold" يُنشأ مرة واحدة فقط إذا لم يكن موجودًا بالمرة. بعد ذلك لا تُفرض كلمة سره
@@ -265,7 +271,7 @@ public partial class App : Application
             db.Users.Add(new AppUser
             {
                 UserName = "gold", PasswordHash = AdminPasswordHash,
-                DisplayName = "مدير النظام", Role = "Admin", BranchId = branch.Id, IsActive = true
+                DisplayName = "مدير النظام", Role = "Admin", BranchId = branch?.Id, IsActive = true
             });
             db.SaveChanges();
         }
@@ -273,7 +279,7 @@ public partial class App : Application
         {
             var changed = false;
             if (!string.Equals(admin.Role, "Admin", StringComparison.OrdinalIgnoreCase)) { admin.Role = "Admin"; changed = true; }
-            if (admin.BranchId != branch.Id) { admin.BranchId = branch.Id; changed = true; }
+            if (branch != null && admin.BranchId != branch.Id) { admin.BranchId = branch.Id; changed = true; }
             // ترقية لمرة واحدة فقط: لو الحساب لا يزال على كلمة السر الافتراضية القديمة للمصنع،
             // يُستبدل بالبصمة الجديدة تلقائيًا. أي حساب غُيِّرت كلمة سره يدويًا لا يُلمَس أبدًا.
             if (PasswordSecurity.Verify("0141784783", admin.PasswordHash)) { admin.PasswordHash = AdminPasswordHash; changed = true; }

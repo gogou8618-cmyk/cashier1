@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Globalization;
@@ -179,7 +180,7 @@ public partial class BackupPage : Page
         }
     }
 
-    private void Restore_Click(object sender, RoutedEventArgs e)
+    private async void Restore_Click(object sender, RoutedEventArgs e)
     {
         try
         {
@@ -187,7 +188,7 @@ public partial class BackupPage : Page
             var dlg = new OpenFileDialog { Title = LanguageManager.IsArabic ? "اختيار نسخة احتياطية" : "Select backup", Filter = "Cashier Gold backup (*.zip)|*.zip|All files (*.*)|*.*", InitialDirectory = Directory.Exists(backupDir) ? backupDir : dataDir };
             if (dlg.ShowDialog() != true) return;
             if (LanguageManager.Box(LanguageManager.T("سيتم استبدال بيانات البرنامج الحالية. هل تريد المتابعة؟"), "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            RestoreArchive(dlg.FileName);
+            if (RestoreArchive(dlg.FileName)) await RepublishRestoredDataAsync("استعادة نسخة محلية");
         }
         catch (Exception ex) { LanguageManager.Box((LanguageManager.IsArabic ? "تعذر استعادة النسخة: " : "Restore failed: ") + ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
@@ -201,7 +202,11 @@ public partial class BackupPage : Page
             RestoreCloudButton.IsEnabled = false;
             CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تنزيل النسخة السحابية من MEGA وفك تشفيرها..." : "Downloading and decrypting the MEGA backup...";
             var file = await MegaBackupUploader.DownloadLatestAsync();
-            if (RestoreArchive(file)) LogActivity("استعادة من MEGA", "نجاح", "تم تنزيل النسخة والتحقق منها واستعادتها");
+            if (RestoreArchive(file))
+            {
+                LogActivity("استعادة من MEGA", "نجاح", "تم تنزيل النسخة والتحقق منها واستعادتها محليًا");
+                await RepublishRestoredDataAsync("استعادة من MEGA");
+            }
             else LogActivity("استعادة من MEGA", "ملغاة", "لم يتم استبدال البيانات");
             LoadActivity();
         }
@@ -214,12 +219,38 @@ public partial class BackupPage : Page
         finally { RestoreCloudButton.IsEnabled = true; RefreshStatus(); }
     }
 
+    private async Task RepublishRestoredDataAsync(string source)
+    {
+        try
+        {
+            CloudStatusText.Text = LanguageManager.IsArabic
+                ? "تمت الاستعادة محليًا. جارٍ إعادة إرسال البيانات إلى الخادم لتظهر على الموبايل..."
+                : "Local restore completed. Re-publishing restored data to the server for mobile...";
+            var result = await new RestoreSyncService().RepublishAfterRestoreAsync();
+            LogActivity("إعادة مزامنة بعد " + source, result.ok ? "نجاح" : "تحذير", result.message);
+            LanguageManager.Box(result.message, "Cashier Gold", MessageBoxButton.OK,
+                result.ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (Exception ex)
+        {
+            var message = "تمت الاستعادة محليًا، لكن تعذرت إعادة المزامنة تلقائيًا: " + ex.Message
+                + "\nيمكن إعادة المحاولة من زر المزامنة بعد التأكد من اتصال الخادم.";
+            LogActivity("إعادة مزامنة بعد " + source, "فشل", ex.Message);
+            LanguageManager.Box(message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { RefreshStatus(); LoadActivity(); }
+    }
+
     private bool RestoreArchive(string backupFile)
     {
         string? tempDb = null;
         string? safetyDb = null;
         string? settingsTemp = null;
         string? settingsPath = null;
+        string? settingsSafety = null;
+        bool settingsExistedBeforeRestore = false;
+        bool databaseExistedBeforeRestore = File.Exists(DbPath);
+        bool databaseReplaced = false;
         bool safetyDbValidated = false;
         try
         {
@@ -310,6 +341,17 @@ public partial class BackupPage : Page
                 }
             }
 
+            // Preserve the current settings file as a second recovery point before changing either resource.
+            if (settingsPath is not null)
+            {
+                settingsExistedBeforeRestore = File.Exists(settingsPath);
+                if (settingsExistedBeforeRestore)
+                {
+                    settingsSafety = settingsPath + ".pre-restore." + restoreToken + ".bak";
+                    File.Copy(settingsPath, settingsSafety, false);
+                }
+            }
+
             // Preserve current data through SQLite's backup API. Pooling must be disabled:
             // Microsoft.Data.Sqlite can otherwise keep the destination DB handle alive after
             // Dispose, making CreateEntryFromFile fail with a Windows sharing violation.
@@ -362,24 +404,60 @@ public partial class BackupPage : Page
             }
 
             // SQLite backup APIs handle the database consistently rather than replacing a live file.
-            using (var restored = new SqliteConnection(new SqliteConnectionStringBuilder
+            // If the backup API itself fails part-way through, restore the pre-restore safety copy.
+            try
             {
-                DataSource = tempDb,
-                Mode = SqliteOpenMode.ReadOnly,
-                Pooling = false,
-                DefaultTimeout = 30
-            }.ToString()))
-            using (var live = new SqliteConnection(new SqliteConnectionStringBuilder
+                using (var restored = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = tempDb,
+                    Mode = SqliteOpenMode.ReadOnly,
+                    Pooling = false,
+                    DefaultTimeout = 30
+                }.ToString()))
+                using (var live = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = DbPath,
+                    Mode = SqliteOpenMode.ReadWriteCreate,
+                    Pooling = false,
+                    DefaultTimeout = 30
+                }.ToString()))
+                {
+                    restored.Open();
+                    live.Open();
+                    restored.BackupDatabase(live);
+                }
+                databaseReplaced = true;
+            }
+            catch (Exception replaceError)
             {
-                DataSource = DbPath,
-                Mode = SqliteOpenMode.ReadWriteCreate,
-                Pooling = false,
-                DefaultTimeout = 30
-            }.ToString()))
-            {
-                restored.Open();
-                live.Open();
-                restored.BackupDatabase(live);
+                try
+                {
+                    if (databaseExistedBeforeRestore && safetyDbValidated && safetyDb is not null)
+                    {
+                        using var safetySource = new SqliteConnection(new SqliteConnectionStringBuilder
+                        {
+                            DataSource = safetyDb, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 30
+                        }.ToString());
+                        using var liveRollback = new SqliteConnection(new SqliteConnectionStringBuilder
+                        {
+                            DataSource = DbPath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false, DefaultTimeout = 30
+                        }.ToString());
+                        safetySource.Open();
+                        liveRollback.Open();
+                        safetySource.BackupDatabase(liveRollback);
+                    }
+                    else if (!databaseExistedBeforeRestore)
+                    {
+                        foreach (var path in new[] { DbPath, DbPath + "-wal", DbPath + "-shm" })
+                            try { if (File.Exists(path)) File.Delete(path); } catch { }
+                    }
+                }
+                catch (Exception rollbackError)
+                {
+                    throw new AggregateException("Database restore failed and rollback also failed. The pre-restore safety database was retained.",
+                        replaceError, rollbackError);
+                }
+                throw new InvalidOperationException("Database restore failed; the original database was restored from the safety copy.", replaceError);
             }
 
             // Verify the live database before applying settings or optional files.
@@ -407,11 +485,114 @@ public partial class BackupPage : Page
 
             if (settingsTemp is not null && settingsPath is not null)
             {
-                File.Move(settingsTemp, settingsPath, true);
-                settingsTemp = null;
+                try
+                {
+                    File.Move(settingsTemp, settingsPath, true);
+                    settingsTemp = null;
+                }
+                catch (Exception settingsError)
+                {
+                    // The database was already replaced. Roll both resources back together
+                    // so a settings-file failure cannot leave mismatched company/device state.
+                    Exception? databaseRollbackError = null;
+                    Exception? settingsRollbackError = null;
+                    try
+                    {
+                        if (databaseReplaced && safetyDbValidated && safetyDb is not null)
+                        {
+                            using var safetySource = new SqliteConnection(new SqliteConnectionStringBuilder
+                            {
+                                DataSource = safetyDb, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 30
+                            }.ToString());
+                            using var liveRollback = new SqliteConnection(new SqliteConnectionStringBuilder
+                            {
+                                DataSource = DbPath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 30
+                            }.ToString());
+                            safetySource.Open();
+                            liveRollback.Open();
+                            safetySource.BackupDatabase(liveRollback);
+                        }
+                    }
+                    catch (Exception ex) { databaseRollbackError = ex; }
+                    try
+                    {
+                        if (settingsExistedBeforeRestore && settingsSafety is not null && File.Exists(settingsSafety))
+                            File.Copy(settingsSafety, settingsPath, true);
+                        else if (!settingsExistedBeforeRestore && File.Exists(settingsPath))
+                            File.Delete(settingsPath);
+                    }
+                    catch (Exception ex) { settingsRollbackError = ex; }
+
+                    if (databaseRollbackError is not null || settingsRollbackError is not null)
+                    {
+                        var rollbackErrors = new List<Exception> { settingsError };
+                        if (databaseRollbackError is not null) rollbackErrors.Add(databaseRollbackError);
+                        if (settingsRollbackError is not null) rollbackErrors.Add(settingsRollbackError);
+                        throw new AggregateException("Restore settings failed and one or more rollback operations also failed. Recovery files were retained.", rollbackErrors);
+                    }
+                    throw new InvalidOperationException("Restore settings failed. The original database and settings were rolled back.", settingsError);
+                }
             }
-            try { BackupExtras.RestoreFrom(archive, dataDir); } catch { /* optional files must not interrupt database recovery */ }
+            int restoredExtraFiles;
+            try
+            {
+                restoredExtraFiles = BackupExtras.RestoreFrom(archive, dataDir);
+            }
+            catch (Exception extrasError)
+            {
+                // Extra files, database, and settings form one restore operation.
+                // If any extra file cannot be restored, roll the database and settings back too.
+                Exception? databaseRollbackError = null;
+                Exception? settingsRollbackError = null;
+                try
+                {
+                    if (databaseReplaced && databaseExistedBeforeRestore && safetyDbValidated && safetyDb is not null)
+                    {
+                        using var safetySource = new SqliteConnection(new SqliteConnectionStringBuilder
+                        {
+                            DataSource = safetyDb, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 30
+                        }.ToString());
+                        using var liveRollback = new SqliteConnection(new SqliteConnectionStringBuilder
+                        {
+                            DataSource = DbPath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 30
+                        }.ToString());
+                        safetySource.Open();
+                        liveRollback.Open();
+                        safetySource.BackupDatabase(liveRollback);
+                    }
+                    else if (!databaseExistedBeforeRestore)
+                    {
+                        foreach (var path in new[] { DbPath, DbPath + "-wal", DbPath + "-shm" })
+                            try { if (File.Exists(path)) File.Delete(path); } catch { }
+                    }
+                }
+                catch (Exception ex) { databaseRollbackError = ex; }
+
+                try
+                {
+                    if (settingsPath is not null)
+                    {
+                        if (settingsExistedBeforeRestore && settingsSafety is not null && File.Exists(settingsSafety))
+                            File.Copy(settingsSafety, settingsPath, true);
+                        else if (!settingsExistedBeforeRestore && File.Exists(settingsPath))
+                            File.Delete(settingsPath);
+                    }
+                }
+                catch (Exception ex) { settingsRollbackError = ex; }
+
+                if (databaseRollbackError is not null || settingsRollbackError is not null)
+                {
+                    var rollbackErrors = new List<Exception> { extrasError };
+                    if (databaseRollbackError is not null) rollbackErrors.Add(databaseRollbackError);
+                    if (settingsRollbackError is not null) rollbackErrors.Add(settingsRollbackError);
+                    throw new AggregateException("Extra-file restore failed and one or more database/settings rollback operations also failed. Recovery files were retained.", rollbackErrors);
+                }
+                throw new InvalidOperationException("Extra-file restore failed. The original database and settings were rolled back.", extrasError);
+            }
+
+            RestoreSyncService.MarkPending();
             LanguageManager.Box((ar ? "تم استرجاع النسخة والتحقق منها ✓\n" : "Backup restored and verified ✓\n") + Describe(afterCounts)
+                + (ar ? $"\nالملفات الإضافية المستعادة: {restoredExtraFiles}" : $"\nAdditional files restored: {restoredExtraFiles}")
                 + "\n\n" + (ar ? "أغلق البرنامج وافتحه مرة أخرى لإعادة تحميل البيانات." : "Close and reopen the program to reload the data."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
             RefreshStatus();
             return true;
@@ -444,13 +625,12 @@ public partial class BackupPage : Page
             RequireAuthorization();
             // Always snapshot the live database immediately before a manual upload.
             // This avoids uploading a stale CashierGold_Current.zip left by an earlier run.
-            if (!AutomaticLocalBackup.TryCreateForManualUpload())
+            var freshArchive = AutomaticLocalBackup.TryCreateForManualUpload();
+            if (string.IsNullOrWhiteSpace(freshArchive) || !File.Exists(freshArchive))
                 throw new InvalidOperationException(LanguageManager.IsArabic ? "تعذر إنشاء نسخة حديثة للرفع." : "Could not create a fresh backup for upload.");
-            var current = Path.Combine(backupDir, "CashierGold_Current.zip");
-            if (!File.Exists(current)) throw new FileNotFoundException("Fresh backup archive was not created.", current);
             UploadCloudButton.IsEnabled = false;
             CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تشفير النسخة ورفعها إلى MEGA..." : "Encrypting and uploading to MEGA...";
-            await MegaBackupUploader.UploadNowAsync(current);
+            await MegaBackupUploader.UploadNowAsync(freshArchive);
             File.WriteAllText(CloudUploadStampPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             CloudStatusText.Text = LanguageManager.IsArabic ? "MEGA: تم الرفع بنجاح" : "MEGA: upload succeeded";
             LogActivity("رفع مشفر إلى MEGA", "نجاح", "تم الرفع؛ النسخة المحلية محفوظة");

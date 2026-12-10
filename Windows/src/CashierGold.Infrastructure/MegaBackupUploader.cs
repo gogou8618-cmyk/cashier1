@@ -165,6 +165,7 @@ internal static class MegaBackupUploader
             var node = nodes
                 .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenByDescending(n => n.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
 
             // Backward compatibility: only the original MAIN company may fall back to
@@ -177,6 +178,7 @@ internal static class MegaBackupUploader
                 node = nodes
                     .Where(n => n.Type == NodeType.File && n.Name.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
+                    .ThenByDescending(n => n.Id, StringComparer.Ordinal)
                     .FirstOrDefault();
             }
             if (node is null) throw new InvalidOperationException("No MEGA backup was found for this company, profile, and branch.");
@@ -249,7 +251,8 @@ internal static class MegaBackupUploader
 
             await client.LoginAsync(email, password);
             var folder = await GetExistingFolderAsync(client);
-            var fileName = prefix + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + ".cgba";
+            // Fixed-width UTC ticks plus a random suffix keep names unique and sortable within the same second.
+            var fileName = MegaBackupRetentionPolicy.BuildFileName(prefix, DateTime.UtcNow, Guid.NewGuid().ToString("N").Substring(0, 8));
 
             INode uploaded;
             using (var ms = new MemoryStream(encrypted))
@@ -289,11 +292,16 @@ internal static class MegaBackupUploader
     {
         try
         {
-            var copies = (await client.GetNodesAsync(folder))
-                .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            // Keep the newest KeepVerifiedCopies files (the one we just uploaded and verified is always the newest by name).
+            var files = (await client.GetNodesAsync(folder))
+                .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase));
+            // Never prune unless the exact just-uploaded node is visible after verification.
+            var copies = MegaBackupRetentionPolicy.OrderForRetention(files, justUploadedId, n => n.Id, n => n.Name);
+            if (copies.Count == 0)
+            {
+                Log("MEGA retention skipped: the verified uploaded node was not present in the folder listing.");
+                return;
+            }
+            // Pin the verified upload as the first retained item; never rely on timestamp ties.
             foreach (var old in copies.Skip(KeepVerifiedCopies))
             {
                 try { await client.DeleteAsync(old); }
@@ -346,10 +354,40 @@ internal static class MegaBackupUploader
 
     private static string NormalizeBranch(string? branchCode)
     {
-        var branch = string.IsNullOrWhiteSpace(branchCode) ? "MAIN" : branchCode.Trim().ToUpperInvariant();
-        if (branch.Length > 32 || branch.Any(c => !char.IsLetterOrDigit(c) && c != '_' && c != '-'))
-            throw new InvalidOperationException("The configured branch code is invalid.");
-        return branch;
+        // MEGA object names are not server branch identifiers. Convert human-entered
+        // whitespace/punctuation to a stable filename-safe scope without changing
+        // the actual CompanyCode/BranchCode stored in settings or sent to the server.
+        var raw = string.IsNullOrWhiteSpace(branchCode) ? "MAIN" : branchCode.Trim();
+        raw = raw.Normalize(NormalizationForm.FormKC).ToUpperInvariant();
+
+        var builder = new StringBuilder(raw.Length);
+        bool separator = false;
+        foreach (var c in raw)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                builder.Append(c);
+                separator = false;
+            }
+            else if (c == '_' || c == '-' || char.IsWhiteSpace(c) || char.IsPunctuation(c) || char.IsSymbol(c))
+            {
+                if (!separator && builder.Length > 0) builder.Append('_');
+                separator = true;
+            }
+            // Control and formatting characters are ignored in the MEGA filename scope.
+        }
+
+        var normalized = builder.ToString().Trim('_', '-');
+        if (normalized.Length == 0)
+            throw new InvalidOperationException("The company/branch code contains no usable letters or digits for the MEGA backup name.");
+
+        if (normalized.Length > 32)
+        {
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))[..8];
+            normalized = normalized[..23].TrimEnd('_', '-') + "_" + hash;
+        }
+
+        return normalized;
     }
 
     private static byte[] GetKey()

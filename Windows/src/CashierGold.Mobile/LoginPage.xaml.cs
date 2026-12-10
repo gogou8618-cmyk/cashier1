@@ -9,7 +9,12 @@ public partial class LoginPage : ContentPage
     {
         StatusLabel.Text = "جاري الاتصال...";
         App.ServerUrl = ServerEntry.Text?.Trim() ?? "";
-        App.BranchCode = BranchEntry.Text?.Trim() ?? "MAIN";
+        App.BranchCode = BranchEntry.Text?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(App.BranchCode))
+        {
+            StatusLabel.Text = "أدخل كود الفرع بعد إنشائه من حساب الأدمن أولاً.";
+            return;
+        }
         try
         {
             var result = await _api.LoginAsync(UserEntry.Text?.Trim() ?? "", PasswordEntry.Text ?? "", App.BranchCode);

@@ -161,7 +161,13 @@ export const DesktopReportsPanel: React.FC<{
       const st = await client.status();
       const real = filterRealBranches(st.branches);
       setBranches(real);
-      const branch = selectedBranch || real[0]?.code || 'MAIN';
+      const branch = selectedBranch || real[0]?.code || '';
+      if (!branch) {
+        setAllOps([]);
+        setProductOps([]);
+        recomputeSales([], fromDate, toDate);
+        return;
+      }
       const [opsRes, prodRes] = await Promise.all([
         fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 1500 }),
         fetchMobileOperationsCompat(client, real, branch, 'Product', { limit: 1000 }),
@@ -196,7 +202,8 @@ export const DesktopReportsPanel: React.FC<{
       return;
     }
     setMsg(null);
-    const branch = selectedBranch || branches[0]?.code || 'MAIN';
+    const branch = selectedBranch || branches[0]?.code || '';
+    if (!branch) { setMsg(tr(english, 'لا يوجد فرع بعد. أضف الفرع الأول من حساب الأدمن.', 'No branch exists yet. The gold Admin must create the first branch.')); return; }
     const branchName = branches.find((b) => b.code === branch)?.name || branch;
     const whName = tr(english, `مخزن ${branchName}`, `${branchName} Warehouse`);
 
@@ -1341,7 +1348,7 @@ export const DesktopUsersPanel: React.FC<{
                 displayName: '',
                 password: '',
                 role: 'Cashier',
-                branchCode: branches[0]?.code || 'MAIN',
+                branchCode: branches[0]?.code || '',
               })
             }
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
@@ -1394,7 +1401,7 @@ export const DesktopUsersPanel: React.FC<{
                             displayName: u.display_name || u.username,
                             password: '',
                             role: u.role || 'Cashier',
-                            branchCode: u.branch_code || branches[0]?.code || 'MAIN',
+                            branchCode: u.branch_code || branches[0]?.code || '',
                           })
                         }
                         className="p-1.5 rounded-lg hover:bg-amber-500/20 cursor-pointer"
@@ -1588,7 +1595,7 @@ export const DesktopSettingsPanel: React.FC<{
   const [serverUrl, setServerUrl] = useState(session.serverUrl || window.location.origin);
   const [companyCode, setCompanyCode] = useState(session.companyCode || 'MAIN');
   const [syncKey, setSyncKey] = useState('');
-  const [branchCode, setBranchCode] = useState(session.branchCode || 'MAIN');
+  const [branchCode, setBranchCode] = useState(session.branchCode || '');
   const [deviceId] = useState(() => `DESKTOP-${(session.username || 'CG').toUpperCase()}-WEB`);
   const [multiCashier, setMultiCashier] = useState(true);
   const [statusText, setStatusText] = useState('');

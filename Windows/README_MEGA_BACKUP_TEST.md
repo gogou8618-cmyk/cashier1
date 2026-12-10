@@ -1,24 +1,33 @@
-# Cashier Gold FIX48 — MEGA backup test (patched)
+# Cashier Gold — MEGA backup safety test
 
-## Safe test launch
+## Existing account and folder
 
-1. Run `BUILD-FIX48-MEGA-TEST.bat` and wait for `publish\FIX48_MEGA_TEST\CashierGold.App.exe` to be created.
-2. For the existing isolated branch test, run `RUN-MEGA-TEST-BRANCH-002.bat` (or `RUN-BRANCH-002.bat`). It uses `%LOCALAPPDATA%\CashierGold-BR002` and uploads files with the `CashierGold_BR002_` prefix.
-3. To test a separate MAIN-like profile without touching production MAIN, run `RUN-MEGA-TEST-MAIN.bat`. It uses `%LOCALAPPDATA%\CashierGold-MAIN_TEST` and the `CashierGold_MAIN_TEST_` prefix.
-4. Do not use `RUN-BRANCH-MAIN.bat` for isolated backup tests: it intentionally targets the existing production data root `%LOCALAPPDATA%\CashierGold`.
-5. The test launchers intentionally refuse to fall back to `publish\win-x64` or another build. This prevents accidentally testing an old executable.
+- Reuse the already configured MEGA account and its existing folder.
+- Existing folder: `CashierGold-Backups` (known folder handle: `bD4XRaYQ`).
+- Do not create a new account or replacement folder.
+- Do not delete older remote copies manually.
+- Keep the existing `CASHIERGOLD_BACKUP_KEY`; older backups may depend on it.
 
-## MEGA configuration
+## Safe test profiles
 
-`CONFIGURE-MEGA-TEST.bat` stores MEGA credentials and the 32-byte AES-256 key in the current Windows user's environment. These settings are shared by the user's processes; the local data root, last-upload status, pending queue, local backups, and remote file prefix are profile-specific. Do not delete or replace the existing encryption key while old backups may still be needed.
+1. Use a disposable Windows profile such as `CASHIERGOLD_PROFILE=BR002` or a dedicated test profile.
+2. Confirm that the application data root is the test profile before creating or restoring backups.
+3. Test upload only after verifying that the existing MEGA folder is found.
+4. Test restore only into the same disposable profile. Never use production MAIN for restore testing.
 
-## What the status means
+## Required regression checks
 
-The Backup page now displays the last verified successful upload timestamp when available, instead of continuing to say "connectivity not tested" after a successful upload. This records the last verified upload; it does not claim that MEGA is reachable at this exact moment. Use **Upload backup to MEGA now** to perform a fresh live test. The uploader downloads the newly uploaded encrypted file and compares SHA-256 before treating it as verified or pruning older cloud backups.
+- A blank snapshot must not replace a data-bearing Current or Previous backup.
+- A corrupt/empty Current archive must not overwrite a data-bearing Previous archive.
+- Manual MEGA upload must create a fresh archive without rotating local backups when LocalAuto is disabled.
+- Two uploads created within one second must receive distinct remote names.
+- Retention must keep the exact newly uploaded and SHA-256-verified MEGA node.
+- A settings-file failure during restore must roll back the database and settings together.
 
-## Safety and verification
+## Security and limitations
 
-- Local databases and backup paths are profile-specific through `CASHIERGOLD_PROFILE`.
-- Cloud files are AES-256-GCM encrypted before upload and separated by profile prefix.
-- Restore must only be tested against a disposable test profile. Never restore into production MAIN as part of this test.
-- The current environment does not have the .NET SDK/MSBuild, so this source patch could not be compiled or tested against a live MEGA account here. Build and live upload verification are still required on the Windows machine.
+- Archives are encrypted locally with AES-256-GCM before upload.
+- The exact uploaded object is downloaded and SHA-256 checked before retention cleanup.
+- The uploader reuses the existing MEGA folder and refuses to create a replacement folder.
+- D1 remains part of Worker login/synchronization. New D1 cloud backup snapshot writes are disabled; historical D1 records are retained and not deleted.
+- A successful CI build does not prove a live MEGA connection. Live upload/download/restore verification must be performed against a disposable profile using the existing account.

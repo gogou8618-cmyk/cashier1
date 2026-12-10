@@ -10,6 +10,24 @@ public readonly record struct BackupCounts(long Products, long Sales, long Purch
 {
     /// <summary>Users always has at least one row (the default admin), so it is not counted as business data.</summary>
     public bool HasBusinessData => Products > 0 || Sales > 0 || Purchases > 0 || Expenses > 0 || Shifts > 0;
+    public long BusinessRowCount => Products + Sales + Purchases + Expenses + Shifts;
+}
+
+public static class BackupRotationPolicy
+{
+    public static bool ShouldRejectNewSnapshot(bool newHasBusinessData, bool currentHasBusinessData, bool previousHasBusinessData) =>
+        !newHasBusinessData && (currentHasBusinessData || previousHasBusinessData);
+
+    public static bool ShouldRotateCurrentToPrevious(
+        bool currentArchiveIsValid, bool currentHasBusinessData, bool previousHasBusinessData,
+        long currentBusinessRows, long previousBusinessRows)
+    {
+        if (!currentArchiveIsValid) return false;
+        if (!currentHasBusinessData && previousHasBusinessData) return false;
+        // Do not replace a richer Previous copy with a smaller Current copy.
+        if (currentHasBusinessData && previousHasBusinessData && previousBusinessRows > currentBusinessRows) return false;
+        return currentHasBusinessData || !previousHasBusinessData;
+    }
 }
 
 public static class BackupContent

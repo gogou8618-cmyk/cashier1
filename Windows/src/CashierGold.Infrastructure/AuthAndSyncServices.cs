@@ -66,6 +66,16 @@ public sealed class SyncService
         try
         {
             var cfg = AppSettingsStore.Load();
+            (bool ok, string message) restoreReplay = (true, "");
+            if (RestoreSyncService.ShouldRetry)
+            {
+                // A restore may have been offline or interrupted. Retry its idempotent
+                // full replay before normal incremental sync on the next sync cycle.
+                restoreReplay = await new RestoreSyncService().RepublishAfterRestoreAsync();
+                if (!restoreReplay.ok)
+                    SyncLog.Add(cfg.BranchCode, "restore-replay", "استعادة البيانات إلى الخادم", 0, "retry", restoreReplay.message);
+            }
+
             var attempts = Math.Clamp(cfg.RetryCount, 0, 10) + 1;
             (bool ok, string message) r = (false, "");
             for (var i = 1; i <= attempts; i++)
@@ -74,6 +84,13 @@ public sealed class SyncService
                 if (r.ok || r.message != NoConnectionMessage || i == attempts) break;
                 SyncLog.Add(cfg.BranchCode, "info", "-", 0, "retry", $"إعادة المحاولة {i}/{attempts - 1} بعد فشل الاتصال");
                 await Task.Delay(TimeSpan.FromSeconds(2 * i));
+            }
+
+            if (!restoreReplay.ok)
+            {
+                r = (false, r.ok
+                    ? "اكتملت المزامنة العادية، لكن إعادة نشر بيانات النسخة المستعادة ما زالت معلقة: " + restoreReplay.message
+                    : restoreReplay.message + " — " + r.message);
             }
             if (r.ok) { var s2 = AppSettingsStore.Load(); s2.LastSuccessfulSync = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"); AppSettingsStore.Save(s2); }
             else SyncLog.Add(cfg.BranchCode, "error", "-", 0, "fail", r.message);

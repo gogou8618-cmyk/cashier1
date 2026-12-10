@@ -59,9 +59,7 @@ ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", nam
 const k1 = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR2", name: "فرع 2" })).j.key;
 let b1 = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
 ok(b1 && k1, "مفاتيح الفروع");
-ok((await call("POST", "/api/admin/branches", b1, { code: "X1", name: "x" })).s === 403, "الفرع لا يدير الفروع");
-ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "dup" })).s === 409, "منع تكرار الكود");
-
+ 
 // المالك يضيف منتجًا بسعر 100
 let r = await call("POST", "/api/sync/push", "owner-secret", [env2("E1", "MAIN", "Product", "Upsert", { Barcode: "111", Name: "خاتم", SalePrice: 100, IsActive: true })]);
 ok(r.j.acceptedEventIds[0] === "E1", "push المالك");
@@ -446,32 +444,31 @@ ok(mainPullMobPrice.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.
 const ownerBackupAccess = await worker.fetch(new Request("https://x/api/admin/backup", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env);
 ok(ownerBackupAccess.status === 403, "منع صاحب الشركة العادي من عرض وإدارة النسخ الاحتياطية");
 
-// Real encrypted cloud backup (keeps latest 2), full export, and point-in-time restore
+// New cloud backup writes are disabled: full cloud archives use MEGA on Windows.
+const disabledD1Backup = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
+  method: "POST",
+  headers: { "X-CashierGold-Key": "owner-secret", "content-type": "application/json" },
+  body: JSON.stringify({ label: "D1 backups must stay disabled" })
+}), env);
+ok(disabledD1Backup.status === 410, "رفض إنشاء لقطات نسخ احتياطي جديدة في D1؛ التخزين السحابي عبر MEGA فقط");
+const noNewD1Rows = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='MAIN' AND kind='cloud'").first();
+ok(noNewD1Rows.c === 0, "عدم إنشاء سجلات نسخ سحابي جديدة في D1");
+
+// Seed a pending price approval so export/restore coverage remains independent of D1 cloud backup writes.
 const restorePendingEventId = "MAIN:RESTORE-PENDING-PRICE-SEED";
 await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,1)")
   .bind(restorePendingEventId, "MAIN", "BR1", "restore-test", "Product", "Upsert", JSON.stringify({ Barcode: "111", Name: "خاتم", SalePrice: 66 }), new Date().toISOString(), new Date().toISOString()).run();
 const restorePendingEventRow = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company='MAIN'").bind(restorePendingEventId).first();
 await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES('MAIN','111','خاتم',77,66,'BR1','pending',?,?)")
   .bind(restorePendingEventRow.id, new Date().toISOString()).run();
-for (let k = 1; k <= 3; k++) {
-  const upRes = await worker.fetch(new Request("https://x/api/admin/backup/cloud", {
-    method: "POST",
-    headers: { "X-CashierGold-Key": "owner-secret", "content-type": "application/json" },
-    body: JSON.stringify({ label: `Snap-${k}` })
-  }), env);
-  ok(upRes.status === 201 && (await upRes.json()).encrypted === true, `إنشاء ورفع نسخة سحابية مشفرة #${k}`);
-}
-const bkOverview = await (await worker.fetch(new Request("https://x/api/admin/backup", { headers: { "X-CashierGold-Key": "owner-secret" } }), env)).json();
-const cloudCount = bkOverview.cloudBackups.filter(b => b.kind === "cloud").length;
-ok(cloudCount === 2, "الاحتفاظ بآخر نسختين سحابيتين فقط تلقائيًا");
 
-// Add a post-snapshot event, then restore cloud snapshot and verify post-snapshot event is rolled back cleanly
+// Export a local restore point, then add a later event that must disappear after restoring it.
+const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { "X-CashierGold-Key": "owner-secret" } }), env)).json();
+ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && Array.isArray(exportedSnap.users) && Array.isArray(exportedSnap.priceChanges) && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير الشركة والفروع والمستخدمين والأسعار والأحداث دون بصمات كلمات المرور");
+
 await call("POST", "/api/sync/push", "owner-secret", [env2("POST-SNAP-EV", "MAIN", "Expense", "Create", { Expense: { Description: "مصروف بعد النسخة", Amount: 999 } })]);
 const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
 ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
-
-const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { "X-CashierGold-Key": "owner-secret" } }), env)).json();
-ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && Array.isArray(exportedSnap.users) && Array.isArray(exportedSnap.priceChanges) && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير الشركة والفروع والمستخدمين والأسعار والأحداث دون بصمات كلمات المرور");
 
 const ownerBeforeRestore = await env.DB.prepare("SELECT display_name FROM owner_users WHERE lower(username)='ownermixed' AND company_code='MAIN'").first();
 await env.DB.prepare("UPDATE owner_users SET display_name='Changed After Snapshot' WHERE lower(username)='ownermixed' AND company_code='MAIN'").run();
@@ -485,7 +482,7 @@ env.BACKUP_KEY = "dedicated-backup-key-for-cashier-gold-tests-2026";
 const restoreRes = await worker.fetch(new Request("https://x/api/admin/backup/restore", {
   method: "POST",
   headers: { "X-CashierGold-Key": "owner-secret", "content-type": "application/json" },
-  body: JSON.stringify({ source: "cloud" })
+  body: JSON.stringify({ source: "local", snapshot: exportedSnap })
 }), env);
 const restoreJson = await restoreRes.json();
 const postRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
@@ -496,7 +493,8 @@ const goldAfterRestore = await env.DB.prepare("SELECT password_hash,role,active 
 const restoredPending = await env.DB.prepare("SELECT event_row FROM price_changes WHERE company_code='MAIN' AND barcode='111' AND new_price=66 AND status='pending'").first();
 ok(exportedSnap.priceChanges.some(p => p.barcode === "111" && p.new_price === 66 && p.status === "pending"), "تضمين طلبات الأسعار المعلقة في النسخة قبل الاستعادة");
 const rebuiltReturnBalances = await env.DB.prepare("SELECT COUNT(*) c FROM mobile_return_balances WHERE company_code='MAIN'").first();
-ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية");
+ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck,
+  "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية " + JSON.stringify({ status: restoreRes.status, body: restoreJson, postRestoreEventStillExists: !!postRestoreCheck }));
 ok(restoredOwner?.display_name === ownerBeforeRestore?.display_name, "استعادة أسماء المستخدمين وأدوارهم من بيانات النسخة");
 ok(disabledPostSnapshotUser?.active === 0 && disabledPostSnapshotBranch?.active === 0, "تعطيل المستخدمين والفروع التي أُنشئت بعد تاريخ النسخة دون حذفها");
 ok(restoreJson.restoredBranchKeys.some(b => b.code === "BR2" && !!b.key && b.key !== k1), "إرجاع مفتاح جديد للفرع الذي أعيد إنشاؤه بعد فقد مفتاحه القديم");
@@ -646,7 +644,7 @@ const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobil
 ok(managerShiftCloseRes.status === 201, "إغلاق شفت المدير بعد تسجيل المصروف العام");
 const managerClosedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' AND lower(json_extract(payload,'$.UserName'))='desktopmgr' ORDER BY id DESC LIMIT 1").first();
 const managerClosedShift = JSON.parse(managerClosedShiftRow.payload).Shift;
-ok(managerClosedShift.GeneralExpenses === 25, "احتساب المصروفات العامة في إجمالي الشفت للمستخدم الصحيح");
+ok(managerClosedShift.GeneralExpenses === 25 && managerClosedShift.OtherExpenses === 25 && managerClosedShift.GeneralExpensesTotal === 0 && managerClosedShift.TotalExpenses === 25, "المصروفات الأخرى تظل منفصلة وتُخصم من صافي الشفت");
 
 // Close cashier shift -> cashier returns, shop purchases, trader payments disappear for cashier
 const shiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
@@ -661,7 +659,7 @@ const cClosedTrader = await (await worker.fetch(new Request("https://x/api/mobil
 ok(cClosedRet.events.length === 0 && cClosedShop.events.length === 0 && cClosedTrader.events.length === 0, "بعد تقفيل الشفت تختفي المرتجعات ومشتريات المحل ودفع التجار عن الكاشير");
 const closedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' ORDER BY id DESC LIMIT 1").first();
 const closedShiftPayload = JSON.parse(closedShiftRow.payload).Shift;
-ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.GeneralExpenses === 0 && closedShiftPayload.StartedAt === cashierShiftStartedAt, "الخادم يحسب صافي نقدية الشفت والبطاقة والمصروفات من أحداث المستخدم ووقت بداية الشفت الحقيقي");
+ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.GeneralExpenses === 0 && closedShiftPayload.GeneralExpensesTotal === 350 && closedShiftPayload.TotalExpenses === 350 && closedShiftPayload.NetAfterExpenses === -100 && closedShiftPayload.StartedAt === cashierShiftStartedAt, "الخادم يفصل المصروفات العامة عن المصروفات الأخرى ويحسب صافي الشفت من كل الخصومات");
 const noShiftShop = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sp-no-shift", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "أكياس", Amount: 20 } })
@@ -695,5 +693,91 @@ const ownerNoShiftExpense = await worker.fetch(new Request("https://x/api/mobile
   body: JSON.stringify({ requestId: "owner-expense-no-shift", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "مصروف بدون شفت", Amount: 20 } } })
 }), env);
 ok(ownerNoShiftExpense.status === 201, "صاحب الشركة يستطيع تسجيل مصروف دون شفت، بينما يظل الشفت إلزاميًا للمدير والكاشير");
+
+// Safe restore replay: exact retries and invoice retries must not duplicate cloud history.
+{
+  const restoredSale = env2("RESTORE-SALE-1", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "RESTORE-INV-1", Total: 45, CreatedAt: new Date().toISOString() },
+    BranchCode: "BR1",
+    Items: [{ Barcode: "RESTORE-SKU", Quantity: 1, UnitPrice: 45, Total: 45 }]
+  });
+  let replay = await call("POST", "/api/sync/restore-replay", b1, [restoredSale]);
+  ok(replay.s === 200 && replay.j.acceptedEventIds.includes("RESTORE-SALE-1"), "استعادة سجل مبيعات فرع بمفتاحه");
+  replay = await call("POST", "/api/sync/restore-replay", b1, [restoredSale]);
+  const exactCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE company='MAIN' AND event_id='MAIN:RESTORE-SALE-1'").get().c;
+  ok(replay.s === 200 && exactCount === 1, "إعادة المحاولة بنفس المعرف لا تكرر حدث الاستعادة");
+  const mobileRead = await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Sale", {
+    headers: { Authorization: `Bearer ${ownerBearer}` }
+  }), env);
+  const mobileReadJson = await mobileRead.json();
+  const mobileCanSeeRestoredSale = (mobileReadJson.events || []).some(ev =>
+    ev.entityType === "Sale" &&
+    (ev.payload?.Sale?.InvoiceNo || ev.payload?.sale?.invoiceNo) === "RESTORE-INV-1"
+  );
+  ok(mobileRead.status === 200 && mobileCanSeeRestoredSale, "الموبايل يستطيع قراءة الفاتورة المستعادة من عمليات الفرع");
+  const duplicateInvoice = env2("RESTORE-SALE-2", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "RESTORE-INV-1", Total: 999, CreatedAt: new Date().toISOString() },
+    BranchCode: "BR1", Items: [{ Barcode: "RESTORE-SKU", Quantity: 9, UnitPrice: 111, Total: 999 }]
+  });
+  replay = await call("POST", "/api/sync/restore-replay", b1, [duplicateInvoice]);
+  const invoiceCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE company='MAIN' AND branch_code='BR1' AND entity_type='Sale' AND json_extract(payload,'$.Sale.InvoiceNo')='RESTORE-INV-1'").get().c;
+  ok(replay.s === 200 && replay.j.skipped.length === 1 && invoiceCount === 1, "الفاتورة الأحدث الموجودة على الخادم لا تُستبدل ولا تتكرر");
+  const crossBranch = env2("RESTORE-CROSS-BRANCH", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "FORGED-RESTORE", Total: 1 }, BranchCode: "BR2", Items: [{ Barcode: "X", Quantity: 1 }]
+  });
+  replay = await call("POST", "/api/sync/restore-replay", b1, [crossBranch]);
+  ok(replay.s === 200 && replay.j.rejected.length === 1, "منع مفتاح الفرع من إعادة نشر بيانات فرع آخر");
+}
+
+// A normal company owner token cannot run the gold-only restore workflow.
+{
+  const blocked = await worker.fetch(new Request("https://x/api/sync/restore-replay", {
+    method: "POST", headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" }, body: "[]"
+  }), env);
+  ok(blocked.status === 403, "منع صاحب الشركة العادي من إعادة نشر نسخة الاستعادة المخصصة لحساب gold");
+}
+
+// A shift replay must keep both states but deduplicate repeated copies of the same state.
+{
+  const openShift = env2("RESTORE-SHIFT-OPEN", "BR1", "Shift", "Upsert", { Shift: { Id: 88001, Status: "Open" }, BranchCode: "BR1" });
+  const closeShift = env2("RESTORE-SHIFT-CLOSE", "BR1", "Shift", "Upsert", { Shift: { Id: 88001, Status: "Closed" }, BranchCode: "BR1" });
+  let replay = await call("POST", "/api/sync/restore-replay", b1, [openShift, closeShift]);
+  const stateCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE company='MAIN' AND branch_code='BR1' AND entity_type='Shift' AND json_extract(payload,'$.Shift.Id')=88001").get().c;
+  const repeatedClose = env2("RESTORE-SHIFT-CLOSE-RETRY", "BR1", "Shift", "Upsert", { Shift: { Id: 88001, Status: "Closed" }, BranchCode: "BR1" });
+  replay = await call("POST", "/api/sync/restore-replay", b1, [repeatedClose]);
+  ok(stateCount === 2 && replay.j.skipped.length === 1, "استعادة الشفت تحتفظ بحدث الفتح والإغلاق ولا تكرر الحالة نفسها");
+}
+
+// Restore branch directory events may not overwrite the authoritative branch registry.
+{
+  const oldBranchSnapshot = env2("RESTORE-BRANCH-META", "MAIN", "Branch", "Upsert", {
+    Id: 99, Code: "BR1", Name: "Old Backup Branch Name", IsActive: false
+  });
+  const replay = await call("POST", "/api/sync/restore-replay", "owner-secret", [oldBranchSnapshot]);
+  const storedBranchEvent = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND event_id='MAIN:RESTORE-BRANCH-META'").first();
+  const restoredBranch = JSON.parse(storedBranchEvent.payload);
+  ok(replay.s === 200 && restoredBranch.Name === "فرع 1" && restoredBranch.IsActive === true, "استعادة بيانات الفروع لا تستبدل اسم أو حالة الفرع الأحدث المسجل في الخادم");
+}
+
+// A restored old product must never roll back a newer unified sale price.
+{
+  const oldProduct = env2("RESTORE-PRODUCT-OLD", "CENTRAL", "Product", "Upsert", {
+    Barcode: "RESTORE-PRODUCT-1", Name: "Restore Product", SalePrice: 50, IsActive: true
+  });
+  let replay = await call("POST", "/api/sync/restore-replay", "owner-secret", [oldProduct]);
+  ok(replay.s === 200 && replay.j.acceptedEventIds.includes("RESTORE-PRODUCT-OLD"), "gold يعيد نشر منتج غير موجود");
+  await env.DB.prepare("UPDATE product_prices_by_company SET price=77 WHERE company_code='MAIN' AND barcode='RESTORE-PRODUCT-1'").run();
+  const staleProduct = env2("RESTORE-PRODUCT-STALE", "CENTRAL", "Product", "Upsert", {
+    Barcode: "RESTORE-PRODUCT-1", Name: "Restore Product Old", SalePrice: 50, IsActive: true
+  });
+  replay = await call("POST", "/api/sync/restore-replay", "owner-secret", [staleProduct]);
+  const keptPrice = await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code='MAIN' AND barcode='RESTORE-PRODUCT-1'").first();
+  const mobileProductEvent = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND entity_type='Product' AND json_extract(payload,'$.Barcode')='RESTORE-PRODUCT-1' ORDER BY id DESC LIMIT 1").first();
+  ok(replay.s === 200 && replay.j.skipped.length === 1 && Number(keptPrice.price) === 77 && Number(JSON.parse(mobileProductEvent.payload).SalePrice) === 77, "الاستعادة لا تُرجع سعر البيع الموحد وتُبقي سعر الموبايل مطابقًا للخادم");
+}
+
+ok((await call("POST", "/api/admin/branches", b1, { code: "X1", name: "x" })).s === 403, "الفرع لا يدير الفروع");
+ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "dup" })).s === 409, "منع تكرار الكود");
+
 
 console.log(`\n${pass} checks passed`);

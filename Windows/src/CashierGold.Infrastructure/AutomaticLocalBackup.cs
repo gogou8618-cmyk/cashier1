@@ -60,26 +60,27 @@ internal static class AutomaticLocalBackup
         });
     }
 
-    public static void TryCreateAfterWrite() => TryCreate(force: false, allowCloudOnly: true);
+    public static void TryCreateAfterWrite() => TryCreate(out _, force: false, allowCloudOnly: true);
 
     /// <summary>Creates a fresh local archive for an explicit manual MEGA upload without queuing a second automatic upload.</summary>
-    public static bool TryCreateForManualUpload() => TryCreate(force: true, requestCloudUpload: false);
+    public static string? TryCreateForManualUpload() => TryCreate(out var path, force: true, requestCloudUpload: false, persistLocalOnForce: false) ? path : null;
 
     /// <summary>Creates a safety snapshot for shift open even if routine automatic snapshots are disabled.</summary>
     public static bool TryCreateForShiftOpen()
     {
         var schedule = BackupPreferences.Load().ScheduleIndex;
-        return TryCreate(force: true, immediateCloud: schedule == 0);
+        return TryCreate(out _, force: true, immediateCloud: schedule == 0);
     }
 
     public static bool TryCreateForShiftClose()
     {
         var schedule = BackupPreferences.Load().ScheduleIndex;
-        return TryCreate(force: true, immediateCloud: schedule == 0 || schedule == 3);
+        return TryCreate(out _, force: true, immediateCloud: schedule == 0 || schedule == 3);
     }
 
-    private static bool TryCreate(bool force, bool immediateCloud = false, bool allowCloudOnly = false, bool requestCloudUpload = true)
+    private static bool TryCreate(out string completedArchive, bool force, bool immediateCloud = false, bool allowCloudOnly = false, bool requestCloudUpload = true, bool persistLocalOnForce = true)
     {
+        completedArchive = string.Empty;
         var preferences = BackupPreferences.Load();
         if (!force && !preferences.LocalAuto && !(allowCloudOnly && preferences.UploadOnChange)) return false;
         if (!File.Exists(DatabasePath)) return false;
@@ -90,8 +91,8 @@ internal static class AutomaticLocalBackup
             Gate.Wait();
             try
             {
-                var persistLocal = force || preferences.LocalAuto;
-                CreateRollingSnapshot(immediateCloud, persistLocal, requestCloudUpload && preferences.CloudAuto);
+                var persistLocal = preferences.LocalAuto || (force && persistLocalOnForce);
+                completedArchive = CreateRollingSnapshot(immediateCloud, persistLocal, requestCloudUpload && preferences.CloudAuto);
                 _lastSnapshotUtc = DateTime.UtcNow;
                 return true;
             }
@@ -111,7 +112,7 @@ internal static class AutomaticLocalBackup
         }
     }
 
-    private static void CreateRollingSnapshot(bool immediateCloud, bool persistLocal, bool requestCloudUpload)
+    private static string CreateRollingSnapshot(bool immediateCloud, bool persistLocal, bool requestCloudUpload)
     {
         Directory.CreateDirectory(BackupDirectory);
         var id = Guid.NewGuid().ToString("N");
@@ -171,13 +172,22 @@ internal static class AutomaticLocalBackup
             string completedArchive;
             if (persistLocal)
             {
-                // Never let an empty database overwrite a backup that still contains the shop's data.
-                if (File.Exists(current) && !BackupContent.ReadCounts(snapshotDb).HasBusinessData && BackupContent.CountsFromZip(current).HasBusinessData)
-                    throw new InvalidOperationException("The database has no products/invoices; the previous backup that contains data was kept.");
-                // Do not disturb either good copy until the new archive has passed validation.
-                if (File.Exists(current))
+                // A blank new snapshot must never displace either known-good rolling copy.
+                var newHasData = BackupContent.ReadCounts(snapshotDb).HasBusinessData;
+                var currentIsValid = TryReadBackupCounts(current, out var currentCounts);
+                var previousIsValid = TryReadBackupCounts(previous, out var previousCounts);
+                var currentHasData = currentIsValid && currentCounts.HasBusinessData;
+                var previousHasData = previousIsValid && previousCounts.HasBusinessData;
+                if (BackupRotationPolicy.ShouldRejectNewSnapshot(newHasData, currentHasData, previousHasData))
+                    throw new InvalidOperationException("The new database snapshot has no business data; existing data-bearing backups were preserved.");
+
+                // Only rotate a readable Current archive. If Current is empty/corrupt while
+                // Previous contains the last good data, leave Previous untouched.
+                if (BackupRotationPolicy.ShouldRotateCurrentToPrevious(
+                    currentIsValid, currentHasData, previousHasData,
+                    currentCounts.BusinessRowCount, previousCounts.BusinessRowCount))
                 {
-                    var stagedPrevious = Path.Combine(BackupDirectory, $"previous-{id}.tmp.zip");
+                    var stagedPrevious = Path.Combine(BackupDirectory, "previous-" + id + ".tmp.zip");
                     File.Copy(current, stagedPrevious, false);
                     File.Move(stagedPrevious, previous, true);
                 }
@@ -198,12 +208,21 @@ internal static class AutomaticLocalBackup
                 if (immediateCloud) MegaBackupUploader.RequestImmediateUpload(completedArchive);
                 else MegaBackupUploader.RequestThrottledUpload(completedArchive);
             }
+            return completedArchive;
         }
         finally
         {
             TryDelete(snapshotDb);
             TryDelete(tempZip);
         }
+    }
+
+    private static bool TryReadBackupCounts(string path, out BackupCounts counts)
+    {
+        counts = default;
+        if (!File.Exists(path)) return false;
+        try { counts = BackupContent.CountsFromZip(path); return true; }
+        catch { return false; }
     }
 
     private static void TryDelete(string path)

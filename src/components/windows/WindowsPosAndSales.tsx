@@ -131,8 +131,13 @@ export const DesktopPosPanel: React.FC<{
       const st = await client.status();
       const realBranches = filterRealBranches(st.branches);
       setBranches(realBranches);
-      const targetBranch = branchCode || realBranches[0]?.code || 'MAIN';
-      if (!branchCode && targetBranch) {
+      const targetBranch = branchCode || realBranches[0]?.code || '';
+      if (!targetBranch) {
+        setOrders([]);
+        setBranches(realBranches);
+        return;
+      }
+      if (!branchCode) {
         setBranchCode(targetBranch);
         prevBranchRef.current = targetBranch;
         onSelectBranch(targetBranch);
@@ -351,20 +356,7 @@ export const DesktopPosPanel: React.FC<{
                 BranchCode: branchCode,
               },
             });
-            if (isOwnerOrAdmin(session.role)) {
-              try {
-                const rawPrefs = localStorage.getItem('cg_backup_prefs_v1');
-                const prefs = rawPrefs
-                  ? (JSON.parse(rawPrefs) as { localAuto?: boolean; cloudAuto?: boolean; schedule?: string })
-                  : { cloudAuto: true, schedule: '0' };
-                const sched = prefs.schedule ?? '0';
-                if ((prefs.cloudAuto || prefs.localAuto) && (sched === '0' || sched === '3')) {
-                  client.backupUploadCloud({ branchCode, label: `ShiftClose_${branchCode}` }).catch(() => {});
-                }
-              } catch {
-                // non-blocking auto backup
-              }
-            }
+            // Cloud backup uploads are MEGA-only and handled by the Windows desktop backup service.
             setOrders([{ id: 1, label: tr(english, 'طلب 1', 'Order 1'), cart: [], paidInput: '' }]);
             setActiveOrderId(1);
             nextOrderSeq.current = 2;
@@ -968,8 +960,7 @@ export const DesktopPosPanel: React.FC<{
 
             {cart.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center p-6 text-center relative">
-                <img src="/cashier-gold-logo.png" alt="CG" className="w-28 h-28 object-contain opacity-10 pointer-events-none" />
-                <p className="text-sm font-semibold mt-2 whitespace-pre-line" style={{ color: mutedColor }}>
+                                <p className="text-sm font-semibold mt-2 whitespace-pre-line" style={{ color: mutedColor }}>
                   {loading
                     ? tr(english, 'جارٍ تحميل الأصناف...', 'Loading items...')
                     : tr(english, 'لم تتم إضافة أي أصناف بعد\nاكتب اسم الصنف أو الباركود ثم اضغط «إضافة»', 'No items added yet\nEnter a product name or barcode, then press Add')}
@@ -1577,7 +1568,8 @@ export const DesktopSalesShiftsPanel: React.FC<{
     try {
       const st = await client.status();
       const real = filterRealBranches(st.branches);
-      const branch = selectedBranch || real[0]?.code || 'MAIN';
+      const branch = selectedBranch || real[0]?.code || '';
+      if (!branch) { setShifts([]); return; }
       const allOps = await fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 1000 });
       const events = allOps.events;
 
@@ -1683,7 +1675,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
 
   const openShiftReport = (r: ShiftRow, idx: number) => {
     const prev = shifts.slice(idx + 1).find((x) => x.userName === r.userName);
-    const prevActualCash = prev ? Math.max(0, prev.cashSales - prev.traderPayments - prev.shopPurchases - prev.generalExpenses) : 0;
+    const prevActualCash = prev ? prev.cashSales + prev.cardSales - prev.traderPayments - prev.shopPurchases - prev.generalExpenses : 0;
     setActiveReport({ row: r, prevActualCash });
   };
 
@@ -1741,7 +1733,11 @@ export const DesktopSalesShiftsPanel: React.FC<{
       {/* Exact تقرير الشفت modal matching SalesPage.xaml.cs lines 35-72 */}
       {activeReport && (() => {
         const r = activeReport.row;
-        const actualCash = Math.max(0, r.cashSales - r.traderPayments - r.shopPurchases - r.generalExpenses);
+        const totalSalesBeforeExpenses = r.cashSales + r.cardSales;
+        const generalExpenses = r.traderPayments + r.shopPurchases;
+        const otherExpenses = r.generalExpenses;
+        const totalExpenses = generalExpenses + otherExpenses;
+        const actualCash = totalSalesBeforeExpenses - totalExpenses;
         const prevCash = activeReport.prevActualCash;
         const change = prevCash === 0 ? (actualCash > 0 ? 100 : 0) : ((actualCash - prevCash) / prevCash) * 100;
         const up = change >= 0;
@@ -1770,10 +1766,11 @@ export const DesktopSalesShiftsPanel: React.FC<{
                 {[
                   { icon: 'pay_cash', label: tr(english, 'إجمالي البيع النقدي', 'Total cash sales'), val: r.cashSales, strong: false },
                   { icon: 'pay_card', label: tr(english, 'إجمالي البيع بالبطاقة', 'Total card sales'), val: r.cardSales, strong: false },
-                  { icon: 'trader_bill', label: tr(english, 'دفع فاتورة لتاجر', 'Trader payments'), val: r.traderPayments, strong: false },
-                  { icon: 'shop_cost', label: tr(english, 'شراء منتج للمحل', 'Shop purchases'), val: r.shopPurchases, strong: false },
-                  { icon: 'expense_log', label: tr(english, 'مصروفات عامة', 'General expenses'), val: r.generalExpenses, strong: false },
-                  { icon: 'shift_net', label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual cash net of expenses'), val: actualCash, strong: true },
+                  { icon: 'pay_cash', label: tr(english, 'إجمالي المبيعات قبل خصم المصروفات', 'Total sales before expenses'), val: totalSalesBeforeExpenses, strong: false },
+                  { icon: 'expense_log', label: tr(english, 'مصروفات عامة', 'General expenses'), val: generalExpenses, strong: false },
+                  { icon: 'expense_log', label: tr(english, 'مصروفات أخرى', 'Other expenses'), val: otherExpenses, strong: false },
+                  { icon: 'expense_log', label: tr(english, 'إجمالي المصروفات', 'Total expenses'), val: totalExpenses, strong: false },
+                  { icon: 'shift_net', label: tr(english, 'صافي الشفت بعد خصم المصروفات', 'Net shift after expenses'), val: actualCash, strong: true },
                 ].map((m) => (
                   <div key={m.label} className="rounded-xl px-4 py-3 flex items-center justify-between glass-inset">
                     <span className="inline-flex items-center gap-2 font-semibold">
@@ -1801,7 +1798,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                   <span className="text-2xl font-extrabold">{Math.abs(change).toFixed(1)}%</span>
                 </div>
                 <div className="w-full h-3 rounded-full overflow-hidden glass-input">
-                  <div className="h-full rounded-full" style={{ width: `${Math.round((actualCash / maxBar) * 100)}%`, backgroundColor: 'var(--gold)' }} />
+                  <div className="h-full rounded-full" style={{ width: `${Math.max(0, Math.min(100, Math.round((actualCash / maxBar) * 100)))}%`, backgroundColor: 'var(--gold)' }} />
                 </div>
               </div>
 
@@ -1924,7 +1921,8 @@ export const DesktopReturnsPanel: React.FC<{
       try {
         const st = await client.status();
         const real = filterRealBranches(st.branches);
-        const branch = selectedBranch || real[0]?.code || 'MAIN';
+        const branch = selectedBranch;
+        if (!branch) { setSales([]); return; }
         const [ops, summary] = await Promise.all([
           fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 1200 }),
           client.mobileSummary(branch).catch(() => null),
@@ -2088,7 +2086,7 @@ export const DesktopReturnsPanel: React.FC<{
     try {
       const res = await client.createMobileReturn({
         requestId: crypto.randomUUID(),
-        branchCode: selectedBranch || 'MAIN',
+        branchCode: selectedBranch,
         originalInvoiceNo: selectedSale.invoiceNo,
         items: picked.map((p) => ({ barcode: p.barcode, quantity: p.qty })),
       });
