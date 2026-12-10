@@ -625,6 +625,30 @@ const ownerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/m
 const ownerCrossBranchTransferJson = await ownerCrossBranchTransfer.json();
 ok(ownerCrossBranchTransfer.status === 201, "السماح لصاحب الشركة بالتحويل بين الفروع: " + JSON.stringify({ status: ownerCrossBranchTransfer.status, body: ownerCrossBranchTransferJson }));
 
+const purchaseEditPush = await call("POST", "/api/sync/push", b1, [
+  env2("PURCHASE-EDIT-SNAPSHOT-1", "BR1", "PurchaseEdit", "Create", {
+    Purchase: { Id: 501, InvoiceNo: "P-EDIT-501", CreatedAt: today + "T09:00:00", Total: 30 },
+    BranchCode: "BR1",
+    Items: [{ Barcode: "SKU-BR1", Name: "Product BR1", Quantity: 3, UnitPrice: 10, Total: 30 }],
+    Adjustments: [{ Barcode: "SKU-BR1", Name: "Product BR1", Delta: 1 }],
+    EditedAt: today + "T12:00:00",
+    EmployeeName: "desktopmgr"
+  })
+]);
+ok(purchaseEditPush.s === 200 && purchaseEditPush.j.acceptedEventIds?.includes("PURCHASE-EDIT-SNAPSHOT-1"), "قبول حدث تعديل فاتورة مشتريات من مزامنة الفرع");
+
+const managerPurchaseEditRead = await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=PurchaseEdit", {
+  headers: { Authorization: `Bearer ${br1MgrToken}` }
+}), env);
+const managerPurchaseEditJson = await managerPurchaseEditRead.json();
+ok(managerPurchaseEditRead.status === 200 && managerPurchaseEditJson.events?.some(ev => ev.entityType === "PurchaseEdit" && ev.payload?.Purchase?.InvoiceNo === "P-EDIT-501"), "مدير الفرع يستطيع قراءة أحدث تعديل فاتورة مشتريات");
+
+const cashierPurchaseEditRead = await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=PurchaseEdit", {
+  headers: { Authorization: `Bearer ${br1CashierToken}` }
+}), env);
+const cashierPurchaseEditJson = await cashierPurchaseEditRead.json();
+ok(cashierPurchaseEditRead.status === 200 && cashierPurchaseEditJson.events?.some(ev => ev.entityType === "PurchaseEdit" && ev.payload?.Purchase?.InvoiceNo === "P-EDIT-501"), "الكاشير يستطيع قراءة تعديل فاتورة مشتريات في فرعه");
+
 // The fixture's ShopPurchase/TraderPayment timestamps are 09:00-09:05 UTC.
 // Start the test shift before those events so the test validates actor isolation,
 // not an accidental timestamp-before-shift exclusion.
