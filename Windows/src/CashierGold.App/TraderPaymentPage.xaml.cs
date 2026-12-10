@@ -68,3 +68,4 @@ public partial class TraderPaymentPage:Page{
    LanguageManager.Box(LanguageManager.T("تعذر تسجيل دفعة التاجر. لم يتم اعتماد أي تغيير.")+"\n\n"+(ex.InnerException?.Message??ex.Message));
   }
 }
+}
