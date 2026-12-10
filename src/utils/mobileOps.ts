@@ -163,7 +163,7 @@ export async function fetchMobileOperationsCompat(
             anySucceeded = true;
             return res.events;
           } catch (err) {
-            if (!isFallbackStatus(err)) throw err;
+            if (!isFallbackStatus(err) && t !== 'PurchaseEdit') throw err;
             lastErr = err;
             return [] as MobileEvent[];
           }
