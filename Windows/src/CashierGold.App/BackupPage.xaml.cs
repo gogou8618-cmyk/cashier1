@@ -223,6 +223,7 @@ public partial class BackupPage : Page
         string? settingsPath = null;
         string? settingsSafety = null;
         bool settingsExistedBeforeRestore = false;
+        bool databaseExistedBeforeRestore = File.Exists(DbPath);
         bool databaseReplaced = false;
         bool safetyDbValidated = false;
         try
@@ -377,26 +378,61 @@ public partial class BackupPage : Page
             }
 
             // SQLite backup APIs handle the database consistently rather than replacing a live file.
-            using (var restored = new SqliteConnection(new SqliteConnectionStringBuilder
+            // If the backup API itself fails part-way through, restore the pre-restore safety copy.
+            try
             {
-                DataSource = tempDb,
-                Mode = SqliteOpenMode.ReadOnly,
-                Pooling = false,
-                DefaultTimeout = 30
-            }.ToString()))
-            using (var live = new SqliteConnection(new SqliteConnectionStringBuilder
-            {
-                DataSource = DbPath,
-                Mode = SqliteOpenMode.ReadWriteCreate,
-                Pooling = false,
-                DefaultTimeout = 30
-            }.ToString()))
-            {
-                restored.Open();
-                live.Open();
-                restored.BackupDatabase(live);
+                using (var restored = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = tempDb,
+                    Mode = SqliteOpenMode.ReadOnly,
+                    Pooling = false,
+                    DefaultTimeout = 30
+                }.ToString()))
+                using (var live = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = DbPath,
+                    Mode = SqliteOpenMode.ReadWriteCreate,
+                    Pooling = false,
+                    DefaultTimeout = 30
+                }.ToString()))
+                {
+                    restored.Open();
+                    live.Open();
+                    restored.BackupDatabase(live);
+                }
+                databaseReplaced = true;
             }
-            databaseReplaced = true;
+            catch (Exception replaceError)
+            {
+                try
+                {
+                    if (databaseExistedBeforeRestore && safetyDbValidated && safetyDb is not null)
+                    {
+                        using var safetySource = new SqliteConnection(new SqliteConnectionStringBuilder
+                        {
+                            DataSource = safetyDb, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 30
+                        }.ToString());
+                        using var liveRollback = new SqliteConnection(new SqliteConnectionStringBuilder
+                        {
+                            DataSource = DbPath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false, DefaultTimeout = 30
+                        }.ToString());
+                        safetySource.Open();
+                        liveRollback.Open();
+                        safetySource.BackupDatabase(liveRollback);
+                    }
+                    else if (!databaseExistedBeforeRestore)
+                    {
+                        foreach (var path in new[] { DbPath, DbPath + "-wal", DbPath + "-shm" })
+                            try { if (File.Exists(path)) File.Delete(path); } catch { }
+                    }
+                }
+                catch (Exception rollbackError)
+                {
+                    throw new AggregateException("Database restore failed and rollback also failed. The pre-restore safety database was retained.",
+                        replaceError, rollbackError);
+                }
+                throw new InvalidOperationException("Database restore failed; the original database was restored from the safety copy.", replaceError);
+            }
 
             // Verify the live database before applying settings or optional files.
             var afterCounts = BackupContent.ReadCounts(DbPath);
