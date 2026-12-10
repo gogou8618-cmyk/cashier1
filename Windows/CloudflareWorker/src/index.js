@@ -863,7 +863,7 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
       const description = String(expense.Description || expense.description || p?.Description || p?.description || "").trim();
       if (row.entity_type === "ShopPurchase" || category === "ShopPurchase" || description.startsWith("شراء منتج للمحل:")) shopPurchases += amount;
       else if (row.entity_type === "TraderPayment" || category === "TraderPayment" || description.startsWith("دفع فاتورة لتاجر:")) traderPayments += amount;
-      else generalExpenses += amount;
+      // Other expense records are intentionally not part of the shift's defined general-expense total.
     }
   }
   const roundMoney = n => Math.round((n + Number.EPSILON) * 100) / 100;
