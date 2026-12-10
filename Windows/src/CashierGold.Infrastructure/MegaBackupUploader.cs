@@ -252,8 +252,7 @@ internal static class MegaBackupUploader
             await client.LoginAsync(email, password);
             var folder = await GetExistingFolderAsync(client);
             // Fixed-width UTC ticks plus a random suffix keep names unique and sortable within the same second.
-            var fileName = prefix + DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff") + "_" +
-                Guid.NewGuid().ToString("N").Substring(0, 8) + ".cgba";
+            var fileName = MegaBackupRetentionPolicy.BuildFileName(prefix, DateTime.UtcNow, Guid.NewGuid().ToString("N").Substring(0, 8));
 
             INode uploaded;
             using (var ms = new MemoryStream(encrypted))
@@ -293,20 +292,15 @@ internal static class MegaBackupUploader
     {
         try
         {
-            var copies = (await client.GetNodesAsync(folder))
-                .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            var files = (await client.GetNodesAsync(folder))
+                .Where(n => n.Type == NodeType.File && n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && n.Name.EndsWith(".cgba", StringComparison.OrdinalIgnoreCase));
             // Never prune unless the exact just-uploaded node is visible after verification.
-            if (!copies.Any(n => string.Equals(n.Id, justUploadedId, StringComparison.Ordinal)))
+            var copies = MegaBackupRetentionPolicy.OrderForRetention(files, justUploadedId, n => n.Id, n => n.Name);
+            if (copies.Count == 0)
             {
                 Log("MEGA retention skipped: the verified uploaded node was not present in the folder listing.");
                 return;
             }
-            copies = copies
-                .OrderByDescending(n => string.Equals(n.Id, justUploadedId, StringComparison.Ordinal))
-                .ThenByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase)
-                .ThenByDescending(n => n.Id, StringComparer.Ordinal)
-                .ToList();
             // Pin the verified upload as the first retained item; never rely on timestamp ties.
             foreach (var old in copies.Skip(KeepVerifiedCopies))
             {
