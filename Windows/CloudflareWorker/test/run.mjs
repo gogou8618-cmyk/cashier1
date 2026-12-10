@@ -589,6 +589,10 @@ const br1CashierToken = freshCashierLogin.j.accessToken;
 const freshMgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
 const br1MgrToken = freshMgrLogin.j.accessToken;
 
+// Restore tests above intentionally disable branches created after the snapshot.
+// Reactivate the destination fixture so these assertions isolate transfer authorization.
+await env.DB.prepare("UPDATE branches SET active=1 WHERE code='BR2' AND company_code='MAIN'").run();
+
 const managerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST",
   headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
