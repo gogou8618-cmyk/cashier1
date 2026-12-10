@@ -347,7 +347,7 @@ ok(managerTransferPushJson.rejected?.length === 1, "منع Manager من إرسا
 
 const ownerTransferPush = await worker.fetch(new Request("https://x/api/sync/push", {
   method: "POST",
-  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  headers: { Authorization: `Bearer ${caseLogin.j.accessToken}`, "content-type": "application/json" },
   body: JSON.stringify([env2("OWNER-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
     FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "OWNER-CROSS-TRANSFER",
     Items: [{ Barcode: "111", Quantity: 1 }]
@@ -604,7 +604,7 @@ ok(managerCrossBranchTransfer.status === 403, "منع مدير الفرع من �
 
 const ownerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST",
-  headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" },
+  headers: { Authorization: `Bearer ${caseLogin.j.accessToken}`, "content-type": "application/json" },
   body: JSON.stringify({
     requestId: "owner-cross-branch-transfer-allowed",
     branchCode: "BR1",
