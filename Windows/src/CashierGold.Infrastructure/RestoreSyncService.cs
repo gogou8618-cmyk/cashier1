@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Globalization;
 using System.Text.Json;
 using CashierGold.Core;
 using Microsoft.EntityFrameworkCore;
@@ -16,6 +17,22 @@ public sealed class RestoreSyncService
     private static string PendingMarkerPath => Path.Combine(AppDataPaths.Root, "restore-sync-pending.flag");
 
     public static bool HasPending => File.Exists(PendingMarkerPath);
+
+    public static bool ShouldRetry
+    {
+        get
+        {
+            if (!HasPending) return false;
+            try
+            {
+                var raw = File.ReadAllText(PendingMarkerPath);
+                if (!DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var lastAttempt))
+                    return true;
+                return DateTimeOffset.UtcNow - lastAttempt >= TimeSpan.FromMinutes(5);
+            }
+            catch { return true; }
+        }
+    }
 
     public static void MarkPending()
     {
