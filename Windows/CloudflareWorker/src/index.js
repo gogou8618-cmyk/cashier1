@@ -575,8 +575,8 @@ async function handleRestoreReplay(req, env, auth) {
       if (!barcode || !name) { rejected.push({ eventId: rawId, reason: "المنتج يحتاج اسمًا وباركود" }); continue; }
       const existingProductEvent = await env.DB.prepare(
         auth.role === "branch"
-          ? "SELECT payload FROM events WHERE company=? AND entity_type='Product' AND json_valid(payload) AND (json_extract(payload,'$.Barcode')=? OR json_extract(payload,'$.barcode')=?) ORDER BY id DESC LIMIT 1"
-          : "SELECT payload FROM events WHERE company=? AND entity_type='Product' AND held=0 AND json_valid(payload) AND (json_extract(payload,'$.Barcode')=? OR json_extract(payload,'$.barcode')=?) ORDER BY id DESC LIMIT 1"
+          ? "SELECT id,payload FROM events WHERE company=? AND entity_type='Product' AND json_valid(payload) AND (json_extract(payload,'$.Barcode')=? OR json_extract(payload,'$.barcode')=?) ORDER BY id DESC LIMIT 1"
+          : "SELECT id,payload FROM events WHERE company=? AND entity_type='Product' AND held=0 AND json_valid(payload) AND (json_extract(payload,'$.Barcode')=? OR json_extract(payload,'$.barcode')=?) ORDER BY id DESC LIMIT 1"
       ).bind(auth.companyCode, barcode, barcode).first();
       const currentPrice = await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code=? AND barcode=?").bind(auth.companyCode, barcode).first();
       if (existingProductEvent) {
