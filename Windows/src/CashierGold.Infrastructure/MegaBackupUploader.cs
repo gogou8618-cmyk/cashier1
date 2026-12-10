@@ -354,10 +354,40 @@ internal static class MegaBackupUploader
 
     private static string NormalizeBranch(string? branchCode)
     {
-        var branch = string.IsNullOrWhiteSpace(branchCode) ? "MAIN" : branchCode.Trim().ToUpperInvariant();
-        if (branch.Length > 32 || branch.Any(c => !char.IsLetterOrDigit(c) && c != '_' && c != '-'))
-            throw new InvalidOperationException("The configured branch code is invalid.");
-        return branch;
+        // MEGA object names are not server branch identifiers. Convert human-entered
+        // whitespace/punctuation to a stable filename-safe scope without changing
+        // the actual CompanyCode/BranchCode stored in settings or sent to the server.
+        var raw = string.IsNullOrWhiteSpace(branchCode) ? "MAIN" : branchCode.Trim();
+        raw = raw.Normalize(NormalizationForm.FormKC).ToUpperInvariant();
+
+        var builder = new StringBuilder(raw.Length);
+        bool separator = false;
+        foreach (var c in raw)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                builder.Append(c);
+                separator = false;
+            }
+            else if (c == '_' || c == '-' || char.IsWhiteSpace(c) || char.IsPunctuation(c) || char.IsSymbol(c))
+            {
+                if (!separator && builder.Length > 0) builder.Append('_');
+                separator = true;
+            }
+            // Control and formatting characters are ignored in the MEGA filename scope.
+        }
+
+        var normalized = builder.ToString().Trim('_', '-');
+        if (normalized.Length == 0)
+            throw new InvalidOperationException("The company/branch code contains no usable letters or digits for the MEGA backup name.");
+
+        if (normalized.Length > 32)
+        {
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)))[..8];
+            normalized = normalized[..23].TrimEnd('_', '-') + "_" + hash;
+        }
+
+        return normalized;
     }
 
     private static byte[] GetKey()
