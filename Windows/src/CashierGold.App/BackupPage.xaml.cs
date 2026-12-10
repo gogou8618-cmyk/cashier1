@@ -444,13 +444,12 @@ public partial class BackupPage : Page
             RequireAuthorization();
             // Always snapshot the live database immediately before a manual upload.
             // This avoids uploading a stale CashierGold_Current.zip left by an earlier run.
-            if (!AutomaticLocalBackup.TryCreateForManualUpload())
+            var freshArchive = AutomaticLocalBackup.TryCreateForManualUpload();
+            if (string.IsNullOrWhiteSpace(freshArchive) || !File.Exists(freshArchive))
                 throw new InvalidOperationException(LanguageManager.IsArabic ? "تعذر إنشاء نسخة حديثة للرفع." : "Could not create a fresh backup for upload.");
-            var current = Path.Combine(backupDir, "CashierGold_Current.zip");
-            if (!File.Exists(current)) throw new FileNotFoundException("Fresh backup archive was not created.", current);
             UploadCloudButton.IsEnabled = false;
             CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تشفير النسخة ورفعها إلى MEGA..." : "Encrypting and uploading to MEGA...";
-            await MegaBackupUploader.UploadNowAsync(current);
+            await MegaBackupUploader.UploadNowAsync(freshArchive);
             File.WriteAllText(CloudUploadStampPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             CloudStatusText.Text = LanguageManager.IsArabic ? "MEGA: تم الرفع بنجاح" : "MEGA: upload succeeded";
             LogActivity("رفع مشفر إلى MEGA", "نجاح", "تم الرفع؛ النسخة المحلية محفوظة");
