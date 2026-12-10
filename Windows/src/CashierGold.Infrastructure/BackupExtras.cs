@@ -16,6 +16,7 @@ namespace CashierGold.Infrastructure;
 public static class BackupExtras
 {
     const string Prefix = "extra/";
+    const string ManifestEntry = Prefix + ".cashiergold-manifest-v1";
     const long MaxFileBytes = 256L * 1024 * 1024;
 
     static bool IsExtra(string relativePath)
@@ -102,6 +103,9 @@ public static class BackupExtras
     public static int AddTo(ZipArchive archive)
     {
         var root = AppDataPaths.Root;
+        // Presence of this marker distinguishes a complete file-set backup from older
+        // additive archives. It allows restore to remove only managed files absent here.
+        archive.CreateEntry(ManifestEntry, CompressionLevel.NoCompression);
         if (!Directory.Exists(root)) return 0;
         var rootFull = Path.GetFullPath(root);
         int count = 0;
@@ -153,22 +157,33 @@ public static class BackupExtras
     /// </summary>
     public static int RestoreFrom(ZipArchive archive, string dataDir)
     {
-        var entries = archive.Entries.Where(e => e.FullName.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (entries.Count == 0) return 0;
+        var hasManifest = archive.GetEntry(ManifestEntry) is not null;
+        var entries = archive.Entries
+            .Where(e => e.FullName.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(e.FullName, ManifestEntry, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        // A legacy archive without extra/ entries has no file-set information. Do not
+        // interpret it as an instruction to delete current app data.
+        if (!hasManifest && entries.Count == 0) return 0;
 
         var root = Path.GetFullPath(dataDir);
         Directory.CreateDirectory(root);
         var token = Guid.NewGuid().ToString("N");
         var stagingRoot = Path.Combine(root, ".restore-extra-staging-" + token);
         var rollbackRoot = Path.Combine(root, ".restore-extra-rollback-" + token);
+        var backupsRoot = Path.Combine(root, "Backups");
+        var safetyArchive = Path.Combine(backupsRoot,
+            $"CashierGold_ExtraFiles_PreRestore_{DateTime.UtcNow:yyyyMMdd_HHmmss}_{token}.zip");
         var rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var staged = new List<(string Target, string Staged, string? Previous, bool Existed)>();
+        var staged = new List<(string Relative, string Target, string Staged, string? Previous, bool Existed)>();
         var applied = new List<(string Target, string? Previous, bool Existed)>();
         var preserveRollbackFiles = false;
+        var safetyArchiveComplete = false;
 
         try
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var desired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in entries)
             {
                 var relative = entry.FullName.Substring(Prefix.Length).Replace('\\', '/');
@@ -192,6 +207,18 @@ public static class BackupExtras
                 using (var output = new FileStream(stagePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     input.CopyTo(output);
 
+                // JSON extras are redacted in cloud/local archives. Preserve the current
+                // device-bound values while restoring the historical business settings.
+                if (Path.GetExtension(relative).Equals(".json", StringComparison.OrdinalIgnoreCase) && File.Exists(target))
+                {
+                    var restoredNode = JsonNode.Parse(File.ReadAllText(stagePath))
+                        ?? throw new InvalidDataException($"Backup JSON '{relative}' is empty.");
+                    var currentNode = JsonNode.Parse(File.ReadAllText(target))
+                        ?? throw new InvalidDataException($"Current JSON '{relative}' is empty and cannot be safely merged.");
+                    RestoreSensitiveValues(restoredNode, currentNode);
+                    File.WriteAllText(stagePath, restoredNode.ToJsonString());
+                }
+
                 string? previous = null;
                 var existed = File.Exists(target);
                 if (existed)
@@ -200,13 +227,65 @@ public static class BackupExtras
                     Directory.CreateDirectory(Path.GetDirectoryName(previous)!);
                     File.Copy(target, previous, false);
                 }
-                staged.Add((target, stagePath, previous, existed));
+                desired.Add(relative);
+                staged.Add((relative, target, stagePath, previous, existed));
+            }
+
+            // Build a durable, local pre-restore safety archive of every currently
+            // managed extra file before changing or deleting anything.
+            Directory.CreateDirectory(backupsRoot);
+            using (var safety = ZipFile.Open(safetyArchive, ZipArchiveMode.Create))
+            {
+                if (Directory.Exists(root))
+                {
+                    foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                    {
+                        var relative = Path.GetRelativePath(root, file);
+                        if (!IsExtra(relative)) continue;
+                        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+                        var info = new FileInfo(file);
+                        if (info.Length > MaxFileBytes)
+                            throw new InvalidDataException($"Current app data file '{relative}' exceeds the safety-backup limit.");
+                        var entry = safety.CreateEntry(Prefix + relative.Replace('\\', '/'), CompressionLevel.Optimal);
+                        using var source = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        using var destination = entry.Open();
+                        source.CopyTo(destination);
+                    }
+                }
+            }
+            safetyArchiveComplete = true;
+
+            // A manifest means the archive is a complete managed-file snapshot. Remove
+            // only app-managed files absent from it; secrets, device identity, Backups,
+            // cache, temp, databases and unknown protected files are never candidates.
+            if (hasManifest)
+            {
+                foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                {
+                    var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+                    if (!IsExtra(relative) || desired.Contains(relative)) continue;
+                    if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
+                    var target = Path.GetFullPath(file);
+                    if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Current app data contains a path outside the Cashier Gold data folder.");
+                    var previous = Path.Combine(rollbackRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(previous)!);
+                    File.Copy(target, previous, false);
+                    staged.Add((relative, target, string.Empty, previous, true));
+                }
             }
 
             foreach (var item in staged)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(item.Target)!);
-                File.Move(item.Staged, item.Target, true);
+                if (item.Staged.Length == 0)
+                {
+                    if (File.Exists(item.Target)) File.Delete(item.Target);
+                }
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(item.Target)!);
+                    File.Move(item.Staged, item.Target, true);
+                }
                 applied.Add((item.Target, item.Previous, item.Existed));
             }
             return applied.Count;
@@ -219,7 +298,10 @@ public static class BackupExtras
                 try
                 {
                     if (item.Existed && item.Previous is not null)
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(item.Target)!);
                         File.Copy(item.Previous, item.Target, true);
+                    }
                     else if (File.Exists(item.Target))
                         File.Delete(item.Target);
                 }
@@ -238,6 +320,31 @@ public static class BackupExtras
             try { if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true); } catch { }
             if (!preserveRollbackFiles)
                 try { if (Directory.Exists(rollbackRoot)) Directory.Delete(rollbackRoot, true); } catch { }
+            if (!safetyArchiveComplete)
+                try { if (File.Exists(safetyArchive)) File.Delete(safetyArchive); } catch { }
         }
     }
+
+    private static void RestoreSensitiveValues(JsonNode? restored, JsonNode? current)
+    {
+        if (restored is JsonObject restoredObject && current is JsonObject currentObject)
+        {
+            foreach (var item in restoredObject.ToList())
+            {
+                if (IsSensitiveProperty(item.Key))
+                {
+                    if (currentObject.TryGetPropertyValue(item.Key, out var currentValue))
+                        restoredObject[item.Key] = currentValue?.DeepClone();
+                }
+                else if (currentObject.TryGetPropertyValue(item.Key, out var matchingCurrent))
+                    RestoreSensitiveValues(item.Value, matchingCurrent);
+            }
+        }
+        else if (restored is JsonArray restoredArray && current is JsonArray currentArray)
+        {
+            for (var i = 0; i < Math.Min(restoredArray.Count, currentArray.Count); i++)
+                RestoreSensitiveValues(restoredArray[i], currentArray[i]);
+        }
+    }
+
 }
