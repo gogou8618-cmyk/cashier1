@@ -202,7 +202,7 @@ export const SalesView: React.FC<Props> = ({
           ? 100
           : 0
         : ((actualCash - previousActualCash) / previousActualCash) * 100;
-    return { actualCash, previousActualCash, change, up: change >= 0 };
+    return { totalExpenses, actualCash, previousActualCash, change, up: change >= 0 };
   }, [detailShift, parsedShifts]);
 
   return (
@@ -577,7 +577,7 @@ export const SalesView: React.FC<Props> = ({
                   { label: tr(english, 'إجمالي البيع بالبطاقة', 'Total Card Sales'), value: detailShift.cardSales, strong: false, icon: 'pay_card' as DesktopIconName },
                   { label: tr(english, 'دفع فاتورة لتاجر', 'Trader Payments'), value: detailShift.traderPayments, strong: false, icon: 'trader_bill' as DesktopIconName },
                   { label: tr(english, 'شراء منتج للمحل', 'Shop Purchases'), value: detailShift.shopPurchases, strong: false, icon: 'shop_cost' as DesktopIconName },
-                  { label: tr(english, 'إجمالي المصروفات', 'Total Expenses'), value: totalExpenses, strong: false, icon: 'expense_log' as DesktopIconName },
+                  { label: tr(english, 'إجمالي المصروفات', 'Total Expenses'), value: shiftComparison.totalExpenses, strong: false, icon: 'expense_log' as DesktopIconName },
                   {
                     label: tr(english, 'صافي الشفت بعد خصم المصروفات', 'Net Shift After Expenses'),
                     value: shiftComparison.actualCash,
