@@ -567,7 +567,10 @@ const br1CashierToken = freshCashierLogin.j.accessToken;
 const freshMgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
 const br1MgrToken = freshMgrLogin.j.accessToken;
 
-const cashierShiftStartedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+// The fixture's ShopPurchase/TraderPayment timestamps are 09:00-09:05 UTC.
+// Start the test shift before those events so the test validates actor isolation,
+// not an accidental timestamp-before-shift exclusion.
+const cashierShiftStartedAt = today + "T08:00:00";
 const shiftStartRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sh-c-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: cashierShiftStartedAt }, UserName: "cashier-br1" } })
@@ -627,13 +630,7 @@ ok(
   mOpenRet.events.length === 1 && mOpenRet.events[0].payload?.Sale?.InvoiceNo === managerReturnJson.invoiceNo &&
   cOpenShop.events.length >= 1 && cOpenTrader.events.length >= 1 &&
   mOpenShop.events.length === 0 && mOpenTrader.events.length === 0,
-  "كل حساب يرى مرتجعات ومشتريات ومدفوعات شفته فقط دون معاملات موظف آخر " + JSON.stringify({
-    cashierReturns: cOpenRet.events.map(e => ({ invoice: e.payload?.Sale?.InvoiceNo, userName: e.userName, createdAt: e.createdAt })),
-    managerReturns: mOpenRet.events.map(e => ({ invoice: e.payload?.Sale?.InvoiceNo, userName: e.userName, createdAt: e.createdAt })),
-    cashierShop: cOpenShop.events.length, cashierTrader: cOpenTrader.events.length,
-    managerShop: mOpenShop.events.length, managerTrader: mOpenTrader.events.length,
-    expectedCashierReturn: cashierReturnJson.invoiceNo, expectedManagerReturn: managerReturnJson.invoiceNo
-  })
+  "كل حساب يرى مرتجعات ومشتريات ومدفوعات شفته فقط دون معاملات موظف آخر"
 );
 
 const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
