@@ -373,13 +373,10 @@ function isGoldAdmin(auth) {
   return !!auth.viaMasterKey || (!!auth.viaUserToken && auth.userRole === "admin" && String(auth.username || "").trim().toLowerCase() === "gold");
 }
 
-function isShiftScopedExpenseEvent(entityType, p) {
-  if (entityType === "ShopPurchase" || entityType === "TraderPayment") return true;
-  if (entityType !== "Expense") return false;
-  const category = String(p?.Category || p?.category || "").trim();
-  const desc = String(p?.Expense?.Description || p?.expense?.description || p?.Description || p?.description || "").trim();
-  return category === "ShopPurchase" || category === "TraderPayment" ||
-    desc.startsWith("شراء منتج للمحل:") || desc.startsWith("دفع فاتورة لتاجر:");
+function isShiftScopedExpenseEvent(entityType) {
+  // Every expense is part of the employee's shift ledger, not only shop purchases
+  // and trader payments. Owner/Admin history remains unfiltered by this staff-only path.
+  return entityType === "ShopPurchase" || entityType === "TraderPayment" || entityType === "Expense";
 }
 
 function isOwnerOrAdminActor(auth) {
