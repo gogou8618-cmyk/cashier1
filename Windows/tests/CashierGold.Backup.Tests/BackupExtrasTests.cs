@@ -127,7 +127,7 @@ public sealed class BackupExtrasTests
                 using (var writer = new StreamWriter(prior.CreateEntry("extra/future/keep.txt").Open(), Encoding.UTF8))
                     writer.Write("old");
             }
-            BackupExtras.RecordManagedFilesFromArchive(priorBackup);
+            BackupExtras.RecordManagedFilesFromArchive(priorBackup, root);
 
             using var memory = new MemoryStream();
             using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, true))
