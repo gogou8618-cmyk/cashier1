@@ -183,8 +183,9 @@ export const SalesView: React.FC<Props> = ({
   // Previous shift lookup matching desktop SalesPage.xaml.cs
   const shiftComparison = useMemo(() => {
     if (!detailShift) return null;
+    const totalSales = detailShift.cashSales + detailShift.cardSales;
     const totalExpenses = detailShift.traderPayments + detailShift.shopPurchases;
-    const actualCash = (detailShift.cashSales + detailShift.cardSales) - totalExpenses;
+    const actualCash = totalSales - totalExpenses;
     const prev = parsedShifts
       .filter(
         (x) =>
@@ -202,7 +203,7 @@ export const SalesView: React.FC<Props> = ({
           ? 100
           : 0
         : ((actualCash - previousActualCash) / previousActualCash) * 100;
-    return { totalExpenses, actualCash, previousActualCash, change, up: change >= 0 };
+    return { totalSales, totalExpenses, actualCash, previousActualCash, change, up: change >= 0 };
   }, [detailShift, parsedShifts]);
 
   return (
@@ -388,7 +389,7 @@ export const SalesView: React.FC<Props> = ({
                 ) : (
                   parsedShifts.map((sh) => {
                     const isOpen = sh.status.toLowerCase() === 'open';
-                    const actualCash = Math.max(0, (sh.cashSales + sh.cardSales) - sh.traderPayments - sh.shopPurchases);
+                    const actualCash = (sh.cashSales + sh.cardSales) - sh.traderPayments - sh.shopPurchases;
                     return (
                       <tr key={sh.key} onClick={() => setDetailShift(sh)} className="cursor-pointer">
                         <td className="py-3 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>{sh.userName}</td>
@@ -575,7 +576,8 @@ export const SalesView: React.FC<Props> = ({
                 [
                   { label: tr(english, 'إجمالي البيع النقدي', 'Total Cash Sales'), value: detailShift.cashSales, strong: false, icon: 'pay_cash' as DesktopIconName },
                   { label: tr(english, 'إجمالي البيع بالبطاقة', 'Total Card Sales'), value: detailShift.cardSales, strong: false, icon: 'pay_card' as DesktopIconName },
-                  { label: tr(english, 'دفع فاتورة لتاجر', 'Trader Payments'), value: detailShift.traderPayments, strong: false, icon: 'trader_bill' as DesktopIconName },
+                  { label: tr(english, 'إجمالي المبيعات قبل خصم المصروفات', 'Total Sales Before Expenses'), value: shiftComparison.totalSales, strong: false, icon: 'pay_cash' as DesktopIconName },
+                  { label: tr(english, 'دفع فاتورة لتاجر', value: detailShift.traderPayments, strong: false, icon: 'trader_bill' as DesktopIconName },
                   { label: tr(english, 'شراء منتج للمحل', 'Shop Purchases'), value: detailShift.shopPurchases, strong: false, icon: 'shop_cost' as DesktopIconName },
                   { label: tr(english, 'إجمالي المصروفات', 'Total Expenses'), value: shiftComparison.totalExpenses, strong: false, icon: 'expense_log' as DesktopIconName },
                   {
