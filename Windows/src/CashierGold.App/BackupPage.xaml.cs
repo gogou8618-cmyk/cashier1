@@ -507,9 +507,66 @@ public partial class BackupPage : Page
                     throw new InvalidOperationException("Restore settings failed. The original database and settings were rolled back.", settingsError);
                 }
             }
-            try { BackupExtras.RestoreFrom(archive, dataDir); } catch { /* optional files must not interrupt database recovery */ }
-            LanguageManager.Box((ar ? "تم استرجاع النسخة والتحقق منها ✓\n" : "Backup restored and verified ✓\n") + Describe(afterCounts)
-                + "\n\n" + (ar ? "أغلق البرنامج وافتحه مرة أخرى لإعادة تحميل البيانات." : "Close and reopen the program to reload the data."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
+            int restoredExtraFiles;
+            try
+            {
+                restoredExtraFiles = BackupExtras.RestoreFrom(archive, dataDir);
+            }
+            catch (Exception extrasError)
+            {
+                // Extra files, database, and settings form one restore operation.
+                // If any extra file cannot be restored, roll the database and settings back too.
+                Exception? databaseRollbackError = null;
+                Exception? settingsRollbackError = null;
+                try
+                {
+                    if (databaseReplaced && databaseExistedBeforeRestore && safetyDbValidated && safetyDb is not null)
+                    {
+                        using var safetySource = new SqliteConnection(new SqliteConnectionStringBuilder
+                        {
+                            DataSource = safetyDb, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 30
+                        }.ToString());
+                        using var liveRollback = new SqliteConnection(new SqliteConnectionStringBuilder
+                        {
+                            DataSource = DbPath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 30
+                        }.ToString());
+                        safetySource.Open();
+                        liveRollback.Open();
+                        safetySource.BackupDatabase(liveRollback);
+                    }
+                    else if (!databaseExistedBeforeRestore)
+                    {
+                        foreach (var path in new[] { DbPath, DbPath + "-wal", DbPath + "-shm" })
+                            try { if (File.Exists(path)) File.Delete(path); } catch { }
+                    }
+                }
+                catch (Exception ex) { databaseRollbackError = ex; }
+
+                try
+                {
+                    if (settingsPath is not null)
+                    {
+                        if (settingsExistedBeforeRestore && settingsSafety is not null && File.Exists(settingsSafety))
+                            File.Copy(settingsSafety, settingsPath, true);
+                        else if (!settingsExistedBeforeRestore && File.Exists(settingsPath))
+                            File.Delete(settingsPath);
+                    }
+                }
+                catch (Exception ex) { settingsRollbackError = ex; }
+
+                if (databaseRollbackError is not null || settingsRollbackError is not null)
+                {
+                    var rollbackErrors = new List<Exception> { extrasError };
+                    if (databaseRollbackError is not null) rollbackErrors.Add(databaseRollbackError);
+                    if (settingsRollbackError is not null) rollbackErrors.Add(settingsRollbackError);
+                    throw new AggregateException("Extra-file restore failed and one or more database/settings rollback operations also failed. Recovery files were retained.", rollbackErrors);
+                }
+                throw new InvalidOperationException("Extra-file restore failed. The original database and settings were rolled back.", extrasError);
+            }
+
+            LanguageManager.Box((ar ? "تم استرجاع النسخة والتحقق منها ✓\\n" : "Backup restored and verified ✓\\n") + Describe(afterCounts)
+                + (ar ? $"\\nالملفات الإضافية المستعادة: {restoredExtraFiles}" : $"\\nAdditional files restored: {restoredExtraFiles}")
+                + "\\n\\n" + (ar ? "أغلق البرنامج وافتحه مرة أخرى لإعادة تحميل البيانات." : "Close and reopen the program to reload the data."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
             RefreshStatus();
             return true;
         }
