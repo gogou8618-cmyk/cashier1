@@ -759,7 +759,7 @@ public partial class BackupPage : Page
         var configured = MegaBackupUploader.IsConfigured;
         var profileLabel = Environment.GetEnvironmentVariable("CASHIERGOLD_PROFILE");
         if (string.IsNullOrWhiteSpace(profileLabel)) profileLabel = "MAIN";
-        var r2Status = !configured
+        var megaStatus = !configured
             ? (ar ? "الإعداد غير مكتمل" : "Configuration incomplete")
             : lastUploadVerified
                 ? (ar ? $"آخر رفع تم التحقق منه بنجاح: {uploadStamp}" : $"Last upload verified successfully: {uploadStamp}")
@@ -769,8 +769,8 @@ public partial class BackupPage : Page
             ? (ar ? "تحذير: تعذر قراءة إعدادات النسخ سابقًا، وتم إيقاف النسخ التلقائي حتى تحفظ إعدادات سليمة." : "Warning: backup settings were unreadable; automatic backups are disabled until valid settings are saved.")
             : "";
         StatusText.Text = (ar
-            ? $"حالة الإنترنت: {(online ? "متصل بالشبكة" : "غير متصل")}\nإعداد MEGA: {r2Status}\nملف التعريف: {profileLabel}\nالنسخة المحلية الحالية: {currentStamp}\nالنسخة المحلية السابقة: {previousStamp}\nآخر رفع ناجح مسجل: {uploadStamp}\nمجلد البيانات: {dataDir}\nمجلد النسخ: {backupDir}\nمستخدم الجلسة: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "غير معروف"}"
-            : $"Internet: {(online ? "Network available" : "Offline")}\nMEGA setup: {r2Status}\nProfile: {profileLabel}\nCurrent local backup: {currentStamp}\nPrevious local backup: {previousStamp}\nLast successful upload recorded: {uploadStamp}\nData root: {dataDir}\nBackup folder: {backupDir}\nSession user: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "Unknown"}")
+            ? $"حالة الإنترنت: {(online ? "متصل بالشبكة" : "غير متصل")}\nإعداد MEGA: {megaStatus}\nملف التعريف: {profileLabel}\nالنسخة المحلية الحالية: {currentStamp}\nالنسخة المحلية السابقة: {previousStamp}\nآخر رفع ناجح مسجل: {uploadStamp}\nمجلد البيانات: {dataDir}\nمجلد النسخ: {backupDir}\nمستخدم الجلسة: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "غير معروف"}"
+            : $"Internet: {(online ? "Network available" : "Offline")}\nMEGA setup: {megaStatus}\nProfile: {profileLabel}\nCurrent local backup: {currentStamp}\nPrevious local backup: {previousStamp}\nLast successful upload recorded: {uploadStamp}\nData root: {dataDir}\nBackup folder: {backupDir}\nSession user: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "Unknown"}")
             + (preferencesWarning.Length == 0 ? "" : "\n" + preferencesWarning);
         CloudStatusText.Text = configured
             ? (ar ? $"MEGA: الإعدادات موجودة | آخر رفع ناجح: {uploadStamp}" : $"MEGA: configured | Last successful upload: {uploadStamp}")
