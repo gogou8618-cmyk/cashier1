@@ -442,12 +442,12 @@ public partial class BackupPage : Page
         try
         {
             RequireAuthorization();
+            // Always snapshot the live database immediately before a manual upload.
+            // This avoids uploading a stale CashierGold_Current.zip left by an earlier run.
+            if (!AutomaticLocalBackup.TryCreateForManualUpload())
+                throw new InvalidOperationException(LanguageManager.IsArabic ? "تعذر إنشاء نسخة حديثة للرفع." : "Could not create a fresh backup for upload.");
             var current = Path.Combine(backupDir, "CashierGold_Current.zip");
-            if (!File.Exists(current))
-            {
-                Create_Click(sender, e);
-                if (!File.Exists(current)) return;
-            }
+            if (!File.Exists(current)) throw new FileNotFoundException("Fresh backup archive was not created.", current);
             UploadCloudButton.IsEnabled = false;
             CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تشفير النسخة ورفعها إلى MEGA..." : "Encrypting and uploading to MEGA...";
             await MegaBackupUploader.UploadNowAsync(current);
