@@ -720,6 +720,17 @@ ok(ownerNoShiftExpense.status === 201, "صاحب الشركة يستطيع تس�
   ok(replay.s === 200 && replay.j.rejected.length === 1, "منع مفتاح الفرع من إعادة نشر بيانات فرع آخر");
 }
 
+// Restore branch directory events may not overwrite the authoritative branch registry.
+{
+  const oldBranchSnapshot = env2("RESTORE-BRANCH-META", "MAIN", "Branch", "Upsert", {
+    Id: 99, Code: "BR1", Name: "Old Backup Branch Name", IsActive: false
+  });
+  const replay = await call("POST", "/api/sync/restore-replay", "owner-secret", [oldBranchSnapshot]);
+  const storedBranchEvent = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND event_id='MAIN:RESTORE-BRANCH-META'").first();
+  const restoredBranch = JSON.parse(storedBranchEvent.payload);
+  ok(replay.s === 200 && restoredBranch.Name === "فرع 1" && restoredBranch.IsActive === true, "استعادة بيانات الفروع لا تستبدل اسم أو حالة الفرع الأحدث المسجل في الخادم");
+}
+
 // A restored old product must never roll back a newer unified sale price.
 {
   const oldProduct = env2("RESTORE-PRODUCT-OLD", "CENTRAL", "Product", "Upsert", {
