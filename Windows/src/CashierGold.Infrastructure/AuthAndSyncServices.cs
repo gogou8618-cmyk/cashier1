@@ -67,7 +67,7 @@ public sealed class SyncService
         {
             var cfg = AppSettingsStore.Load();
             (bool ok, string message) restoreReplay = (true, "");
-            if (RestoreSyncService.HasPending)
+            if (RestoreSyncService.ShouldRetry)
             {
                 // A restore may have been offline or interrupted. Retry its idempotent
                 // full replay before normal incremental sync on the next sync cycle.
