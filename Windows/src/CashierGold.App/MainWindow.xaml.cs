@@ -28,7 +28,9 @@ public partial class MainWindow : Window
         ApplyLanguage();
         HeaderUserName.Text = $"{Session.CurrentUser?.DisplayName ?? (LanguageManager.IsArabic ? "مدير النظام" : "System Administrator")} — {RoleName(Session.CurrentUser?.Role)}";
         ApplyPermissions();
-        if (Session.Can("Home")) Navigate(HomeBtn, new DashboardPage(), LanguageManager.IsArabic ? "الرئيسية" : "Dashboard");
+        if (Session.IsGoldAdmin && Session.CurrentUser?.BranchId == null)
+            Navigate(BranchesBtn, new BranchesPage(), LanguageManager.IsArabic ? "الفروع — إضافة الفرع الأول" : "Branches — Add first branch");
+        else if (Session.Can("Home")) Navigate(HomeBtn, new DashboardPage(), LanguageManager.IsArabic ? "الرئيسية" : "Dashboard");
         else Navigate(PosBtn, new PosPage(), LanguageManager.IsArabic ? "الكاشير" : "Cashier");
         UpdateClock();
         clockTimer.Interval = TimeSpan.FromSeconds(1);
@@ -37,7 +39,7 @@ public partial class MainWindow : Window
 
         syncTimer.Tick += async (_, __) => await SyncNow();
         ApplySyncSettings();
-        Loaded += async (_, __) => { if (AppSettingsStore.Load().SyncOnStartup) await SyncNow(); };
+        Loaded += async (_, __) => { var cfg = AppSettingsStore.Load(); if (cfg.SyncOnStartup && !string.IsNullOrWhiteSpace(cfg.BranchCode)) await SyncNow(); };
         Closing += (_, __) =>
         {
             // مزامنة عند الإغلاق: محاولة قصيرة لا تمنع الإغلاق عند انقطاع الإنترنت.
@@ -45,7 +47,7 @@ public partial class MainWindow : Window
             try
             {
                 var cfg = AppSettingsStore.Load();
-                if (cfg.SyncOnClose && !string.IsNullOrWhiteSpace(cfg.ServerUrl))
+                if (cfg.SyncOnClose && !string.IsNullOrWhiteSpace(cfg.ServerUrl) && !string.IsNullOrWhiteSpace(cfg.BranchCode))
                     Task.Run(() => new SyncService().SyncAsync()).Wait(TimeSpan.FromSeconds(Math.Clamp(cfg.TimeoutSeconds, 3, 10)));
             }
             catch { }
@@ -112,6 +114,8 @@ public partial class MainWindow : Window
     {
         var cfg = AppSettingsStore.Load();
         syncTimer.Stop();
+        // Do not run branch synchronization before the first branch is registered.
+        if (string.IsNullOrWhiteSpace(cfg.BranchCode)) return;
         // المزامنة التلقائية ثابتة: كل دقيقة في كل الفروع.
         syncTimer.Interval = TimeSpan.FromMinutes(1);
         syncTimer.Start();
@@ -127,22 +131,38 @@ public partial class MainWindow : Window
 
     void ApplyPermissions()
     {
-        HomeBtn.Visibility = Session.Can("Home") ? Visibility.Visible : Visibility.Collapsed;
-        PosBtn.Visibility = Session.Can("POS") ? Visibility.Visible : Visibility.Collapsed;
+        bool firstBranchRequired = Session.IsGoldAdmin && Session.CurrentUser?.BranchId == null;
+        HomeBtn.Visibility = !firstBranchRequired && Session.Can("Home") ? Visibility.Visible : Visibility.Collapsed;
+        PosBtn.Visibility = !firstBranchRequired && Session.Can("POS") ? Visibility.Visible : Visibility.Collapsed;
         CashierFlyoutHost.Visibility = PosBtn.Visibility;
-        StockBtn.Visibility = Session.Can("Stock") ? Visibility.Visible : Visibility.Collapsed;
-        SalesBtn.Visibility = Session.Can("Sales") ? Visibility.Visible : Visibility.Collapsed;
-        PurchasesBtn.Visibility = Session.Can("Purchases") ? Visibility.Visible : Visibility.Collapsed;
-        TransfersBtn.Visibility = Session.Can("Transfers") ? Visibility.Visible : Visibility.Collapsed;
+        StockBtn.Visibility = !firstBranchRequired && Session.Can("Stock") ? Visibility.Visible : Visibility.Collapsed;
+        SalesBtn.Visibility = !firstBranchRequired && Session.Can("Sales") ? Visibility.Visible : Visibility.Collapsed;
+        PurchasesBtn.Visibility = !firstBranchRequired && Session.Can("Purchases") ? Visibility.Visible : Visibility.Collapsed;
+        TransfersBtn.Visibility = !firstBranchRequired && Session.Can("Transfers") ? Visibility.Visible : Visibility.Collapsed;
         BranchesBtn.Visibility = Session.Can("Branches") ? Visibility.Visible : Visibility.Collapsed;
         ReportsBtn.Visibility = Session.Can("Reports") ? Visibility.Visible : Visibility.Collapsed;
-        UsersBtn.Visibility = Session.Can("Users") ? Visibility.Visible : Visibility.Collapsed;
+        UsersBtn.Visibility = !firstBranchRequired && Session.Can("Users") ? Visibility.Visible : Visibility.Collapsed;
         SettingsBtn.Visibility = Session.Can("Settings") ? Visibility.Visible : Visibility.Collapsed;
         BackupBtn.Visibility = Session.Can("Backup") ? Visibility.Visible : Visibility.Collapsed;
-        ReturnsBtn.Visibility = Session.Can("Returns") ? Visibility.Visible : Visibility.Collapsed;
-        ShopPurchaseBtn.Visibility = Session.Can("ShopPurchase") ? Visibility.Visible : Visibility.Collapsed;
-        TraderPaymentBtn.Visibility = Session.Can("TraderPayment") ? Visibility.Visible : Visibility.Collapsed;
-        ExpensesLogBtn.Visibility = Session.Can("ExpensesLog") ? Visibility.Visible : Visibility.Collapsed;
+        ReturnsBtn.Visibility = !firstBranchRequired && Session.Can("Returns") ? Visibility.Visible : Visibility.Collapsed;
+        ShopPurchaseBtn.Visibility = !firstBranchRequired && Session.Can("ShopPurchase") ? Visibility.Visible : Visibility.Collapsed;
+        TraderPaymentBtn.Visibility = !firstBranchRequired && Session.Can("TraderPayment") ? Visibility.Visible : Visibility.Collapsed;
+        ExpensesLogBtn.Visibility = !firstBranchRequired && Session.Can("ExpensesLog") ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void OnFirstBranchCreated()
+    {
+        using (var db = new AppDbContext())
+        {
+            var current = Session.CurrentUser;
+            if (current != null)
+            {
+                var saved = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == current.Id);
+                if (saved != null) current.BranchId = saved.BranchId;
+            }
+        }
+        ApplyPermissions();
+        if (Session.Can("Home")) Navigate(HomeBtn, new DashboardPage(), LanguageManager.IsArabic ? "الرئيسية" : "Dashboard");
     }
 
     void Navigate(Button button, Page page, string title)
@@ -165,6 +185,11 @@ public partial class MainWindow : Window
     }
     static bool RequireFeature(string feature)
     {
+        if (Session.IsGoldAdmin && Session.CurrentUser?.BranchId == null && feature is not ("Branches" or "Settings" or "Backup"))
+        {
+            LanguageManager.Box(LanguageManager.T("أضف الفرع الأول من صفحة الفروع قبل استخدام صفحات التشغيل."));
+            return false;
+        }
         if (Session.Can(feature)) return true;
         LanguageManager.Box(LanguageManager.T("غير مصرح لك بفتح هذه الصفحة."));
         return false;
