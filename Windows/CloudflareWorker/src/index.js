@@ -1718,20 +1718,9 @@ async function handleAdmin(req, url, env, auth) {
   }
 
   if (path === "/api/admin/backup/cloud" && m === "POST") {
-    const b = await req.json().catch(() => ({}));
-    const branchCode = b.branchCode ? String(b.branchCode).trim().toUpperCase() : "ALL";
-    const snapshot = await buildCompanyBackupSnapshot(env, auth.companyCode);
-    const snapshotText = JSON.stringify(snapshot);
-    if (!snapshotText || snapshotText.length < 20) return { status: 500, body: { error: "تعذر تجهيز بيانات النسخة الاحتياطية" } };
-    const id = `bk_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
-    const stored = await storeBackupArtifact(env, {
-      id, companyCode: auth.companyCode, branchCode, kind: "cloud",
-      label: String(b.label || `Cloud_${auth.companyCode}_${now().slice(0, 10)}`),
-      snapshotText, encrypted: true, createdBy: auth.username || "owner"
-    });
-    await pruneOldCloudBackups(env, auth.companyCode, branchCode, 2);
-    await recordBackupActivity(env, auth.companyCode, "رفع سحابي مشفر", "نجاح", auth.username || "owner", `${snapshot.eventsCount} عملية · AES-256-GCM`);
-    return { status: 201, body: { ok: true, id, branchCode, ...stored, eventsCount: snapshot.eventsCount, branchesCount: snapshot.branches.length, createdAt: now() } };
+    // Full cloud backups are MEGA-only in the Windows desktop application.
+    // Keep historical D1 rows untouched, but reject all new D1 snapshot writes.
+    return { status: 410, body: { error: "D1 cloud backups are disabled. Use the existing MEGA backup in the Windows desktop app." } };
   }
 
   const backupCloudGet = path.match(/^\/api\/admin\/backup\/cloud\/([^/]+)$/);
