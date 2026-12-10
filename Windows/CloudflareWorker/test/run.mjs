@@ -495,7 +495,8 @@ const goldAfterRestore = await env.DB.prepare("SELECT password_hash,role,active 
 const restoredPending = await env.DB.prepare("SELECT event_row FROM price_changes WHERE company_code='MAIN' AND barcode='111' AND new_price=66 AND status='pending'").first();
 ok(exportedSnap.priceChanges.some(p => p.barcode === "111" && p.new_price === 66 && p.status === "pending"), "تضمين طلبات الأسعار المعلقة في النسخة قبل الاستعادة");
 const rebuiltReturnBalances = await env.DB.prepare("SELECT COUNT(*) c FROM mobile_return_balances WHERE company_code='MAIN'").first();
-ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck, "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية");
+ok(restoreRes.status === 200 && restoreJson.ok === true && !!restoreJson.safetyBackupId && !postRestoreCheck,
+  "الاستعادة تعيد نقطة النسخة وتنشئ نسخة أمان تلقائية " + JSON.stringify({ status: restoreRes.status, body: restoreJson, postRestoreEventStillExists: !!postRestoreCheck }));
 ok(restoredOwner?.display_name === ownerBeforeRestore?.display_name, "استعادة أسماء المستخدمين وأدوارهم من بيانات النسخة");
 ok(disabledPostSnapshotUser?.active === 0 && disabledPostSnapshotBranch?.active === 0, "تعطيل المستخدمين والفروع التي أُنشئت بعد تاريخ النسخة دون حذفها");
 ok(restoreJson.restoredBranchKeys.some(b => b.code === "BR2" && !!b.key && b.key !== k1), "إرجاع مفتاح جديد للفرع الذي أعيد إنشاؤه بعد فقد مفتاحه القديم");
