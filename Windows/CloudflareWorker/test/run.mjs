@@ -625,6 +625,19 @@ const ownerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/m
 const ownerCrossBranchTransferJson = await ownerCrossBranchTransfer.json();
 ok(ownerCrossBranchTransfer.status === 201, "السماح لصاحب الشركة بالتحويل بين الفروع: " + JSON.stringify({ status: ownerCrossBranchTransfer.status, body: ownerCrossBranchTransferJson }));
 
+const purchaseSummaryBeforeRes = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=BR1", {
+  headers: { Authorization: `Bearer ${br1MgrToken}` }
+}), env);
+const purchaseSummaryBefore = await purchaseSummaryBeforeRes.json();
+const purchaseOriginalPush = await call("POST", "/api/sync/push", b1, [
+  env2("PURCHASE-ORIGINAL-SNAPSHOT-1", "BR1", "Purchase", "Create", {
+    Purchase: { Id: 501, InvoiceNo: "P-EDIT-501", CreatedAt: today + "T09:00:00", Total: 20 },
+    BranchCode: "BR1",
+    Items: [{ Barcode: "SKU-BR1", Name: "Product BR1", Quantity: 2, UnitPrice: 10, Total: 20 }]
+  })
+]);
+ok(purchaseOriginalPush.s === 200 && purchaseOriginalPush.j.acceptedEventIds?.includes("PURCHASE-ORIGINAL-SNAPSHOT-1"), "قبول فاتورة المشتريات الأصلية قبل تعديلها");
+
 const purchaseEditPush = await call("POST", "/api/sync/push", b1, [
   env2("PURCHASE-EDIT-SNAPSHOT-1", "BR1", "PurchaseEdit", "Create", {
     Purchase: { Id: 501, InvoiceNo: "P-EDIT-501", CreatedAt: today + "T09:00:00", Total: 30 },
@@ -648,6 +661,17 @@ const cashierPurchaseEditRead = await worker.fetch(new Request("https://x/api/mo
 }), env);
 const cashierPurchaseEditJson = await cashierPurchaseEditRead.json();
 ok(cashierPurchaseEditRead.status === 200 && cashierPurchaseEditJson.events?.some(ev => ev.entityType === "PurchaseEdit" && ev.payload?.Purchase?.InvoiceNo === "P-EDIT-501"), "الكاشير يستطيع قراءة تعديل فاتورة مشتريات في فرعه");
+
+const purchaseSummaryAfterRes = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=BR1", {
+  headers: { Authorization: `Bearer ${br1MgrToken}` }
+}), env);
+const purchaseSummaryAfter = await purchaseSummaryAfterRes.json();
+ok(
+  purchaseSummaryAfter.todayPurchasesTotal - purchaseSummaryBefore.todayPurchasesTotal === 30 &&
+  purchaseSummaryAfter.purchaseInvoices - purchaseSummaryBefore.purchaseInvoices === 1 &&
+  purchaseSummaryAfter.purchaseItems - purchaseSummaryBefore.purchaseItems === 3,
+  "ملخص اليوم يحتسب أحدث نسخة من فاتورة المشتريات بعد التعديل دون تكرارها"
+);
 
 // The fixture's ShopPurchase/TraderPayment timestamps are 09:00-09:05 UTC.
 // Start the test shift before those events so the test validates actor isolation,
