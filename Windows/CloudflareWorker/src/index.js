@@ -506,6 +506,161 @@ async function handlePush(req, env, auth) {
   return { status: 200, body: { accepted: accepted.length, acceptedEventIds: accepted, rejected } };
 }
 
+async function handleRestoreReplay(req, env, auth) {
+  if (auth.role === "owner" && !isGoldAdmin(auth))
+    return { status: 403, body: { error: "إعادة نشر النسخة المستعادة متاحة لحساب gold فقط" } };
+  if (auth.role !== "owner" && auth.role !== "branch")
+    return { status: 403, body: { error: "غير مصرح بإعادة نشر بيانات الاستعادة" } };
+
+  let list;
+  try { list = await req.json(); } catch { return { status: 400, body: { error: "JSON غير صالح" } }; }
+  if (!Array.isArray(list) || list.length > 100)
+    return { status: 400, body: { error: "يجب إرسال دفعة من 1 إلى 100 حدث" } };
+
+  const acceptedEventIds = [], rejected = [], skipped = [];
+  const allowed = new Set(["Product", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment", "StockDelta"]);
+  for (const e of list) {
+    const rawId = String(e?.eventId ?? e?.EventId ?? "").trim();
+    const rawBranch = String(e?.branchCode ?? e?.BranchCode ?? "").trim().toUpperCase();
+    const type = String(e?.entityType ?? e?.EntityType ?? "").trim();
+    const op = String(e?.operation ?? e?.Operation ?? "").trim();
+    const device = String(e?.deviceId ?? e?.DeviceId ?? "").trim();
+    const company = String(e?.companyCode ?? e?.CompanyCode ?? auth.companyCode).trim().toUpperCase();
+    const created = e?.createdAt ?? e?.CreatedAt ?? now();
+    let payload = e?.payload ?? e?.Payload ?? {};
+    if (typeof payload === "string") {
+      try { payload = JSON.parse(payload); } catch { rejected.push({ eventId: rawId, reason: "محتوى الحدث غير صالح" }); continue; }
+    }
+    if (!rawId || rawId.length > 200 || !rawBranch || !allowed.has(type) || !op || !payload || typeof payload !== "object" || Array.isArray(payload)) {
+      rejected.push({ eventId: rawId || null, reason: "حقول الاستعادة ناقصة أو غير صالحة" }); continue;
+    }
+    if (company !== auth.companyCode) {
+      rejected.push({ eventId: rawId, reason: "شركة أخرى" }); continue;
+    }
+    const payloadBranch = String(payload.BranchCode ?? payload.branchCode ?? payload.FromBranchCode ?? payload.fromBranchCode ?? "").trim().toUpperCase();
+    const branch = payloadBranch || rawBranch;
+    if (auth.role === "branch" && branch !== auth.code.toUpperCase()) {
+      rejected.push({ eventId: rawId, reason: "مفتاح الفرع لا يسمح بإعادة نشر بيانات فرع آخر" }); continue;
+    }
+    if (branch === "CENTRAL" && !isGoldAdmin(auth)) {
+      rejected.push({ eventId: rawId, reason: "بيانات الكتالوج المركزي تتطلب صلاحية gold" }); continue;
+    }
+    if (!(await isCompanyBranchValid(env, auth, branch))) {
+      rejected.push({ eventId: rawId, reason: "الفرع غير مسجل أو موقوف داخل الشركة" }); continue;
+    }
+    const validOperation = (type === "Product" && op === "Upsert") ||
+      (type === "Shift" && op === "Upsert") ||
+      (type === "StockDelta" && op === "Create") ||
+      (type !== "Product" && type !== "Shift" && type !== "StockDelta" && op === "Create");
+    if (!validOperation) {
+      rejected.push({ eventId: rawId, reason: "نوع العملية غير مدعوم في الاستعادة" }); continue;
+    }
+
+    const prefix = auth.companyCode + ":";
+    const storedEventId = rawId.toUpperCase().startsWith(prefix.toUpperCase()) ? prefix + rawId.slice(prefix.length) : prefix + rawId;
+    const exact = await env.DB.prepare("SELECT id FROM events WHERE company=? AND event_id=? LIMIT 1").bind(auth.companyCode, storedEventId).first();
+    if (exact) { acceptedEventIds.push(rawId); skipped.push({ eventId: rawId, reason: "موجود بالفعل" }); continue; }
+
+    const normalizedPayload = { ...payload };
+    let held = 0;
+    if (type === "Product") {
+      const barcode = String(payload.Barcode ?? payload.barcode ?? "").trim();
+      const name = String(payload.Name ?? payload.name ?? "").trim();
+      if (!barcode || !name) { rejected.push({ eventId: rawId, reason: "المنتج يحتاج اسمًا وباركود" }); continue; }
+      const existingProductEvent = await env.DB.prepare(
+        "SELECT payload FROM events WHERE company=? AND entity_type='Product' AND held=0 AND json_valid(payload) AND (json_extract(payload,'$.Barcode')=? OR json_extract(payload,'$.barcode')=?) ORDER BY id DESC LIMIT 1"
+      ).bind(auth.companyCode, barcode, barcode).first();
+      const currentPrice = await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code=? AND barcode=?").bind(auth.companyCode, barcode).first();
+      if (existingProductEvent) {
+        const cloudPayload = eventPayload(existingProductEvent.payload);
+        const cloudPrice = Number(currentPrice?.price ?? cloudPayload?.SalePrice ?? cloudPayload?.salePrice);
+        if (Number.isFinite(cloudPrice)) {
+          normalizedPayload.SalePrice = cloudPrice;
+          if (Object.prototype.hasOwnProperty.call(normalizedPayload, "salePrice")) normalizedPayload.salePrice = cloudPrice;
+        }
+        acceptedEventIds.push(rawId); skipped.push({ eventId: rawId, reason: "المنتج موجود في الكتالوج السحابي" }); continue;
+      }
+      if (currentPrice && Number.isFinite(Number(currentPrice.price))) {
+        normalizedPayload.SalePrice = Number(currentPrice.price);
+        if (Object.prototype.hasOwnProperty.call(normalizedPayload, "salePrice")) normalizedPayload.salePrice = Number(currentPrice.price);
+      } else if (auth.role === "branch") {
+        held = 1;
+      } else {
+        const price = Number(normalizedPayload.SalePrice ?? normalizedPayload.salePrice ?? 0);
+        if (!Number.isFinite(price) || price < 0) { rejected.push({ eventId: rawId, reason: "سعر المنتج غير صالح" }); continue; }
+      }
+    }
+
+    let businessDuplicate = null;
+    if (type === "Sale" || type === "Return") {
+      const sale = normalizedPayload.Sale ?? normalizedPayload.sale ?? normalizedPayload;
+      const invoice = String(sale.InvoiceNo ?? sale.invoiceNo ?? sale.InvoiceNumber ?? sale.invoiceNumber ?? "").trim();
+      if (invoice) businessDuplicate = await env.DB.prepare(
+        "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type=? AND operation='Create' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Sale.InvoiceNo'),json_extract(payload,'$.sale.invoiceNo'),json_extract(payload,'$.InvoiceNo'),json_extract(payload,'$.invoiceNo'))=? LIMIT 1"
+      ).bind(auth.companyCode, branch, type, invoice).first();
+    } else if (type === "Purchase") {
+      const purchase = normalizedPayload.Purchase ?? normalizedPayload.purchase ?? normalizedPayload;
+      const invoice = String(purchase.InvoiceNo ?? purchase.invoiceNo ?? "").trim();
+      if (invoice) businessDuplicate = await env.DB.prepare(
+        "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Purchase' AND operation='Create' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Purchase.InvoiceNo'),json_extract(payload,'$.purchase.invoiceNo'))=? LIMIT 1"
+      ).bind(auth.companyCode, branch, invoice).first();
+    }
+    if (businessDuplicate) {
+      acceptedEventIds.push(rawId); skipped.push({ eventId: rawId, reason: "الفاتورة موجودة بالفعل؛ تم الحفاظ على سجل الخادم" }); continue;
+    }
+
+    const payloadText = JSON.stringify(normalizedPayload);
+    const insert = await env.DB.prepare(
+      "INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,?)"
+    ).bind(storedEventId, auth.companyCode, branch, device || null, type, op, payloadText, created || null, now(), held).run();
+    if (!(Number(insert.meta?.changes || 0) > 0)) {
+      acceptedEventIds.push(rawId); skipped.push({ eventId: rawId, reason: "تم استقباله في طلب متزامن" }); continue;
+    }
+
+    if (type === "Product" && held === 0 && isGoldAdmin(auth)) {
+      const barcode = String(normalizedPayload.Barcode ?? normalizedPayload.barcode).trim();
+      const price = Number(normalizedPayload.SalePrice ?? normalizedPayload.salePrice ?? 0);
+      await env.DB.prepare("INSERT OR IGNORE INTO product_prices_by_company(company_code,barcode,price,updated_at,decided_by) VALUES(?,?,?,?,?)")
+        .bind(auth.companyCode, barcode, price, now(), auth.username || "gold").run();
+    }
+    if (type === "Product" && held === 1) {
+      const barcode = String(normalizedPayload.Barcode ?? normalizedPayload.barcode).trim();
+      const price = Number(normalizedPayload.SalePrice ?? normalizedPayload.salePrice ?? 0);
+      const row = await env.DB.prepare("SELECT id FROM events WHERE company=? AND event_id=?").bind(auth.companyCode, storedEventId).first();
+      await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES(?,?,?,?,?,?,'pending',?,?)")
+        .bind(auth.companyCode, barcode, normalizedPayload.Name ?? normalizedPayload.name ?? null, null, price, branch, row?.id ?? null, now()).run();
+    }
+
+    if (type === "Sale" && op === "Create") {
+      const sale = normalizedPayload.Sale ?? normalizedPayload.sale ?? normalizedPayload;
+      const invoice = String(sale.InvoiceNo ?? sale.invoiceNo ?? "").trim();
+      const items = Array.isArray(normalizedPayload.Items) ? normalizedPayload.Items : [];
+      if (invoice) for (const item of items) {
+        const barcode = String(item.Barcode ?? item.barcode ?? "").trim(), qty = Number(item.Quantity ?? item.quantity ?? 0);
+        if (barcode && Number.isFinite(qty) && qty > 0) {
+          await env.DB.prepare("INSERT OR IGNORE INTO mobile_return_balances(company_code,branch_code,invoice_no,barcode,sold_quantity,returned_quantity) VALUES(?,?,?,?,?,0)")
+            .bind(auth.companyCode, branch, invoice, barcode, qty).run();
+        }
+      }
+    } else if (type === "Return" && op === "Create") {
+      const invoice = String(normalizedPayload.OriginalInvoiceNo ?? normalizedPayload.originalInvoiceNo ?? "").trim();
+      const items = Array.isArray(normalizedPayload.Items) ? normalizedPayload.Items : [];
+      if (invoice) for (const item of items) {
+        const barcode = String(item.Barcode ?? item.barcode ?? "").trim(), qty = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
+        if (barcode && Number.isFinite(qty) && qty > 0) {
+          await env.DB.prepare("UPDATE mobile_return_balances SET returned_quantity=MIN(sold_quantity,returned_quantity+?) WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=? AND barcode=?")
+            .bind(qty, auth.companyCode, branch, invoice, barcode).run();
+        }
+      }
+    }
+    acceptedEventIds.push(rawId);
+  }
+  const logBranch = auth.role === "branch" ? auth.code : String(list[0]?.branchCode ?? list[0]?.BranchCode ?? "");
+  await log(env, logBranch, "restore-replay", null, acceptedEventIds.length, rejected.length ? "partial" : "ok",
+    "مقبول " + acceptedEventIds.length + " · مكرر/محفوظ " + skipped.length + " · مرفوض " + rejected.length, auth.companyCode);
+  return { status: 200, body: { accepted: acceptedEventIds.length, acceptedEventIds, skipped, rejected } };
+}
+
 async function handlePull(url, env, auth) {
   const after = Number(url.searchParams.get("afterId") || 0) || 0;
   const branch = String(url.searchParams.get("branchCode") || "").trim();
@@ -2002,6 +2157,7 @@ export default {
           else if (url.pathname === "/api/mobile/operations") r = await handleMobileOperations(req, url, env, auth);
           else if (url.pathname === "/api/mobile/returns" && req.method === "POST") r = await handleMobileReturn(req, env, auth);
           else if (url.pathname === "/api/sync/push" && req.method === "POST") r = await handlePush(req, env, auth);
+          else if (url.pathname === "/api/sync/restore-replay" && req.method === "POST") r = await handleRestoreReplay(req, env, auth);
           else if (url.pathname === "/api/sync/pull" && req.method === "GET") r = await handlePull(url, env, auth);
           else if (url.pathname === "/api/whoami" && req.method === "GET") {
             r = { status: 200, body: { role: auth.userRole || auth.role, sessionRole: auth.role, userRole: auth.userRole || (auth.role === "owner" ? "owner" : "branch"), branchCode: auth.code ?? auth.assignedBranch ?? null, companyCode: auth.companyCode, username: auth.username || null } };
