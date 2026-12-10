@@ -54,7 +54,13 @@ public partial class PurchasesPage
         Purchase purchase;
         using (var db = new AppDbContext())
         {
-            purchase = db.Purchases.AsNoTracking().First(x => x.Id == r.Id);
+            var branchId = Session.CurrentUser?.BranchId ?? 1;
+            purchase = db.Purchases.AsNoTracking().FirstOrDefault(x => x.Id == r.Id && (Session.IsOwner || x.BranchId == branchId))!;
+            if (purchase == null)
+            {
+                LanguageManager.Box(T2("لا تملك صلاحية الوصول إلى فاتورة هذا الفرع.", "You do not have access to this branch invoice."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             lines = (from i in db.PurchaseItems.AsNoTracking() where i.PurchaseId == r.Id join p in db.Products.AsNoTracking() on i.ProductId equals p.Id
                      select new PLine { ProductId = p.Id, Barcode = p.Barcode, Name = p.Name, Quantity = i.Quantity, Original = i.Quantity }).ToList();
         }
@@ -105,6 +111,14 @@ public partial class PurchasesPage
         try
         {
             using var db = new AppDbContext();
+            var branchId = Session.CurrentUser?.BranchId ?? 1;
+            var storedPurchase = db.Purchases.FirstOrDefault(x => x.Id == purchase.Id && (Session.IsOwner || x.BranchId == branchId));
+            if (storedPurchase == null)
+            {
+                LanguageManager.Box(T2("لا تملك صلاحية تعديل فاتورة هذا الفرع.", "You do not have permission to edit this branch invoice."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            purchase = storedPurchase;
             var inv = new InventoryService();
             var uid = Session.CurrentUser?.Id ?? 1;
             foreach (var l in changed)
