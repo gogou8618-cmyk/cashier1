@@ -188,6 +188,46 @@ public sealed class BackupExtrasTests
     }
 
     [Fact]
+    public void RestoreFailureRecreatesEmptyDirectoryReplacedByAFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "CashierGoldBackupExtras-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "folder"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "blocked"), "not-a-directory");
+            var priorBackup = Path.Combine(root, "prior-managed.zip");
+            using (var prior = ZipFile.Open(priorBackup, ZipArchiveMode.Create))
+            {
+                using var writer = new StreamWriter(prior.CreateEntry("extra/folder/old.txt").Open(), Encoding.UTF8);
+                writer.Write("old");
+            }
+            BackupExtras.RecordManagedFilesFromArchive(priorBackup, root);
+
+            using var memory = new MemoryStream();
+            using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, true))
+            {
+                archive.CreateEntry("extra/.cashiergold-manifest-v1");
+                using (var writer = new StreamWriter(archive.CreateEntry("extra/folder").Open(), Encoding.UTF8))
+                    writer.Write("new-file");
+                using (var writer = new StreamWriter(archive.CreateEntry("extra/blocked/child.txt").Open(), Encoding.UTF8))
+                    writer.Write("cannot-apply");
+            }
+
+            memory.Position = 0;
+            using (var archive = new ZipArchive(memory, ZipArchiveMode.Read, true))
+                Assert.Throws<InvalidOperationException>(() => BackupExtras.RestoreFrom(archive, root));
+
+            Assert.True(Directory.Exists(Path.Combine(root, "folder")));
+            Assert.False(File.Exists(Path.Combine(root, "folder")));
+            Assert.Equal("not-a-directory", File.ReadAllText(Path.Combine(root, "blocked")));
+        }
+        finally
+        {
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void LegacyArchiveWithoutManifestDoesNotDeleteNewerFiles()
     {
         var root = Path.Combine(Path.GetTempPath(), "CashierGoldBackupExtras-" + Guid.NewGuid().ToString("N"));
