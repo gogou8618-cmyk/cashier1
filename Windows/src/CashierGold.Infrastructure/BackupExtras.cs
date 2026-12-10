@@ -67,7 +67,19 @@ public static class BackupExtras
         return compact.Contains("password", StringComparison.OrdinalIgnoreCase)
             || compact.Contains("secret", StringComparison.OrdinalIgnoreCase)
             || compact.Contains("token", StringComparison.OrdinalIgnoreCase)
-            || compact.EndsWith("key", StringComparison.OrdinalIgnoreCase)
+            || compact.Equals("key", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("apikey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("clientkey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("ownerkey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("synckey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("backupkey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("encryptionkey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("privatekey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("signingkey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("connectionkey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("workerkey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("jwtkey", StringComparison.OrdinalIgnoreCase)
+            || compact.EndsWith("secretkey", StringComparison.OrdinalIgnoreCase)
             || compact.Equals("syncid", StringComparison.OrdinalIgnoreCase);
     }
 
