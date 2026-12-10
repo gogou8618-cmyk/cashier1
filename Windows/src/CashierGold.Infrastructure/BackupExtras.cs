@@ -288,7 +288,7 @@ public static class BackupExtras
                 }
                 applied.Add((item.Target, item.Previous, item.Existed));
             }
-            return applied.Count(x => x.Previous is not null || File.Exists(x.Target));
+            return applied.Count(x => File.Exists(x.Target));
         }
         catch (Exception restoreError)
         {
