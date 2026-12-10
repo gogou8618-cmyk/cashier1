@@ -57,7 +57,7 @@ ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1", "")).s === 401,
 ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1", "bad")).s === 401, "مفتاح خاطئ = 401");
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "فرع 1" })).s === 200, "المالك ينشئ فرع");
 const k1 = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR2", name: "فرع 2" })).j.key;
-const b1 = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
+let b1 = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
 ok(b1 && k1, "مفاتيح الفروع");
 ok((await call("POST", "/api/admin/branches", b1, { code: "X1", name: "x" })).s === 403, "الفرع لا يدير الفروع");
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "dup" })).s === 409, "منع تكرار الكود");
@@ -115,6 +115,7 @@ await call("PATCH", "/api/admin/branches/BR2", "owner-secret", { active: true })
 // مفتاح قديم بعد التدوير
 const old = b1; const nk = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
 ok((await call("GET", "/api/whoami", old)).s === 401 && (await call("GET", "/api/whoami", nk)).j.branchCode === "BR1", "تدوير المفتاح يبطل القديم");
+b1 = nk; // All subsequent branch fixtures must use the currently active key.
 // حالة الخدمة والسجل
 const st = (await call("GET", "/api/admin/status", "owner-secret")).j;
 ok(st.branches.length === 2 && st.connected >= 1 && st.usage.today.requests > 10, "status + الاستهلاك");
@@ -614,8 +615,7 @@ const managerReturnRes = await worker.fetch(new Request("https://x/api/mobile/re
   body: JSON.stringify({ requestId: "ret-m-1", branchCode: "BR1", originalInvoiceNo: "BR1-900", items: [{ barcode: "SKU-BR1", quantity: 1 }] })
 }), env);
 const managerReturnJson = await managerReturnRes.json();
-const managerSaleDebug = await env.DB.prepare("SELECT company,branch_code,operation,held,event_id FROM events WHERE entity_type='Sale' AND payload LIKE '%BR1-900%'").all();
-ok(managerReturnRes.status === 201, "المدير ينفذ المرتجع عبر المسار المحقق من الفاتورة والكمية " + JSON.stringify({ status: managerReturnRes.status, body: managerReturnJson, managerCompany: freshMgrLogin.j.companyCode, sales: managerSaleDebug.results || [] }));
+ok(managerReturnRes.status === 201, "المدير ينفذ المرتجع عبر المسار المحقق من الفاتورة والكمية");
 
 const cOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
 const mOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
