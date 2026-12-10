@@ -28,7 +28,10 @@ internal static class AutomaticLocalBackup
 
     public static void RequestAfterWrite()
     {
-        if (!BackupPreferences.Load().LocalAuto) return;
+        var preferences = BackupPreferences.Load();
+        // Local and cloud backups are independent: a cloud-only configuration must
+        // still create an encrypted staging snapshot after a successful database write.
+        if (!preferences.LocalAuto && !preferences.UploadOnChange) return;
         Interlocked.Exchange(ref _pendingWrite, 1);
         SchedulePendingSnapshot();
     }
@@ -57,9 +60,12 @@ internal static class AutomaticLocalBackup
         });
     }
 
-    public static void TryCreateAfterWrite() => TryCreate(force: false);
+    public static void TryCreateAfterWrite() => TryCreate(force: false, allowCloudOnly: true);
 
-    /// <summary>Creates a safety snapshot for shift close even if routine automatic snapshots are disabled.</summary>
+    /// <summary>Creates a fresh local archive for an explicit manual MEGA upload without queuing a second automatic upload.</summary>
+    public static bool TryCreateForManualUpload() => TryCreate(force: true, requestCloudUpload: false);
+
+    /// <summary>Creates a safety snapshot for shift open even if routine automatic snapshots are disabled.</summary>
     public static bool TryCreateForShiftOpen()
     {
         var schedule = BackupPreferences.Load().ScheduleIndex;
@@ -72,16 +78,23 @@ internal static class AutomaticLocalBackup
         return TryCreate(force: true, immediateCloud: schedule == 0 || schedule == 3);
     }
 
-    private static bool TryCreate(bool force, bool immediateCloud = false)
+    private static bool TryCreate(bool force, bool immediateCloud = false, bool allowCloudOnly = false, bool requestCloudUpload = true)
     {
-        if (!force && !BackupPreferences.Load().LocalAuto) return false;
+        var preferences = BackupPreferences.Load();
+        if (!force && !preferences.LocalAuto && !(allowCloudOnly && preferences.UploadOnChange)) return false;
         if (!File.Exists(DatabasePath)) return false;
-        // The explicit shift snapshot satisfies writes already queued by SaveChanges.
+        // The explicit shift/manual snapshot satisfies writes already queued by SaveChanges.
         if (force) Interlocked.Exchange(ref _pendingWrite, 0);
         try
         {
             Gate.Wait();
-            try { CreateRollingSnapshot(immediateCloud); _lastSnapshotUtc = DateTime.UtcNow; return true; }
+            try
+            {
+                var persistLocal = force || preferences.LocalAuto;
+                CreateRollingSnapshot(immediateCloud, persistLocal, requestCloudUpload && preferences.CloudAuto);
+                _lastSnapshotUtc = DateTime.UtcNow;
+                return true;
+            }
             finally { Gate.Release(); }
         }
         catch (Exception ex)
@@ -98,7 +111,7 @@ internal static class AutomaticLocalBackup
         }
     }
 
-    private static void CreateRollingSnapshot(bool immediateCloud)
+    private static void CreateRollingSnapshot(bool immediateCloud, bool persistLocal, bool requestCloudUpload)
     {
         Directory.CreateDirectory(BackupDirectory);
         var id = Guid.NewGuid().ToString("N");
@@ -155,22 +168,36 @@ internal static class AutomaticLocalBackup
 
             var current = Path.Combine(BackupDirectory, "CashierGold_Current.zip");
             var previous = Path.Combine(BackupDirectory, "CashierGold_Previous.zip");
-            // Never let an empty database overwrite a backup that still contains the shop's data.
-            if (File.Exists(current) && !BackupContent.ReadCounts(snapshotDb).HasBusinessData && BackupContent.CountsFromZip(current).HasBusinessData)
-                throw new InvalidOperationException("The database has no products/invoices; the previous backup that contains data was kept.");
-            // Do not disturb either good copy until the new archive has passed validation.
-            if (File.Exists(current))
+            string completedArchive;
+            if (persistLocal)
             {
-                var stagedPrevious = Path.Combine(BackupDirectory, $"previous-{id}.tmp.zip");
-                File.Copy(current, stagedPrevious, false);
-                // Replace the older copy only after the staged copy is complete.
-                File.Move(stagedPrevious, previous, true);
+                // Never let an empty database overwrite a backup that still contains the shop's data.
+                if (File.Exists(current) && !BackupContent.ReadCounts(snapshotDb).HasBusinessData && BackupContent.CountsFromZip(current).HasBusinessData)
+                    throw new InvalidOperationException("The database has no products/invoices; the previous backup that contains data was kept.");
+                // Do not disturb either good copy until the new archive has passed validation.
+                if (File.Exists(current))
+                {
+                    var stagedPrevious = Path.Combine(BackupDirectory, $"previous-{id}.tmp.zip");
+                    File.Copy(current, stagedPrevious, false);
+                    File.Move(stagedPrevious, previous, true);
+                }
+                File.Move(tempZip, current, true);
+                completedArchive = current;
             }
-            File.Move(tempZip, current, true);
+            else
+            {
+                // Cloud-only mode keeps its retryable staging archive separate from the
+                // user's disabled local-backup rotation.
+                completedArchive = Path.Combine(BackupDirectory, $"CashierGold_CloudPending_{DateTime.UtcNow:yyyyMMddHHmmss}_{id}.zip");
+                File.Move(tempZip, completedArchive, false);
+            }
             var user = Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "النظام";
-            File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tإنشاء نسخة محلية تلقائية\tنجاح\t{user}\tتم إنشاء النسخة والتحقق من سلامتها{Environment.NewLine}", Encoding.UTF8);
-            if (immediateCloud) MegaBackupUploader.RequestImmediateUpload(current);
-            else MegaBackupUploader.RequestThrottledUpload(current);
+            File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tإنشاء نسخة تلقائية\tنجاح\t{user}\tتم إنشاء النسخة والتحقق من سلامتها{Environment.NewLine}", Encoding.UTF8);
+            if (requestCloudUpload)
+            {
+                if (immediateCloud) MegaBackupUploader.RequestImmediateUpload(completedArchive);
+                else MegaBackupUploader.RequestThrottledUpload(completedArchive);
+            }
         }
         finally
         {

@@ -68,9 +68,10 @@ internal static class MegaBackupUploader
                 await UploadAsync(archivePath, CancellationToken.None);
                 RecordSuccessfulUpload();
                 TryClearPending(archivePath);
+                CleanupCloudStagingArchive(archivePath);
                 Log("Immediate MEGA backup upload and verification succeeded");
             }
-            catch (Exception ex) { Log("Immediate MEGA backup upload failed; queued for retry: " + ex.Message); }
+            catch (Exception ex) { CleanupIfSuperseded(archivePath); Log("Immediate MEGA backup upload failed; queued for retry: " + ex.Message); }
             finally { Gate.Release(); }
         });
     }
@@ -80,9 +81,19 @@ internal static class MegaBackupUploader
         try
         {
             Directory.CreateDirectory(Root);
+            var fullPath = Path.GetFullPath(archivePath);
+            string? superseded = null;
+            try { if (File.Exists(PendingPath)) superseded = File.ReadAllText(PendingPath, Encoding.UTF8).Trim(); } catch { }
             var temp = PendingPath + ".tmp";
-            File.WriteAllText(temp, Path.GetFullPath(archivePath), Encoding.UTF8);
+            File.WriteAllText(temp, fullPath, Encoding.UTF8);
             File.Move(temp, PendingPath, true);
+            if (!string.IsNullOrWhiteSpace(superseded) &&
+                !string.Equals(superseded, fullPath, StringComparison.OrdinalIgnoreCase) &&
+                Gate.Wait(0))
+            {
+                try { CleanupCloudStagingArchive(superseded); }
+                finally { Gate.Release(); }
+            }
         }
         catch (Exception ex) { Log("Could not queue MEGA backup: " + ex.Message); }
     }
@@ -102,9 +113,10 @@ internal static class MegaBackupUploader
                 await UploadAsync(path, CancellationToken.None);
                 RecordSuccessfulUpload();
                 TryClearPending(path);
+                CleanupCloudStagingArchive(path);
                 Log("Queued MEGA backup upload and verification succeeded");
             }
-            catch (Exception ex) { Log("Queued MEGA backup upload failed; will retry: " + ex.Message); }
+            catch (Exception ex) { CleanupIfSuperseded(path); Log("Queued MEGA backup upload failed; will retry: " + ex.Message); }
             finally { Gate.Release(); }
         }
         catch { /* the retry timer must never crash the cashier */ }
@@ -121,6 +133,7 @@ internal static class MegaBackupUploader
             await UploadAsync(archivePath, cancellationToken);
             RecordSuccessfulUpload();
             TryClearPending(archivePath);
+            CleanupCloudStagingArchive(archivePath);
             Log("MEGA backup upload and remote SHA-256 verification succeeded");
         }
         catch (Exception ex)
@@ -434,6 +447,30 @@ internal static class MegaBackupUploader
         {
             if (File.Exists(PendingPath) && string.Equals(File.ReadAllText(PendingPath).Trim(), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
                 File.Delete(PendingPath);
+        }
+        catch { }
+    }
+
+    private static void CleanupIfSuperseded(string path)
+    {
+        try
+        {
+            var current = File.Exists(PendingPath) ? File.ReadAllText(PendingPath, Encoding.UTF8).Trim() : string.Empty;
+            if (!string.Equals(current, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                CleanupCloudStagingArchive(path);
+        }
+        catch { }
+    }
+
+    private static void CleanupCloudStagingArchive(string path)
+    {
+        try
+        {
+            var backupRoot = Path.GetFullPath(Path.Combine(Root, "Backups")) + Path.DirectorySeparatorChar;
+            var fullPath = Path.GetFullPath(path);
+            if (!fullPath.StartsWith(backupRoot, StringComparison.OrdinalIgnoreCase)) return;
+            if (Path.GetFileName(fullPath).StartsWith("CashierGold_CloudPending_", StringComparison.OrdinalIgnoreCase))
+                TryDelete(fullPath);
         }
         catch { }
     }

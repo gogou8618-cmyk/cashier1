@@ -56,7 +56,6 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   const [schedule, setSchedule] = useState(savedPrefs.schedule ?? '0');
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [busy, setBusy] = useState(false);
-  const [r2Enabled, setR2Enabled] = useState(false);
   const [latestCloud, setLatestCloud] = useState<CloudBackupMeta | null>(null);
   const [lastBackupTime, setLastBackupTime] = useState<string>(
     savedLocalMeta.time || tr(english, 'لم يتم إنشاء نسخة يدوية بعد', 'No manual snapshot yet')
@@ -97,7 +96,6 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     if (!allowed) return;
     try {
       const ov = await client.backupOverview();
-      setR2Enabled(!!ov.r2Enabled);
       setLatestCloud(ov.latestCloud || null);
       if (ov.latestCloud?.createdAt) {
         setLastUploadTime(formatDateTime12(ov.latestCloud.createdAt, english));
@@ -200,8 +198,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         setStatusMsg(
           tr(
             english,
-            `تم رفع النسخة المشفرة (${res.eventsCount} عملية · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${res.storage === 'r2' ? 'R2' : 'D1'}).`,
-            `Encrypted cloud backup uploaded (${res.eventsCount} events · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${res.storage === 'r2' ? 'R2' : 'D1'}).`
+            `تم رفع النسخة المشفرة (${res.eventsCount} عملية · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${'D1'}).`,
+            `Encrypted cloud backup uploaded (${res.eventsCount} events · ${(res.sizeBytes / 1024).toFixed(1)} KB · ${'D1'}).`
           )
         );
         if (isScheduled) {
@@ -350,9 +348,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <span>{tr(english, 'التخزين السحابي', 'Cloud Backup')}</span>
           </div>
           <div className="mt-2 text-base font-extrabold" style={{ color: 'var(--gold)' }}>
-            {r2Enabled
-              ? tr(english, 'Cloudflare R2 متصل', 'Cloudflare R2 Ready')
-              : tr(english, 'تخزين سحابي مشفر (D1/R2)', 'Encrypted Cloud Ready')}
+            {tr(english, 'لقطات سحابية عبر Worker D1', 'Worker D1 snapshots')}
           </div>
         </div>
 
@@ -421,13 +417,13 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           </button>
         </div>
 
-        {/* Cloud Backup (R2 / D1 / Windows MEGA Sync) */}
+        {/* Worker D1 snapshots; full Windows database backups use MEGA in the desktop app. */}
         <div className="rounded-2xl p-5 border glass-card space-y-3">
           <h3 className="text-sm font-extrabold" style={{ color: 'var(--cyan)' }}>
-            {tr(english, 'النسخ السحابي المشفر (R2 / MEGA)', 'Encrypted Cloud Backup')}
+            {tr(english, 'النسخ السحابي المشفر (Worker D1)', 'Encrypted Worker Snapshot')}
           </h3>
           <div className="p-3.5 rounded-xl glass-inset space-y-1.5 text-xs">
-            <div>{tr(english, 'المسار السحابي:', 'Cloud storage:')} <strong>{r2Enabled ? 'Cloudflare R2 (CashierGold)' : 'CashierGold-Backups'}</strong></div>
+            <div>{tr(english, 'مسار اللقطات:', 'Snapshot storage:')} <strong>Cloudflare D1</strong></div>
             <div>{tr(english, 'الشركة:', 'Company:')} <strong className="font-mono">{session.companyCode}</strong></div>
             <div>{tr(english, 'التشفير والاحتفاظ:', 'Encryption & Retention:')} <strong>AES-256-GCM · {tr(english, 'آخر نسختين', 'Latest 2')}</strong></div>
           </div>
@@ -438,7 +434,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             style={{ color: 'var(--cyan)' }}
           >
             <Info className="w-4 h-4" />
-            <span>{tr(english, 'تفاصيل الربط السحابي (R2 / MEGA)', 'View Cloud Storage Setup')}</span>
+            <span>{tr(english, 'تفاصيل النسخ السحابي وMEGA على Windows', 'View D1 snapshots and Windows MEGA backup')}</span>
           </button>
           <button
             type="button"
@@ -562,8 +558,8 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
             <div className="text-xs leading-relaxed whitespace-pre-line p-3.5 rounded-2xl glass-inset">
               {tr(
                 english,
-                '• يتم تشفير النسخ السحابية فعليًا بخوارزمية AES-256-GCM مع التحقق ببصمة SHA-256 والاحتفاظ بآخر نسختين تلقائيًا.\n• لربط Cloudflare R2 على الـ Worker: فعّل [[r2_buckets]] (BACKUP_BUCKET) في wrangler.toml.\n• لنسخ قاعدة SQLite من جهاز Windows إلى MEGA: اضبط المتغيرات CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
-                '• Cloud snapshots use AES-256-GCM encryption + SHA-256 verification and retain the latest 2 snapshots automatically.\n• Windows full-database archives are encrypted on the PC with AES-256-GCM before upload to Cloudflare R2.\n• Create the R2 bucket cashier-gold-backups and bind BACKUP_BUCKET in wrangler.toml.\n• Set CASHIERGOLD_BACKUP_KEY on Windows to a Base64-encoded 32-byte key. Keep CASHIERGOLD_BACKUP_KEY_OLD temporarily when rotating keys; never place either key in the app or repository.'
+                '• لقطات Worker تُشفّر بـ AES-256-GCM وتُحفظ في D1 مع الاحتفاظ بآخر نسختين.\n• النسخة الكاملة لقاعدة Windows تُشفّر على الجهاز وتُرفع إلى مجلد MEGA الموجود مسبقًا.\n• إعداد MEGA على Windows: CASHIERGOLD_MEGA_EMAIL و CASHIERGOLD_MEGA_PASSWORD و CASHIERGOLD_BACKUP_KEY.',
+                '• Worker snapshots are encrypted with AES-256-GCM and stored in D1, retaining the latest two snapshots.\n• The full Windows database archive is encrypted on the PC and uploaded to the existing MEGA folder.\n• Configure Windows MEGA with CASHIERGOLD_MEGA_EMAIL, CASHIERGOLD_MEGA_PASSWORD and CASHIERGOLD_BACKUP_KEY (Base64 32-byte key). Keep any old decryption key only during an intentional key rotation; never place secrets in the app or repository.',
               )}
             </div>
             <div className="flex justify-end">

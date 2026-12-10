@@ -7,14 +7,7 @@ binding = "DB"
 database_name = "cashier-gold-sync"
 database_id = "a9bf3dae-e14f-4af8-99dd-a2bc3e9699cb"
 
-# Cloudflare R2 storage for encrypted Windows archives and cloud backup artifacts.
-# Disabled for now (R2 not yet enabled on the Cloudflare account). The Worker runs fine
-# without it: cloud backups fall back to storing in D1, and desktop-archive upload/restore
-# return a clear "R2 not connected" error instead of crashing. To enable later: create the
-# bucket (npx wrangler r2 bucket create cashier-gold-backups) and uncomment these 3 lines.
-# [[r2_buckets]]
-# binding = "BACKUP_BUCKET"
-# bucket_name = "cashier-gold-backups"
+# Worker snapshots use D1. Windows full-database backups are encrypted locally and uploaded to MEGA.
 
 # المفاتيح السرية لا توضع هنا أبدًا. تُضاف كسر عبر wrangler:
 #   npx wrangler secret put OWNER_KEY

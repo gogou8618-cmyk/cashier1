@@ -569,15 +569,6 @@ public partial class PosPage : Page
         if (LanguageManager.Box("هل أنت متأكد من بدء شفت جديد؟", "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         using var db=new AppDbContext();
         ShiftService.Start(db,Session.CurrentUser?.BranchId??1,Session.CurrentUser?.Id??1);
-        try
-        {
-            if (AutomaticLocalBackup.TryCreateForShiftOpen())
-            {
-                var backupPath = System.IO.Path.Combine(AppDataPaths.Root, "Backups", "CashierGold_Current.zip");
-                MegaBackupUploader.RequestImmediateUpload(backupPath);
-            }
-        }
-        catch { /* backup must never prevent a successfully opened shift */ }
         RefreshShiftStatus();
         LanguageManager.Box("تم بدء الشفت الجديد.", "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
     }
@@ -597,17 +588,6 @@ public partial class PosPage : Page
         }
         if (LanguageManager.Box("هل أنت متأكد من تقفيل الشفت؟", "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         ShiftService.Close(db,sh);
-        // The close operation has been committed. Make a fresh local snapshot and request
-        // an immediate cloud upload; failures remain queued and do not undo shift closing.
-        try
-        {
-            if (AutomaticLocalBackup.TryCreateForShiftClose())
-            {
-                var backupPath = System.IO.Path.Combine(AppDataPaths.Root, "Backups", "CashierGold_Current.zip");
-                MegaBackupUploader.RequestImmediateUpload(backupPath);
-            }
-        }
-        catch { /* backup must never prevent a successfully closed shift */ }
         LanguageManager.Box("تم تقفيل الشفت بنجاح.","Cashier Gold",MessageBoxButton.OK,MessageBoxImage.Information);
         PosOrders.Reset(); SwitchTo(0, false);
         RefreshShiftStatus(); LoadHistory();
