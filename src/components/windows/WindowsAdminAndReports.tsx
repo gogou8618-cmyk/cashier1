@@ -272,6 +272,14 @@ export const DesktopReportsPanel: React.FC<{
       const day = (ev.createdAt || getStr(p, 'CreatedAt', 'createdAt')).slice(0, 10) || todayStr;
       if (ev.entityType === 'Purchase') {
         for (const it of items) recordMove(it.barcode, it.quantity, day, 'purchase');
+      } else if (ev.entityType === 'PurchaseEdit') {
+        const editDay = (getStr(p, 'EditedAt', 'editedAt') || ev.createdAt).slice(0, 10) || todayStr;
+        const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : [];
+        for (const raw of adjustments) {
+          if (!raw || typeof raw !== 'object') continue;
+          const adjustment = raw as Record<string, unknown>;
+          recordMove(getStr(adjustment, 'Barcode', 'barcode'), getNum(adjustment, 'Delta', 'delta'), editDay, 'purchase');
+        }
       } else if (ev.entityType === 'Sale') {
         const s = (p.Sale ?? p.sale ?? p) as Record<string, unknown>;
         const isRet = Boolean(s.IsReturn ?? s.isReturn);
