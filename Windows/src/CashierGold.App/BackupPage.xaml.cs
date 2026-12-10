@@ -180,7 +180,7 @@ public partial class BackupPage : Page
         }
     }
 
-    private void Restore_Click(object sender, RoutedEventArgs e)
+    private async void Restore_Click(object sender, RoutedEventArgs e)
     {
         try
         {
@@ -188,7 +188,7 @@ public partial class BackupPage : Page
             var dlg = new OpenFileDialog { Title = LanguageManager.IsArabic ? "اختيار نسخة احتياطية" : "Select backup", Filter = "Cashier Gold backup (*.zip)|*.zip|All files (*.*)|*.*", InitialDirectory = Directory.Exists(backupDir) ? backupDir : dataDir };
             if (dlg.ShowDialog() != true) return;
             if (LanguageManager.Box(LanguageManager.T("سيتم استبدال بيانات البرنامج الحالية. هل تريد المتابعة؟"), "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            RestoreArchive(dlg.FileName);
+            if (RestoreArchive(dlg.FileName)) await RepublishRestoredDataAsync("استعادة نسخة محلية");
         }
         catch (Exception ex) { LanguageManager.Box((LanguageManager.IsArabic ? "تعذر استعادة النسخة: " : "Restore failed: ") + ex.Message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
@@ -202,7 +202,11 @@ public partial class BackupPage : Page
             RestoreCloudButton.IsEnabled = false;
             CloudStatusText.Text = LanguageManager.IsArabic ? "جارٍ تنزيل النسخة السحابية من MEGA وفك تشفيرها..." : "Downloading and decrypting the MEGA backup...";
             var file = await MegaBackupUploader.DownloadLatestAsync();
-            if (RestoreArchive(file)) LogActivity("استعادة من MEGA", "نجاح", "تم تنزيل النسخة والتحقق منها واستعادتها");
+            if (RestoreArchive(file))
+            {
+                LogActivity("استعادة من MEGA", "نجاح", "تم تنزيل النسخة والتحقق منها واستعادتها محليًا");
+                await RepublishRestoredDataAsync("استعادة من MEGA");
+            }
             else LogActivity("استعادة من MEGA", "ملغاة", "لم يتم استبدال البيانات");
             LoadActivity();
         }
@@ -213,6 +217,28 @@ public partial class BackupPage : Page
             LoadActivity();
         }
         finally { RestoreCloudButton.IsEnabled = true; RefreshStatus(); }
+    }
+
+    private async Task RepublishRestoredDataAsync(string source)
+    {
+        try
+        {
+            CloudStatusText.Text = LanguageManager.IsArabic
+                ? "تمت الاستعادة محليًا. جارٍ إعادة إرسال البيانات إلى الخادم لتظهر على الموبايل..."
+                : "Local restore completed. Re-publishing restored data to the server for mobile...";
+            var result = await new RestoreSyncService().RepublishAfterRestoreAsync();
+            LogActivity("إعادة مزامنة بعد " + source, result.ok ? "نجاح" : "تحذير", result.message);
+            LanguageManager.Box(result.message, "Cashier Gold", MessageBoxButton.OK,
+                result.ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (Exception ex)
+        {
+            var message = "تمت الاستعادة محليًا، لكن تعذرت إعادة المزامنة تلقائيًا: " + ex.Message
+                + "\nيمكن إعادة المحاولة من زر المزامنة بعد التأكد من اتصال الخادم.";
+            LogActivity("إعادة مزامنة بعد " + source, "فشل", ex.Message);
+            LanguageManager.Box(message, "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { RefreshStatus(); LoadActivity(); }
     }
 
     private bool RestoreArchive(string backupFile)
