@@ -18,15 +18,16 @@ public sealed class BackupRotationPolicyTests
     }
 
     [Theory]
-    [InlineData(true, true, true, true)]
-    [InlineData(true, true, false, true)]
-    [InlineData(true, false, true, false)]
-    [InlineData(true, false, false, true)]
-    [InlineData(false, true, false, false)]
-    [InlineData(false, false, true, false)]
-    public void RotationNeverOverwritesTheOnlyDataBearingPreviousCopy(
-        bool currentValid, bool currentHasData, bool previousHasData, bool expected)
+    [InlineData(true, true, true, true, 10, 8)]
+    [InlineData(true, true, false, true, 10, 0)]
+    [InlineData(true, false, true, false, 0, 10)]
+    [InlineData(true, false, false, true, 0, 0)]
+    [InlineData(false, true, false, false, 10, 0)]
+    [InlineData(false, false, true, false, 0, 10)]
+    [InlineData(true, true, true, false, 8, 10)]
+    public void RotationPreservesTheRicherPreviousCopy(
+        bool currentValid, bool currentHasData, bool previousHasData, bool expected,
+        long currentRows, long previousRows)
     {
-        Assert.Equal(expected, BackupRotationPolicy.ShouldRotateCurrentToPrevious(currentValid, currentHasData, previousHasData));
-    }
-}
+        Assert.Equal(expected, BackupRotationPolicy.ShouldRotateCurrentToPrevious(currentValid, currentHasData, previousHasData, currentRows, previousRows));
+    }}
