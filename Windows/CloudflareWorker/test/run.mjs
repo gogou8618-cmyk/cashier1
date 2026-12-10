@@ -720,6 +720,17 @@ ok(ownerNoShiftExpense.status === 201, "صاحب الشركة يستطيع تس�
   ok(replay.s === 200 && replay.j.rejected.length === 1, "منع مفتاح الفرع من إعادة نشر بيانات فرع آخر");
 }
 
+// A shift replay must keep both states but deduplicate repeated copies of the same state.
+{
+  const openShift = env2("RESTORE-SHIFT-OPEN", "BR1", "Shift", "Upsert", { Shift: { Id: 88001, Status: "Open" }, BranchCode: "BR1" });
+  const closeShift = env2("RESTORE-SHIFT-CLOSE", "BR1", "Shift", "Upsert", { Shift: { Id: 88001, Status: "Closed" }, BranchCode: "BR1" });
+  let replay = await call("POST", "/api/sync/restore-replay", b1, [openShift, closeShift]);
+  const stateCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE company='MAIN' AND branch_code='BR1' AND entity_type='Shift' AND json_extract(payload,'$.Shift.Id')=88001").get().c;
+  const repeatedClose = env2("RESTORE-SHIFT-CLOSE-RETRY", "BR1", "Shift", "Upsert", { Shift: { Id: 88001, Status: "Closed" }, BranchCode: "BR1" });
+  replay = await call("POST", "/api/sync/restore-replay", b1, [repeatedClose]);
+  ok(stateCount === 2 && replay.j.skipped.length === 1, "استعادة الشفت تحتفظ بحدث الفتح والإغلاق ولا تكرر الحالة نفسها");
+}
+
 // Restore branch directory events may not overwrite the authoritative branch registry.
 {
   const oldBranchSnapshot = env2("RESTORE-BRANCH-META", "MAIN", "Branch", "Upsert", {
