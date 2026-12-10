@@ -20,7 +20,7 @@
                     <Label Text="كلمة المرور" FontAttributes="Bold" />
                     <Entry x:Name="PasswordEntry" Text="admin" IsPassword="True" Placeholder="أدخل كلمة المرور" FlowDirection="LeftToRight" />
                     <Label Text="كود الفرع" FontAttributes="Bold" />
-                    <Entry x:Name="BranchEntry" Text="MAIN" Placeholder="MAIN" FlowDirection="LeftToRight" />
+                    <Entry x:Name="BranchEntry" Placeholder="أدخل كود الفرع بعد إضافته بواسطة الأدمن" FlowDirection="LeftToRight" />
                     <Button Text="دخول إلى النظام  →" BackgroundColor="{StaticResource Gold}" TextColor="#17100A" FontAttributes="Bold" Clicked="Login_Clicked" Margin="0,14,0,0" />
                     <Label x:Name="StatusLabel" Text="" TextColor="#FFB4B4" HorizontalTextAlignment="Center" Margin="0,5" />
                 </VerticalStackLayout>
