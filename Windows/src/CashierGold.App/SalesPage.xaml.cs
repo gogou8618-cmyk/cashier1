@@ -46,7 +46,7 @@ public partial class SalesPage:Page{
   panel.Children.Add(new Border{Height=10});
   M("pay_cash","إجمالي البيع النقدي",r.CashSales);
   M("pay_card","إجمالي البيع بالبطاقة",r.CardSales);
-  M("sales","إجمالي المبيعات قبل خصم المصروفات",currentSales);
+  M("pay_cash","إجمالي المبيعات قبل خصم المصروفات",currentSales);
   M("expenses_log","مصروفات عامة",totalExpenses);
   M("shift_net","إجمالي النقدية الفعلية بعد خصم المصاريف",actualCash,true);
   var cmp=new StackPanel();
@@ -60,7 +60,7 @@ public partial class SalesPage:Page{
   pctRow.Children.Add(Icons.Img(up?"up":"down",28,new Thickness(0,0,8,0)));
   pctRow.Children.Add(new TextBlock{Text=$"{Math.Abs(change):0.#}%",FontSize=30,FontWeight=FontWeights.Bold,Foreground=new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(up?"#35D48A":"#FF4F68")),VerticalAlignment=VerticalAlignment.Center});
   cmp.Children.Add(pctRow);
-  cmp.Children.Add(new ProgressBar{Minimum=0,Maximum=(double)Math.Max(1m,Math.Max(previousActualCash,actualCash)),Value=(double)actualCash,Height=12,Margin=new Thickness(0,4,0,0)});
+  cmp.Children.Add(new ProgressBar{Minimum=0,Maximum=(double)Math.Max(1m,Math.Max(previousActualCash,actualCash)),Value=(double)Math.Max(0m,actualCash),Height=12,Margin=new Thickness(0,4,0,0)});
   panel.Children.Add(UiKit.Card(cmp,14,8));
   Window? win=null;
   var btns=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Left,FlowDirection=FlowDirection.LeftToRight,Margin=new Thickness(0,10,0,0)};
