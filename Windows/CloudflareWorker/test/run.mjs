@@ -334,6 +334,25 @@ const mgrOtherBranchPush = await (await worker.fetch(new Request("https://x/api/
 }), env)).json();
 ok(mgrOtherBranchPush.rejected.length === 1, "رفض إرسال Manager عمليات باسم فرع غير فرعه المعيّن");
 
+const managerTransferPush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("MGR-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
+    FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "MGR-CROSS-TRANSFER",
+    Items: [{ Barcode: "111", Quantity: 1 }]
+  })])
+}), env);
+const managerTransferPushJson = await managerTransferPush.json();
+ok(managerTransferPushJson.rejected?.length === 1, "منع Manager من إرسال تحويل مخزون إلى فرع آخر عبر واجهة المزامنة");
+
+const ownerTransferPush = await call("POST", "/api/sync/push", "owner-secret", [
+  env2("OWNER-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
+    FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "OWNER-CROSS-TRANSFER",
+    Items: [{ Barcode: "111", Quantity: 1 }]
+  })
+]);
+ok(ownerTransferPush.s === 200 && ownerTransferPush.j.acceptedEventIds?.includes("OWNER-CROSS-TRANSFER"), "السماح لصاحب الشركة بإرسال تحويل بين الفروع");
+
 // ShopPurchase / TraderPayment + cursor pagination on /api/mobile/operations
 await call("POST", "/api/sync/push", "owner-secret", [
   env2("SHOP-EV-1", "BR1", "ShopPurchase", "Create", { ProductName: "مستلزمات", Total: 45, CreatedAt: today + "T10:00:00" }),
