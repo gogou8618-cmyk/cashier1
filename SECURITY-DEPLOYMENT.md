@@ -30,7 +30,7 @@ The app reads process-level variables first and then the Windows user-level vari
 
 Do not create a new MEGA account or a replacement folder as a troubleshooting step. Preserve the existing MEGA account and folder.
 
-Cloudflare R2 is intentionally not used for Windows desktop backups. No `BACKUP_BUCKET` binding or Worker `BACKUP_KEY` is required for this MEGA desktop backup path. Worker-side encrypted D1 snapshots used by the web preview are a separate feature and do not replace the Windows MEGA archive.
+Cloudflare R2 is intentionally not used for Windows desktop backups. No `BACKUP_BUCKET` binding or Worker `BACKUP_KEY` is required for this MEGA desktop backup path. Cloudflare D1 stores live synchronization/authentication data; the Worker rejects new D1 backup snapshots, so D1 is not a backup provider and does not replace the Windows MEGA archive.
 
 ## Android network and backup behavior
 
