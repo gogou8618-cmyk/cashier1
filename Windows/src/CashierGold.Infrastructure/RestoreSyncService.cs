@@ -57,7 +57,6 @@ public sealed class RestoreSyncService
         if (isBranchKey && targetBranches.Count != 1)
             return (false, "تعذر تحديد فرع واحد للمفتاح الحالي؛ لم يتم إرسال بيانات.");
 
-        var branchById = branches.ToDictionary(x => x.Id, x => x.Code);
         var allowedBranchCodes = targetBranches.Select(x => x.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var envelopes = new List<SyncEnvelope>();
 
