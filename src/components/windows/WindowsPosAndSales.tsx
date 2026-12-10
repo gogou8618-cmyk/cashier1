@@ -131,8 +131,13 @@ export const DesktopPosPanel: React.FC<{
       const st = await client.status();
       const realBranches = filterRealBranches(st.branches);
       setBranches(realBranches);
-      const targetBranch = branchCode || realBranches[0]?.code || 'MAIN';
-      if (!branchCode && targetBranch) {
+      const targetBranch = branchCode || realBranches[0]?.code || '';
+      if (!targetBranch) {
+        setOrders([]);
+        setBranches(realBranches);
+        return;
+      }
+      if (!branchCode) {
         setBranchCode(targetBranch);
         prevBranchRef.current = targetBranch;
         onSelectBranch(targetBranch);
@@ -1563,7 +1568,8 @@ export const DesktopSalesShiftsPanel: React.FC<{
     try {
       const st = await client.status();
       const real = filterRealBranches(st.branches);
-      const branch = selectedBranch || real[0]?.code || 'MAIN';
+      const branch = selectedBranch || real[0]?.code || '';
+      if (!branch) { setShifts([]); return; }
       const allOps = await fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 1000 });
       const events = allOps.events;
 
