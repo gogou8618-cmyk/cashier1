@@ -5,19 +5,6 @@ const cloudflareSchema = fs.readFileSync(new URL("../schema.sql", import.meta.ur
 const nodeSchema = fs.readFileSync(new URL("../../../server/schema.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 assert.equal(nodeSchema, cloudflareSchema, "Node and Cloudflare D1 schemas must remain identical");
 const env = { DB: makeD1(nodeSchema), OWNER_KEY: "owner-secret", JWT_SECRET: "test-jwt-secret-that-is-long-enough-for-hmac" };
-const r2Objects = new Map();
-const testR2 = {
-  async put(key, value) { r2Objects.set(key, Buffer.from(value)); },
-  async get(key) {
-    const value = r2Objects.get(key);
-    if (!value) return null;
-    return {
-      async arrayBuffer() { return Uint8Array.from(value).buffer; },
-      async text() { return value.toString("utf8"); }
-    };
-  },
-  async delete(key) { r2Objects.delete(key); }
-};
 const call = async (method, path, key, body) => { const r = await worker.fetch(new Request("https://x" + path, { method, headers: { "X-CashierGold-Key": key ?? "", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }), env); return { s: r.status, j: await r.json() }; };
 let pass = 0; const ok = (c, m) => { assert.ok(c, m); pass++; console.log("PASS", m); };
 
@@ -70,7 +57,7 @@ ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1", "")).s === 401,
 ok((await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1", "bad")).s === 401, "مفتاح خاطئ = 401");
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "فرع 1" })).s === 200, "المالك ينشئ فرع");
 const k1 = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR2", name: "فرع 2" })).j.key;
-const b1 = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
+let b1 = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
 ok(b1 && k1, "مفاتيح الفروع");
 ok((await call("POST", "/api/admin/branches", b1, { code: "X1", name: "x" })).s === 403, "الفرع لا يدير الفروع");
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "dup" })).s === 409, "منع تكرار الكود");
@@ -128,6 +115,7 @@ await call("PATCH", "/api/admin/branches/BR2", "owner-secret", { active: true })
 // مفتاح قديم بعد التدوير
 const old = b1; const nk = (await call("POST", "/api/admin/branches/BR1/rotate-key", "owner-secret")).j.key;
 ok((await call("GET", "/api/whoami", old)).s === 401 && (await call("GET", "/api/whoami", nk)).j.branchCode === "BR1", "تدوير المفتاح يبطل القديم");
+b1 = nk; // All subsequent branch fixtures must use the currently active key.
 // حالة الخدمة والسجل
 const st = (await call("GET", "/api/admin/status", "owner-secret")).j;
 ok(st.branches.length === 2 && st.connected >= 1 && st.usage.today.requests > 10, "status + الاستهلاك");
@@ -193,62 +181,22 @@ const acmeBranchResponse = await worker.fetch(new Request("https://x/api/admin/b
 }), env);
 const acmeBranch = await acmeBranchResponse.json();
 ok(acmeBranchResponse.status === 200 && !!acmeBranch.key, "مدير النظام ينشئ فرعًا داخل الشركة المحددة فقط");
-env.BACKUP_BUCKET = testR2;
 const encryptedArchive = Buffer.from([0x43,0x47,0x42,0x41,...Array(28).fill(7)]).toString("base64");
-const archiveUpload = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+const disabledOwnerArchive = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
   method: "POST",
   headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
-  body: JSON.stringify({ branchCode: "AC1", label: "Test archive", payloadBase64: encryptedArchive, allowPrune: false })
+  body: JSON.stringify({ branchCode: "AC1", label: "Legacy archive route must stay disabled", payloadBase64: encryptedArchive, allowPrune: false })
 }), env);
-const archiveUploadJson = await archiveUpload.json();
-ok(archiveUpload.status === 201 && archiveUploadJson.storage === "r2" && archiveUploadJson.encrypted === true, "رفع أرشيف Windows مشفر إلى R2 مع نطاق الشركة والفرع");
-const archiveDownload = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC1", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
-const archiveDownloadJson = await archiveDownload.json();
-ok(archiveDownload.status === 200 && archiveDownloadJson.payloadBase64 === encryptedArchive, "تنزيل أحدث أرشيف R2 والتحقق من تطابق البايتات");
-const crossCompanyArchive = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${archiveUploadJson.id}`, { headers: { "X-CashierGold-Key": "owner-secret" } }), env);
-ok(crossCompanyArchive.status === 404, "منع شركة أخرى من الوصول إلى أرشيف R2");
-for (let n = 0; n < 3; n++) {
-  await worker.fetch(new Request("https://x/api/admin/backup/archive", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
-    body: JSON.stringify({ branchCode: "AC1", label: "Retention " + n, payloadBase64: encryptedArchive, allowPrune: true })
-  }), env);
-}
-const retainedArchives = await env.DB.prepare("SELECT COUNT(*) c FROM cloud_backups WHERE company_code='ACME' AND branch_code='AC1' AND kind='desktop-archive'").first();
-ok(retainedArchives.c === 2, "الاحتفاظ بآخر نسختين مشفرتين لكل فرع بعد تحقق النسخة الجديدة");
+ok(disabledOwnerArchive.status === 410, "تعطيل مسار أرشيف Worker القديم؛ النسخ السحابي أصبح MEGA فقط");
+const disabledBranchArchive = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
+  method: "POST",
+  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "AC1", label: "Legacy branch archive route", payloadBase64: encryptedArchive, allowPrune: false })
+}), env);
+ok(disabledBranchArchive.status === 410, "تعطيل مسار أرشيف Worker القديم لمفتاح الفرع أيضًا");
 const acmeSecondBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC2", name: "فرع مركزي" }) }), env);
 const acmeSecondBranch = await acmeSecondBranchResponse.json();
 ok(acmeSecondBranchResponse.status === 200 && !!acmeSecondBranch.key, "مفتاح الإدارة المركزي ينشئ فرعًا داخل الشركة المحددة");
-const branchArchiveUpload = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
-  method: "POST",
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/json" },
-  body: JSON.stringify({ branchCode: "AC1", label: "Branch-only archive", payloadBase64: encryptedArchive, allowPrune: false })
-}), env);
-const branchArchiveJson = await branchArchiveUpload.json();
-ok(branchArchiveUpload.status === 201 && branchArchiveJson.branchCode === "AC1", "مفتاح الفرع يرفع نسخته المشفرة إلى R2 لفرعه فقط");
-const ownerSecondArchive = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
-  method: "POST",
-  headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
-  body: JSON.stringify({ branchCode: "AC2", label: "Second branch archive", payloadBase64: encryptedArchive, allowPrune: false })
-}), env);
-const ownerSecondArchiveJson = await ownerSecondArchive.json();
-const branchCannotUploadOther = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
-  method: "POST",
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/json" },
-  body: JSON.stringify({ branchCode: "AC2", label: "Forbidden", payloadBase64: encryptedArchive, allowPrune: false })
-}), env);
-const branchCannotReadOther = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${ownerSecondArchiveJson.id}`, {
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
-}), env);
-const branchOwnDownload = await worker.fetch(new Request(`https://x/api/admin/backup/archive/${branchArchiveJson.id}`, {
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
-}), env);
-const branchOwnDownloadJson = await branchOwnDownload.json();
-const branchLatest = await worker.fetch(new Request("https://x/api/admin/backup/archive/latest?branchCode=AC2", {
-  headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME" }
-}), env);
-const branchLatestJson = await branchLatest.json();
-ok(ownerSecondArchive.status === 201 && branchCannotUploadOther.status === 403 && branchCannotReadOther.status === 404 && branchOwnDownload.status === 200 && branchOwnDownloadJson.payloadBase64 === encryptedArchive && branchLatest.status === 200 && branchLatestJson.branchCode === "AC1", "عزل نسخ R2 بين الفروع مع السماح للفرع بتنزيل نسخته فقط");
 const acmeStatusResponse = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${acmeAccess}` } }), env);
 const acmeStatus = await acmeStatusResponse.json();
 ok(acmeStatusResponse.status === 200 && acmeStatus.branches.length === 2 && acmeStatus.branches.some(b => b.code === "AC1") && acmeStatus.branches.some(b => b.code === "AC2"), "حصر لوحة إدارة الفروع في الشركة المصادق عليها مع عرض فروعها فقط");
@@ -621,9 +569,10 @@ const br1CashierToken = freshCashierLogin.j.accessToken;
 const freshMgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
 const br1MgrToken = freshMgrLogin.j.accessToken;
 
+const cashierShiftStartedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
 const shiftStartRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sh-c-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: today + "T08:00:00" }, UserName: "cashier-br1" } })
+  body: JSON.stringify({ requestId: "sh-c-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: cashierShiftStartedAt }, UserName: "cashier-br1" } })
 }), env);
 ok(shiftStartRes.status === 201, "الكاشير يفتح شفت للتحقق من نطاق المرتجعات والمصاريف");
 
@@ -660,7 +609,7 @@ const cashierReturnJson = await cashierReturnRes.json();
 ok(cashierReturnRes.status === 201 && cashierReturnJson.total === 50, "المرتجع الجزئي يعيد نصف صافي الفاتورة بعد خصم الخصم الأصلي");
 await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: today + "T08:30:00" }, UserName: "desktopmgr" } })
+  body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() }, UserName: "desktopmgr" } })
 }), env);
 const managerReturnRes = await worker.fetch(new Request("https://x/api/mobile/returns", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
@@ -689,13 +638,13 @@ const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/o
 }), env);
 ok(managerExpenseRes.status === 201, "المدير يسجل مصروفًا عامًا أثناء شفته المفتوح");
 const managerOpenExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
-ok(managerOpenExpenses.events.length === 1 && managerOpenExpenses.events[0].userName === "desktopmgr", "المدير يشاهد المصروف العام المسجل أثناء شفته");
+ok(managerOpenExpenses.events.length === 1 && String(managerOpenExpenses.events[0].userName).toLowerCase() === "desktopmgr", "المدير يشاهد المصروف العام المسجل أثناء شفته");
 const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: today + "T17:00:00" }, UserName: "desktopmgr" } })
 }), env);
 ok(managerShiftCloseRes.status === 201, "إغلاق شفت المدير بعد تسجيل المصروف العام");
-const managerClosedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' AND json_extract(payload,'$.UserName')='desktopmgr' ORDER BY id DESC LIMIT 1").first();
+const managerClosedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' AND lower(json_extract(payload,'$.UserName'))='desktopmgr' ORDER BY id DESC LIMIT 1").first();
 const managerClosedShift = JSON.parse(managerClosedShiftRow.payload).Shift;
 ok(managerClosedShift.GeneralExpenses === 25, "احتساب المصروفات العامة في إجمالي الشفت للمستخدم الصحيح");
 
@@ -712,7 +661,7 @@ const cClosedTrader = await (await worker.fetch(new Request("https://x/api/mobil
 ok(cClosedRet.events.length === 0 && cClosedShop.events.length === 0 && cClosedTrader.events.length === 0, "بعد تقفيل الشفت تختفي المرتجعات ومشتريات المحل ودفع التجار عن الكاشير");
 const closedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' ORDER BY id DESC LIMIT 1").first();
 const closedShiftPayload = JSON.parse(closedShiftRow.payload).Shift;
-ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.GeneralExpenses === 0 && closedShiftPayload.StartedAt === today + "T08:00:00", "الخادم يحسب صافي نقدية الشفت والبطاقة والمصروفات من أحداث المستخدم ووقت بداية الشفت الحقيقي");
+ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.GeneralExpenses === 0 && closedShiftPayload.StartedAt === cashierShiftStartedAt, "الخادم يحسب صافي نقدية الشفت والبطاقة والمصروفات من أحداث المستخدم ووقت بداية الشفت الحقيقي");
 const noShiftShop = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sp-no-shift", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "أكياس", Amount: 20 } })
