@@ -1148,7 +1148,7 @@ const DesktopBackupPanel: React.FC<{
           </div>
           <div className="mt-3 text-base font-bold" style={{ color: latestCloud ? 'var(--status-online)' : 'var(--gold)' }}>
             {latestCloud
-              ? tr(english, 'آخر لقطة Worker محفوظة في D1', 'Latest Worker snapshot stored in D1')
+              ? tr(english, 'لقطة D1 تاريخية محفوظة فقط', 'Historical D1 snapshot retained only')
               : tr(english, 'لم يُسجل رفع ناجح تم التحقق منه', 'No verified upload recorded')}
           </div>
           <div className="text-xs mt-1" style={{ color: mutedColor }}>
@@ -1234,7 +1234,7 @@ const DesktopBackupPanel: React.FC<{
             <span>{tr(english, 'حالة التخزين السحابي / MEGA', 'Cloud / MEGA status')}</span>
           </div>
           <div className="rounded-xl p-3 space-y-2 text-xs glass-inset">
-            <div>{tr(english, 'النسخ السحابي عبر MEGA فقط؛ لقطات D1 القديمة محفوظة دون إنشاء نسخ جديدة', 'MEGA-only cloud backups; historical D1 snapshots retained without new writes')}</div>
+            <div>{tr(english, 'النسخ السحابي الجديد عبر MEGA فقط؛ لقطات D1 القديمة محفوظة دون إنشاء نسخ جديدة', 'New cloud backups use MEGA only; historical D1 snapshots retained without new writes')}</div>
             <div>{tr(english, `مجلد MEGA الحالي: CashierGold-Backups | الشركة: ${session.companyCode || 'MAIN'}`, `Existing MEGA folder: CashierGold-Backups | Company: ${session.companyCode || 'MAIN'}`)}</div>
             <div>{tr(english, 'التشفير: AES-256-GCM + SHA-256 قبل الحفظ', 'Encryption: AES-256-GCM + SHA-256 before save')}</div>
             <div className="font-semibold pt-1" style={{ color: 'var(--gold)' }}>
