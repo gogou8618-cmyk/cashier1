@@ -116,7 +116,18 @@ public sealed class BackupExtrasTests
             File.WriteAllText(Path.Combine(root, "future", "obsolete.json"), "{\"Theme\":\"light\",\"SyncKey\":\"local-secret\"}");
             File.WriteAllText(Path.Combine(root, "future", "keep.txt"), "old");
             File.WriteAllText(Path.Combine(root, "dbkey.protected"), "device-key");
+            File.WriteAllText(Path.Combine(root, "unrelated.txt"), "do-not-delete");
             File.WriteAllText(Path.Combine(root, "Backups", "local.zip"), "existing-backup");
+
+            var priorBackup = Path.Combine(root, "Backups", "prior-managed.zip");
+            using (var prior = ZipFile.Open(priorBackup, ZipArchiveMode.Create))
+            {
+                using (var writer = new StreamWriter(prior.CreateEntry("extra/future/obsolete.json").Open(), Encoding.UTF8))
+                    writer.Write("{\\"Theme\\":\\"light\\"}");
+                using (var writer = new StreamWriter(prior.CreateEntry("extra/future/keep.txt").Open(), Encoding.UTF8))
+                    writer.Write("old");
+            }
+            BackupExtras.RecordManagedFilesFromArchive(priorBackup);
 
             using var memory = new MemoryStream();
             using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, true))
@@ -133,6 +144,7 @@ public sealed class BackupExtrasTests
             Assert.False(File.Exists(Path.Combine(root, "future", "obsolete.json")));
             Assert.Equal("from-backup", File.ReadAllText(Path.Combine(root, "future", "keep.txt")));
             Assert.Equal("device-key", File.ReadAllText(Path.Combine(root, "dbkey.protected")));
+            Assert.Equal("do-not-delete", File.ReadAllText(Path.Combine(root, "unrelated.txt")));
             Assert.Equal("existing-backup", File.ReadAllText(Path.Combine(root, "Backups", "local.zip")));
             Assert.Single(Directory.GetFiles(Path.Combine(root, "Backups"), "CashierGold_ExtraFiles_PreRestore_*.zip"));
         }
