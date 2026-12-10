@@ -76,7 +76,9 @@ public static class ShiftService
             - returns.Where(x=>x.PaymentMethod=="Card").Select(x=>x.Total).ToList().Sum();
         sh.TraderPayments=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("دفع فاتورة لتاجر:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
         sh.ShopPurchases=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.Description.StartsWith("شراء منتج للمحل:")&&x.CreatedAt>=sh.StartedAt).Select(x=>x.Amount).ToList().Sum();
-        sh.GeneralExpenses=db.Expenses.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&!x.Description.StartsWith("شراء منتج للمحل:")&&!x.Description.StartsWith("دفع فاتورة لتاجر:")&&x.CreatedAt>=sh.StartedAt&&x.CreatedAt<=DateTime.Now).Select(x=>x.Amount).ToList().Sum();
+        // مصروفات الشفت العامة حسب تعريف التقرير: مدفوعات التجار + مشتريات المحل.
+        // لا نضيف المصروفات المصنفة في الحقلين مرة ثانية حتى لا يحدث ازدواج في الخصم.
+        sh.GeneralExpenses = sh.TraderPayments + sh.ShopPurchases;
         sh.ClosedAt=DateTime.Now; sh.Status="Closed"; db.SaveChanges();
         try { var code = db.Branches.FirstOrDefault(x => x.Id == sh.BranchId)?.Code ?? "MAIN"; var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == sh.UserId); var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? ""; var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName; db.SyncQueue.Add(new SyncQueue { EntityType = "Shift", EntityId = sh.Id, Operation = "Upsert", Payload = JsonSerializer.Serialize(new { Shift = sh, BranchCode = code, UserName = uname, DisplayName = dname }) }); db.SaveChanges(); } catch { }
         AutomaticLocalBackup.TryCreateForShiftClose();
