@@ -1770,7 +1770,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                   { icon: 'expense_log', label: tr(english, 'مصروفات عامة', 'General expenses'), val: generalExpenses, strong: false },
                   { icon: 'expense_log', label: tr(english, 'مصروفات أخرى', 'Other expenses'), val: otherExpenses, strong: false },
                   { icon: 'expense_log', label: tr(english, 'إجمالي المصروفات', 'Total expenses'), val: totalExpenses, strong: false },
-                  { icon: 'shift_net', label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual cash net of expenses'), val: actualCash, strong: true },
+                  { icon: 'shift_net', label: tr(english, 'صافي الشفت بعد خصم المصروفات', 'Net shift after expenses'), val: actualCash, strong: true },
                 ].map((m) => (
                   <div key={m.label} className="rounded-xl px-4 py-3 flex items-center justify-between glass-inset">
                     <span className="inline-flex items-center gap-2 font-semibold">
