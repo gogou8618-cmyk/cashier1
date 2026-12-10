@@ -1915,7 +1915,9 @@ export const DesktopReturnsPanel: React.FC<{
       try {
         const st = await client.status();
         const real = filterRealBranches(st.branches);
-        const branch = selectedBranch || real[0]?.code || 'MAIN';
+        const branch = selectedBranch || real[0]?.code || '';
+        if (!branch) { setSales([]); return; }
+        if (!selectedBranch) onSelectBranch(branch);
         const [ops, summary] = await Promise.all([
           fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 1200 }),
           client.mobileSummary(branch).catch(() => null),
@@ -2034,7 +2036,7 @@ export const DesktopReturnsPanel: React.FC<{
         // ignore
       }
     },
-    [client, english, isOwner, selectedBranch, session.displayName, session.username]
+    [client, english, isOwner, onSelectBranch, selectedBranch, session.displayName, session.username]
   );
 
   useEffect(() => {
@@ -2079,7 +2081,7 @@ export const DesktopReturnsPanel: React.FC<{
     try {
       const res = await client.createMobileReturn({
         requestId: crypto.randomUUID(),
-        branchCode: selectedBranch || 'MAIN',
+        branchCode: selectedBranch,
         originalInvoiceNo: selectedSale.invoiceNo,
         items: picked.map((p) => ({ barcode: p.barcode, quantity: p.qty })),
       });
