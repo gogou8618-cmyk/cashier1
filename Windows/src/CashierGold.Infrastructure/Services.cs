@@ -28,8 +28,13 @@ public class InventoryService
  }
  public void Transfer(AppDbContext db,int from,int to,int productId,decimal qty,int userId){
   if(qty<=0)throw new Exception("الكمية يجب أن تكون أكبر من صفر");
+  var wFrom=db.Warehouses.FirstOrDefault(x=>x.Id==from&&x.IsActive)??throw new Exception("المخزن المحوَّل منه غير موجود أو غير نشط");
+  var wTo=db.Warehouses.FirstOrDefault(x=>x.Id==to&&x.IsActive)??throw new Exception("المخزن المحوَّل إليه غير موجود أو غير نشط");
+  if(from==to)throw new Exception("اختر مخزنين مختلفين");
+  if(Session.CurrentUser is { } current && !Session.IsOwner &&
+     (wFrom.BranchId!=current.BranchId || wTo.BranchId!=current.BranchId))
+   throw new UnauthorizedAccessException("التحويل مسموح داخل فرع المستخدم فقط؛ التحويل بين الفروع لصاحب الشركة أو مدير النظام.");
   var b=db.StockBalances.SingleOrDefault(x=>x.WarehouseId==from&&x.ProductId==productId);if(b==null||b.Quantity<qty)throw new Exception("الرصيد غير كافٍ");
-  var wFrom=db.Warehouses.First(x=>x.Id==from); var wTo=db.Warehouses.First(x=>x.Id==to);
   var reference=$"TRF-{DateTime.Now:yyyyMMddHHmmssfff}";
   ApplyMovement(db,from,productId,-qty,"TransferOut",reference,userId,wFrom.Name,wTo.Name);
   ApplyMovement(db,to,productId,qty,"TransferIn",reference,userId,wFrom.Name,wTo.Name);
@@ -39,6 +44,12 @@ public class SaleService
 {
  public Sale CreateSale(AppDbContext db,int branch,int warehouse,int user,IEnumerable<(int productId,decimal qty)> lines,string payment,decimal discount=0){
   var items=lines.ToList();if(items.Count==0)throw new Exception("الفاتورة فارغة");
+  _ = db.Warehouses.FirstOrDefault(x=>x.Id==warehouse&&x.IsActive&&x.BranchId==branch)
+   ??throw new Exception("المخزن غير نشط أو لا يتبع الفرع المحدد");
+  if(Session.CurrentUser is { } current && !Session.IsOwner &&
+     (branch!=current.BranchId || user!=current.Id))
+   throw new UnauthorizedAccessException("لا يمكن تسجيل بيع باسم مستخدم أو فرع آخر");
+  if(payment!="Cash"&&payment!="Card")throw new Exception("طريقة الدفع غير صحيحة");
   if(discount<0)throw new Exception("الخصم لا يمكن أن يكون سالبًا");
   var products=db.Products.Where(p=>items.Select(x=>x.productId).Contains(p.Id)).ToDictionary(x=>x.Id);decimal subtotal=0;foreach(var l in items){if(!products.ContainsKey(l.productId))throw new Exception("منتج غير موجود");if(l.qty<=0)throw new Exception("الكمية يجب أن تكون أكبر من صفر");var b=db.StockBalances.SingleOrDefault(x=>x.WarehouseId==warehouse&&x.ProductId==l.productId);if(b==null||b.Quantity<l.qty)throw new Exception($"الرصيد غير كافٍ للمنتج: {products[l.productId].Name}");subtotal+=products[l.productId].SalePrice*l.qty;}
   if(discount>subtotal)throw new Exception("الخصم أكبر من إجمالي الفاتورة");
