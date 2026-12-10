@@ -764,9 +764,14 @@ public partial class BackupPage : Page
             : lastUploadVerified
                 ? (ar ? $"آخر رفع تم التحقق منه بنجاح: {uploadStamp}" : $"Last upload verified successfully: {uploadStamp}")
                 : (ar ? "الإعداد موجود؛ لم يُسجل رفع ناجح تم التحقق منه بعد" : "Settings present; no verified successful upload recorded yet");
-        StatusText.Text = ar
+        var preferencesCorrupt = File.Exists(Path.Combine(dataDir, "backup-settings-corrupt.marker"));
+        var preferencesWarning = preferencesCorrupt
+            ? (ar ? "تحذير: تعذر قراءة إعدادات النسخ سابقًا، وتم إيقاف النسخ التلقائي حتى تحفظ إعدادات سليمة." : "Warning: backup settings were unreadable; automatic backups are disabled until valid settings are saved.")
+            : "";
+        StatusText.Text = (ar
             ? $"حالة الإنترنت: {(online ? "متصل بالشبكة" : "غير متصل")}\nإعداد MEGA: {r2Status}\nملف التعريف: {profileLabel}\nالنسخة المحلية الحالية: {currentStamp}\nالنسخة المحلية السابقة: {previousStamp}\nآخر رفع ناجح مسجل: {uploadStamp}\nمجلد البيانات: {dataDir}\nمجلد النسخ: {backupDir}\nمستخدم الجلسة: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "غير معروف"}"
-            : $"Internet: {(online ? "Network available" : "Offline")}\nMEGA setup: {r2Status}\nProfile: {profileLabel}\nCurrent local backup: {currentStamp}\nPrevious local backup: {previousStamp}\nLast successful upload recorded: {uploadStamp}\nData root: {dataDir}\nBackup folder: {backupDir}\nSession user: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "Unknown"}";
+            : $"Internet: {(online ? "Network available" : "Offline")}\nMEGA setup: {r2Status}\nProfile: {profileLabel}\nCurrent local backup: {currentStamp}\nPrevious local backup: {previousStamp}\nLast successful upload recorded: {uploadStamp}\nData root: {dataDir}\nBackup folder: {backupDir}\nSession user: {Session.CurrentUser?.DisplayName ?? Session.CurrentUser?.UserName ?? "Unknown"}")
+            + (preferencesWarning.Length == 0 ? "" : "\n" + preferencesWarning);
         CloudStatusText.Text = configured
             ? (ar ? $"MEGA: الإعدادات موجودة | آخر رفع ناجح: {uploadStamp}" : $"MEGA: configured | Last successful upload: {uploadStamp}")
             : (ar ? "MEGA: يحتاج إعداد الحساب" : "MEGA: account setup required");
