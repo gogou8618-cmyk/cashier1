@@ -613,7 +613,8 @@ const ownerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/m
     payload: { FromBranchCode: "BR1", ToBranchCode: "BR2", Reference: "OWNER-TRF-ALLOWED", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] }
   })
 }), env);
-ok(ownerCrossBranchTransfer.status === 201, "السماح لصاحب الشركة بالتحويل بين الفروع");
+const ownerCrossBranchTransferJson = await ownerCrossBranchTransfer.json();
+ok(ownerCrossBranchTransfer.status === 201, "السماح لصاحب الشركة بالتحويل بين الفروع: " + JSON.stringify({ status: ownerCrossBranchTransfer.status, body: ownerCrossBranchTransferJson }));
 
 // The fixture's ShopPurchase/TraderPayment timestamps are 09:00-09:05 UTC.
 // Start the test shift before those events so the test validates actor isolation,
