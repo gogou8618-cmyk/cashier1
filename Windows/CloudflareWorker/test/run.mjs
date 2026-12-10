@@ -464,13 +464,13 @@ const restorePendingEventRow = await env.DB.prepare("SELECT id FROM events WHERE
 await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES('MAIN','111','خاتم',77,66,'BR1','pending',?,?)")
   .bind(restorePendingEventRow.id, new Date().toISOString()).run();
 
-// Add a post-snapshot event, then restore cloud snapshot and verify post-snapshot event is rolled back cleanly
+// Export a local restore point, then add a later event that must disappear after restoring it.
+const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { "X-CashierGold-Key": "owner-secret" } }), env)).json();
+ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && Array.isArray(exportedSnap.users) && Array.isArray(exportedSnap.priceChanges) && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير الشركة والفروع والمستخدمين والأسعار والأحداث دون بصمات كلمات المرور");
+
 await call("POST", "/api/sync/push", "owner-secret", [env2("POST-SNAP-EV", "MAIN", "Expense", "Create", { Expense: { Description: "مصروف بعد النسخة", Amount: 999 } })]);
 const preRestoreCheck = await env.DB.prepare("SELECT event_id FROM events WHERE event_id='MAIN:POST-SNAP-EV'").first();
 ok(!!preRestoreCheck, "وجود الحدث المضاف بعد النسخة قبل الاستعادة");
-
-const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { "X-CashierGold-Key": "owner-secret" } }), env)).json();
-ok(exportedSnap.app === "Cashier Gold" && exportedSnap.events.length === exportedSnap.eventsCount && Array.isArray(exportedSnap.users) && Array.isArray(exportedSnap.priceChanges) && !JSON.stringify(exportedSnap).includes("password_hash"), "تصدير الشركة والفروع والمستخدمين والأسعار والأحداث دون بصمات كلمات المرور");
 
 const ownerBeforeRestore = await env.DB.prepare("SELECT display_name FROM owner_users WHERE lower(username)='ownermixed' AND company_code='MAIN'").first();
 await env.DB.prepare("UPDATE owner_users SET display_name='Changed After Snapshot' WHERE lower(username)='ownermixed' AND company_code='MAIN'").run();
