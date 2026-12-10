@@ -42,25 +42,126 @@ public class InventoryService
 }
 public class SaleService
 {
- public Sale CreateSale(AppDbContext db,int branch,int warehouse,int user,IEnumerable<(int productId,decimal qty)> lines,string payment,decimal discount=0){
-  var items=lines.ToList();if(items.Count==0)throw new Exception("الفاتورة فارغة");
-  _ = db.Warehouses.FirstOrDefault(x=>x.Id==warehouse&&x.IsActive&&x.BranchId==branch)
-   ??throw new Exception("المخزن غير نشط أو لا يتبع الفرع المحدد");
-  if(Session.CurrentUser is { } current && !Session.IsOwner &&
-     (branch!=current.BranchId || user!=current.Id))
-   throw new UnauthorizedAccessException("لا يمكن تسجيل بيع باسم مستخدم أو فرع آخر");
-  if(payment!="Cash"&&payment!="Card")throw new Exception("طريقة الدفع غير صحيحة");
-  if(discount<0)throw new Exception("الخصم لا يمكن أن يكون سالبًا");
-  var products=db.Products.Where(p=>items.Select(x=>x.productId).Contains(p.Id)).ToDictionary(x=>x.Id);decimal subtotal=0;foreach(var l in items){if(!products.ContainsKey(l.productId))throw new Exception("منتج غير موجود");if(l.qty<=0)throw new Exception("الكمية يجب أن تكون أكبر من صفر");var b=db.StockBalances.SingleOrDefault(x=>x.WarehouseId==warehouse&&x.ProductId==l.productId);if(b==null||b.Quantity<l.qty)throw new Exception($"الرصيد غير كافٍ للمنتج: {products[l.productId].Name}");subtotal+=products[l.productId].SalePrice*l.qty;}
-  if(discount>subtotal)throw new Exception("الخصم أكبر من إجمالي الفاتورة");
-  using var tx=db.Database.BeginTransaction();
-  try{
-  var sale=new Sale{InvoiceNo=$"S-{DateTime.Now:yyyyMMddHHmmssfff}",BranchId=branch,WarehouseId=warehouse,UserId=user,Subtotal=subtotal,Discount=discount,Total=subtotal-discount,PaymentMethod=payment};db.Sales.Add(sale);db.SaveChanges();var inv=new InventoryService();foreach(var l in items){var p=products[l.productId];var total=p.SalePrice*l.qty;db.SaleItems.Add(new SaleItem{SaleId=sale.Id,ProductId=l.productId,Quantity=l.qty,UnitPrice=p.SalePrice,Total=total});inv.ApplyMovement(db,warehouse,l.productId,-l.qty,"Sale",sale.InvoiceNo,user);}db.SaveChanges();var payload = new { Sale = sale, BranchCode = db.Branches.FirstOrDefault(x => x.Id == branch)?.Code ?? "MAIN", WarehouseName = db.Warehouses.FirstOrDefault(x => x.Id == warehouse)?.Name ?? "", Items = items.Select(l => { var pp = products[l.productId]; return new { Barcode = pp.Barcode, Quantity = l.qty, UnitPrice = pp.SalePrice, Discount = 0m, Total = pp.SalePrice * l.qty }; }).ToList() };
-  db.SyncQueue.Add(new SyncQueue{EntityType="Sale",EntityId=sale.Id,Operation="Create",Payload=JsonSerializer.Serialize(payload)});db.SaveChanges();
-  tx.Commit();
-  return sale;
-  }catch{tx.Rollback();throw;}
- }
+    public Sale CreateSale(
+        AppDbContext db,
+        int branch,
+        int warehouse,
+        int user,
+        IEnumerable<(int productId, decimal qty)> lines,
+        string payment,
+        decimal discount = 0)
+    {
+        var items = lines
+            .GroupBy(x => x.productId)
+            .Select(group => (productId: group.Key, qty: group.Sum(x => x.qty)))
+            .ToList();
+
+        if (items.Count == 0) throw new Exception("الفاتورة فارغة");
+        if (items.Any(x => x.qty <= 0)) throw new Exception("الكمية يجب أن تكون أكبر من صفر");
+        if (discount < 0) throw new Exception("الخصم لا يمكن أن يكون سالبًا");
+        if (payment != "Cash" && payment != "Card") throw new Exception("طريقة الدفع غير صحيحة");
+
+        _ = db.Warehouses.FirstOrDefault(x => x.Id == warehouse && x.IsActive && x.BranchId == branch)
+            ?? throw new Exception("المخزن غير نشط أو لا يتبع الفرع المحدد");
+
+        if (Session.CurrentUser is { } current && !Session.IsOwner &&
+            (branch != current.BranchId || user != current.Id))
+            throw new UnauthorizedAccessException("لا يمكن تسجيل بيع باسم مستخدم أو فرع آخر");
+
+        // Start the transaction before reading stock so two concurrent checkouts cannot both
+        // validate against the same old balance and oversell the same units.
+        using var tx = db.Database.BeginTransaction();
+        try
+        {
+            var productIds = items.Select(x => x.productId).ToList();
+            var products = db.Products
+                .Where(p => p.IsActive && productIds.Contains(p.Id))
+                .ToDictionary(p => p.Id);
+
+            if (products.Count != productIds.Count)
+                throw new Exception("يوجد منتج غير موجود أو غير نشط");
+
+            decimal subtotal = 0;
+            foreach (var line in items)
+            {
+                var balance = db.StockBalances.SingleOrDefault(x =>
+                    x.WarehouseId == warehouse && x.ProductId == line.productId);
+                if (balance == null || balance.Quantity < line.qty)
+                    throw new Exception($"الرصيد غير كافٍ للمنتج: {products[line.productId].Name}");
+
+                subtotal += products[line.productId].SalePrice * line.qty;
+            }
+
+            if (discount > subtotal) throw new Exception("الخصم أكبر من إجمالي الفاتورة");
+
+            var sale = new Sale
+            {
+                InvoiceNo = $"S-{DateTime.Now:yyyyMMddHHmmssfff}",
+                BranchId = branch,
+                WarehouseId = warehouse,
+                UserId = user,
+                Subtotal = subtotal,
+                Discount = discount,
+                Total = subtotal - discount,
+                PaymentMethod = payment
+            };
+            db.Sales.Add(sale);
+            db.SaveChanges();
+
+            var inventory = new InventoryService();
+            foreach (var line in items)
+            {
+                var product = products[line.productId];
+                var lineTotal = product.SalePrice * line.qty;
+                db.SaleItems.Add(new SaleItem
+                {
+                    SaleId = sale.Id,
+                    ProductId = line.productId,
+                    Quantity = line.qty,
+                    UnitPrice = product.SalePrice,
+                    Total = lineTotal
+                });
+                inventory.ApplyMovement(db, warehouse, line.productId, -line.qty, "Sale", sale.InvoiceNo, user);
+            }
+            db.SaveChanges();
+
+            var payload = new
+            {
+                Sale = sale,
+                BranchCode = db.Branches.FirstOrDefault(x => x.Id == branch)?.Code ?? "MAIN",
+                WarehouseName = db.Warehouses.FirstOrDefault(x => x.Id == warehouse)?.Name ?? "",
+                Items = items.Select(line =>
+                {
+                    var product = products[line.productId];
+                    return new
+                    {
+                        Barcode = product.Barcode,
+                        Quantity = line.qty,
+                        UnitPrice = product.SalePrice,
+                        Discount = 0m,
+                        Total = product.SalePrice * line.qty
+                    };
+                }).ToList()
+            };
+
+            db.SyncQueue.Add(new SyncQueue
+            {
+                EntityType = "Sale",
+                EntityId = sale.Id,
+                Operation = "Create",
+                Payload = JsonSerializer.Serialize(payload)
+            });
+            db.SaveChanges();
+
+            tx.Commit();
+            return sale;
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+    }
 }
 
 public static class ShiftService
