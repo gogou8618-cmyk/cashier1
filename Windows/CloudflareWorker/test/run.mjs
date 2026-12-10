@@ -614,7 +614,8 @@ const managerReturnRes = await worker.fetch(new Request("https://x/api/mobile/re
   body: JSON.stringify({ requestId: "ret-m-1", branchCode: "BR1", originalInvoiceNo: "BR1-900", items: [{ barcode: "SKU-BR1", quantity: 1 }] })
 }), env);
 const managerReturnJson = await managerReturnRes.json();
-ok(managerReturnRes.status === 201, "المدير ينفذ المرتجع عبر المسار المحقق من الفاتورة والكمية " + JSON.stringify({ status: managerReturnRes.status, body: managerReturnJson }));
+const managerSaleDebug = await env.DB.prepare("SELECT company,branch_code,operation,held,event_id FROM events WHERE entity_type='Sale' AND payload LIKE '%BR1-900%'").all();
+ok(managerReturnRes.status === 201, "المدير ينفذ المرتجع عبر المسار المحقق من الفاتورة والكمية " + JSON.stringify({ status: managerReturnRes.status, body: managerReturnJson, managerCompany: freshMgrLogin.j.companyCode, sales: managerSaleDebug.results || [] }));
 
 const cOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
 const mOpenRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
