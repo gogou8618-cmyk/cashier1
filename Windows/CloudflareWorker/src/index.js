@@ -189,7 +189,7 @@ async function issueSession(env, username, companyCode = "MAIN") {
 
 const ALLOWED_USER_ROLES = new Set(["owner", "admin", "manager", "cashier"]);
 const MANAGER_AND_ABOVE_ROLES = new Set(["owner", "admin", "manager"]);
-const CASHIER_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
+const CASHIER_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "PurchaseEdit", "Shift", "ShopPurchase", "TraderPayment"]);
 const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
 
 function isAllowedMobileWriteOperation(type, operation) {
@@ -994,7 +994,7 @@ async function handleMobileSummary(url, env, auth) {
   } };
 }
 
-const MOBILE_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
+const MOBILE_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "PurchaseEdit", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
 const MOBILE_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
 function eventPayload(value) { try { return typeof value === "string" ? JSON.parse(value) : value; } catch { return {}; } }
 
@@ -1014,7 +1014,7 @@ function extractEventTimestamp(entityType, p, fallbackCreatedAt) {
     ? (sale.CreatedAt || sale.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
     : entityType === "Expense"
       ? (expense.CreatedAt || expense.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
-      : entityType === "Purchase"
+      : entityType === "Purchase" || entityType === "PurchaseEdit"
         ? (purchase.CreatedAt || purchase.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
         : entityType === "Shift"
           ? (shift.StartedAt || shift.startedAt || shift.ClosedAt || shift.closedAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
