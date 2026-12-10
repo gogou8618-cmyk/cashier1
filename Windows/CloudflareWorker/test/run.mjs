@@ -636,8 +636,10 @@ const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/o
   body: JSON.stringify({ requestId: "general-expense-manager-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "فاتورة كهرباء", Amount: 25, CreatedAt: today + "T10:00:00" }, UserName: "desktopmgr", EmployeeName: "desktopmgr" } })
 }), env);
 ok(managerExpenseRes.status === 201, "المدير يسجل مصروفًا عامًا أثناء شفته المفتوح");
-const managerOpenExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
-ok(managerOpenExpenses.events.length === 1 && managerOpenExpenses.events[0].userName === "desktopmgr", "المدير يشاهد المصروف العام المسجل أثناء شفته");
+const managerOpenExpensesResponse = await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env);
+const managerOpenExpenses = await managerOpenExpensesResponse.json();
+const managerExpenseRow = await env.DB.prepare("SELECT company,branch_code,entity_type,operation,held,payload,created_at FROM events WHERE event_id LIKE '%general-expense-manager-1%'").first();
+ok(managerOpenExpenses.events.length === 1 && managerOpenExpenses.events[0].userName === "desktopmgr", "المدير يشاهد المصروف العام المسجل أثناء شفته " + JSON.stringify({ status: managerOpenExpensesResponse.status, data: managerOpenExpenses, row: managerExpenseRow }));
 const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: today + "T17:00:00" }, UserName: "desktopmgr" } })
