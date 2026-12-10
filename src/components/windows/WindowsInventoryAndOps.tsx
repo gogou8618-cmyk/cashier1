@@ -140,6 +140,22 @@ export const DesktopStockPanel: React.FC<{
           const pur = (p.Purchase ?? p.purchase ?? p) as Record<string, unknown>;
           const ref = getStr(pur, 'InvoiceNo', 'invoiceNo') || ev.eventId.slice(0, 8);
           for (const it of items) pushMove(it.barcode, tr(english, 'مشتريات', 'Purchase'), it.quantity, ref, dateIso);
+        } else if (ev.entityType === 'PurchaseEdit') {
+          const pur = (p.Purchase ?? p.purchase ?? p) as Record<string, unknown>;
+          const ref = getStr(pur, 'InvoiceNo', 'invoiceNo') || ev.eventId.slice(0, 8);
+          const editDate = getStr(p, 'EditedAt', 'editedAt') || ev.createdAt;
+          const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : [];
+          for (const raw of adjustments) {
+            if (!raw || typeof raw !== 'object') continue;
+            const adjustment = raw as Record<string, unknown>;
+            pushMove(
+              getStr(adjustment, 'Barcode', 'barcode'),
+              tr(english, 'تعديل مشتريات', 'Purchase edit'),
+              getNum(adjustment, 'Delta', 'delta'),
+              ref,
+              editDate
+            );
+          }
         } else if (ev.entityType === 'Sale') {
           const s = (p.Sale ?? p.sale ?? p) as Record<string, unknown>;
           const ref = getStr(s, 'InvoiceNo', 'invoiceNo') || ev.eventId.slice(0, 8);
