@@ -58,6 +58,9 @@ public static class ShiftService
         db.Shifts.FirstOrDefault(x => x.BranchId == branchId && x.UserId == userId && x.Status == "Open");
     public static Shift Start(AppDbContext db, int branchId, int userId)
     {
+        if(Session.CurrentUser is { } current && !Session.IsOwner &&
+           (branchId!=current.BranchId || userId!=current.Id))
+            throw new UnauthorizedAccessException("لا يمكن بدء شفت لفرع أو مستخدم آخر");
         var existing=OpenShift(db,branchId,userId); if(existing!=null) return existing;
         var sh=new Shift{BranchId=branchId,UserId=userId,StartedAt=DateTime.Now,Status="Open"};
         db.Shifts.Add(sh); db.SaveChanges();
@@ -67,6 +70,10 @@ public static class ShiftService
     }
     public static Shift Close(AppDbContext db, Shift sh)
     {
+        if(Session.CurrentUser is { } current && !Session.IsOwner &&
+           (sh.BranchId!=current.BranchId || sh.UserId!=current.Id))
+            throw new UnauthorizedAccessException("لا يمكن إغلاق شفت لفرع أو مستخدم آخر");
+        if(sh.Status!="Open")throw new InvalidOperationException("الشفت مغلق بالفعل");
         var sales=db.Sales.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&!x.IsReturn&&x.CreatedAt>=sh.StartedAt&&(x.CreatedAt<=DateTime.Now));
         // المرتجعات (كاملة أو جزئية) تُخصم من شيفت اليوم الحالي بتاريخ تنفيذ المرتجع، وليس من شيفت الفاتورة الأصلية.
         var returns=db.Sales.Where(x=>x.UserId==sh.UserId&&x.BranchId==sh.BranchId&&x.IsReturn&&x.OriginalSaleId!=null&&x.CreatedAt>=sh.StartedAt&&(x.CreatedAt<=DateTime.Now));
@@ -99,6 +106,9 @@ public class ReturnService
         var original = db.Sales.FirstOrDefault(x => x.Id == originalSaleId)
             ?? throw new Exception("الفاتورة الأصلية غير موجودة");
         if (original.IsReturn) throw new Exception("لا يمكن إرجاع فاتورة مرتجع");
+        if (Session.CurrentUser is { } current && !Session.IsOwner &&
+            (original.BranchId != current.BranchId || userId != current.Id))
+            throw new UnauthorizedAccessException("لا يمكن تنفيذ مرتجع لفاتورة من فرع أو مستخدم آخر");
         if (!Session.IsOwner && ShiftService.OpenShift(db, original.BranchId, userId) == null)
             throw new Exception("ابدأ شفت جديد قبل تسجيل المرتجع");
 
