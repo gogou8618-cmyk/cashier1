@@ -1313,6 +1313,9 @@ async function handleMobileOperations(req, url, env, auth) {
   if (type === "TraderPayment" && (!(Number(b.payload.Amount ?? 0) > 0) || !String(b.payload.TraderName || b.payload.SupplierName || "").trim())) return { status: 400, body: { error: "اسم التاجر والمبلغ مطلوبان" } };
   if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0)))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة الاستلام" } };
   if (type === "Transfer") {
+    if (!isOwnerOrAdminActor(auth)) {
+      return { status: 403, body: { error: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" } };
+    }
     const destRaw = String(b.payload.ToBranchCode || b.payload.DestinationBranchCode || "").trim().toUpperCase();
     const destRow = destRaw ? await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(destRaw, auth.companyCode).first() : null;
     const destination = destRow ? destRow.code : (destRaw === "MAIN" && auth.companyCode === "MAIN" ? "MAIN" : null);
