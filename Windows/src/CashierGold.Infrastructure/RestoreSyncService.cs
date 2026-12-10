@@ -46,6 +46,19 @@ public sealed class RestoreSyncService
         try { if (File.Exists(PendingMarkerPath)) File.Delete(PendingMarkerPath); } catch { }
     }
 
+    /// <summary>
+    /// Identifies identities allowed to replay a whole-company restore snapshot.
+    /// The system gold account remains Admin; ordinary Admin users are not promoted.
+    /// </summary>
+    public static bool IsCompanyWideRestoreIdentity(string role, string username)
+    {
+        if (string.Equals(role?.Trim(), "owner", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return string.Equals(role?.Trim(), "admin", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(username?.Trim(), "gold", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static readonly SemaphoreSlim RestoreGate = new(1, 1);
 
     public async Task<(bool ok, string message)> RepublishAfterRestoreAsync()
@@ -80,14 +93,19 @@ public sealed class RestoreSyncService
         if (who.status != 200)
             return (false, "تمت الاستعادة محليًا، لكن تعذر التحقق من صلاحية الخادم (HTTP " + who.status + "). لم يتم إرسال بيانات.");
         string role;
+        string username;
         try
         {
             using var doc = JsonDocument.Parse(who.body);
             role = doc.RootElement.TryGetProperty("role", out var rp) ? (rp.GetString() ?? "") : "";
+            username = doc.RootElement.TryGetProperty("username", out var up) ? (up.GetString() ?? "") : "";
         }
         catch { return (false, "استجابة صلاحيات الخادم غير مفهومة؛ لم يتم إرسال بيانات."); }
 
-        var isCompanyOwner = role.Equals("owner", StringComparison.OrdinalIgnoreCase);
+        // The system account "gold" is intentionally an Admin, not an Owner.
+        // The Worker exposes it as role=admin + username=gold and separately
+        // enforces Gold-only authorization on /api/sync/restore-replay.
+        var isCompanyOwner = IsCompanyWideRestoreIdentity(role, username);
         var isBranchKey = role.Equals("branch", StringComparison.OrdinalIgnoreCase);
         if (!isCompanyOwner && !isBranchKey)
             return (false, "إعادة نشر النسخة تتطلب مفتاح صاحب الشركة أو مفتاح الفرع. لم يتم إرسال بيانات.");
