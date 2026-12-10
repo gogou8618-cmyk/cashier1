@@ -186,13 +186,13 @@ const disabledOwnerArchive = await worker.fetch(new Request("https://x/api/admin
   headers: { Authorization: `Bearer ${acmeAccess}`, "content-type": "application/json" },
   body: JSON.stringify({ branchCode: "AC1", label: "Legacy archive route must stay disabled", payloadBase64: encryptedArchive, allowPrune: false })
 }), env);
-ok(disabledOwnerArchive.status === 503, "تعطيل مسار أرشيف Worker القديم؛ النسخ السحابي أصبح MEGA فقط");
+ok(disabledOwnerArchive.status === 410, "تعطيل مسار أرشيف Worker القديم؛ النسخ السحابي أصبح MEGA فقط");
 const disabledBranchArchive = await worker.fetch(new Request("https://x/api/admin/backup/archive", {
   method: "POST",
   headers: { "X-CashierGold-Key": acmeBranch.key, "X-CashierGold-Company": "ACME", "content-type": "application/json" },
   body: JSON.stringify({ branchCode: "AC1", label: "Legacy branch archive route", payloadBase64: encryptedArchive, allowPrune: false })
 }), env);
-ok(disabledBranchArchive.status === 503, "تعطيل مسار أرشيف Worker القديم لمفتاح الفرع أيضًا");
+ok(disabledBranchArchive.status === 410, "تعطيل مسار أرشيف Worker القديم لمفتاح الفرع أيضًا");
 const acmeSecondBranchResponse = await worker.fetch(new Request("https://x/api/admin/branches", { method: "POST", headers: { "X-CashierGold-Key": "owner-secret", "X-CashierGold-Company": "ACME", "content-type": "application/json" }, body: JSON.stringify({ code: "AC2", name: "فرع مركزي" }) }), env);
 const acmeSecondBranch = await acmeSecondBranchResponse.json();
 ok(acmeSecondBranchResponse.status === 200 && !!acmeSecondBranch.key, "مفتاح الإدارة المركزي ينشئ فرعًا داخل الشركة المحددة");
