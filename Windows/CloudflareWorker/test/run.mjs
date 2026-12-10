@@ -729,6 +729,14 @@ ok(ownerNoShiftExpense.status === 201, "صاحب الشركة يستطيع تس�
   ok(replay.s === 200 && replay.j.rejected.length === 1, "منع مفتاح الفرع من إعادة نشر بيانات فرع آخر");
 }
 
+// A normal company owner token cannot run the gold-only restore workflow.
+{
+  const blocked = await worker.fetch(new Request("https://x/api/sync/restore-replay", {
+    method: "POST", headers: { Authorization: `Bearer ${ownerBearer}`, "content-type": "application/json" }, body: "[]"
+  }), env);
+  ok(blocked.status === 403, "منع صاحب الشركة العادي من إعادة نشر نسخة الاستعادة المخصصة لحساب gold");
+}
+
 // A shift replay must keep both states but deduplicate repeated copies of the same state.
 {
   const openShift = env2("RESTORE-SHIFT-OPEN", "BR1", "Shift", "Upsert", { Shift: { Id: 88001, Status: "Open" }, BranchCode: "BR1" });
