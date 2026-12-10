@@ -68,6 +68,7 @@ internal static class MegaBackupUploader
                 await UploadAsync(archivePath, CancellationToken.None);
                 RecordSuccessfulUpload();
                 TryClearPending(archivePath);
+                CleanupCloudStagingArchive(archivePath);
                 Log("Immediate MEGA backup upload and verification succeeded");
             }
             catch (Exception ex) { Log("Immediate MEGA backup upload failed; queued for retry: " + ex.Message); }
@@ -102,6 +103,7 @@ internal static class MegaBackupUploader
                 await UploadAsync(path, CancellationToken.None);
                 RecordSuccessfulUpload();
                 TryClearPending(path);
+                CleanupCloudStagingArchive(path);
                 Log("Queued MEGA backup upload and verification succeeded");
             }
             catch (Exception ex) { Log("Queued MEGA backup upload failed; will retry: " + ex.Message); }
@@ -121,6 +123,7 @@ internal static class MegaBackupUploader
             await UploadAsync(archivePath, cancellationToken);
             RecordSuccessfulUpload();
             TryClearPending(archivePath);
+            CleanupCloudStagingArchive(archivePath);
             Log("MEGA backup upload and remote SHA-256 verification succeeded");
         }
         catch (Exception ex)
@@ -434,6 +437,19 @@ internal static class MegaBackupUploader
         {
             if (File.Exists(PendingPath) && string.Equals(File.ReadAllText(PendingPath).Trim(), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
                 File.Delete(PendingPath);
+        }
+        catch { }
+    }
+
+    private static void CleanupCloudStagingArchive(string path)
+    {
+        try
+        {
+            var backupRoot = Path.GetFullPath(Path.Combine(Root, "Backups")) + Path.DirectorySeparatorChar;
+            var fullPath = Path.GetFullPath(path);
+            if (!fullPath.StartsWith(backupRoot, StringComparison.OrdinalIgnoreCase)) return;
+            if (Path.GetFileName(fullPath).StartsWith("CashierGold_CloudPending_", StringComparison.OrdinalIgnoreCase))
+                TryDelete(fullPath);
         }
         catch { }
     }
