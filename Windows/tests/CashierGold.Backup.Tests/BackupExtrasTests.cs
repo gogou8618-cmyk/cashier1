@@ -24,6 +24,8 @@ public sealed class BackupExtrasTests
             File.WriteAllText(Path.Combine(root, "future", "new-data.bin"), "future-data");
             File.WriteAllText(Path.Combine(root, "dbkey.protected"), "device-key");
             File.WriteAllText(Path.Combine(root, ".env"), "MEGA_PASSWORD=private");
+            File.WriteAllText(Path.Combine(root, "settings.json.pre-restore.test.bak"), "{\\"SyncKey\\":\\"local-secret\\"}");
+            File.WriteAllText(Path.Combine(root, "settings.json.restore.test.tmp"), "{\\"SyncKey\\":\\"local-secret\\"}");
             File.WriteAllText(Path.Combine(root, "cashier.db"), "live-db");
             File.WriteAllText(Path.Combine(root, "Backups", "old-backup.zip"), "old-backup");
 
@@ -44,6 +46,8 @@ public sealed class BackupExtrasTests
             Assert.DoesNotContain("extra/dbkey.protected", names);
             Assert.DoesNotContain("extra/cashier.db", names);
             Assert.DoesNotContain("extra/.env", names);
+            Assert.DoesNotContain("extra/settings.json.pre-restore.test.bak", names);
+            Assert.DoesNotContain("extra/settings.json.restore.test.tmp", names);
             Assert.DoesNotContain("extra/Backups/old-backup.zip", names);
 
             using var settingsReader = new StreamReader(read.GetEntry("settings.json")!.Open());
