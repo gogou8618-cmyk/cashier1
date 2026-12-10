@@ -106,7 +106,7 @@ public sealed class BackupExtrasTests
         {
             Directory.CreateDirectory(Path.Combine(root, "future"));
             Directory.CreateDirectory(Path.Combine(root, "Backups"));
-            File.WriteAllText(Path.Combine(root, "future", "obsolete.json"), "{\\"Theme\\":\\"light\\",\\"SyncKey\\":\\"local-secret\\"}");
+            File.WriteAllText(Path.Combine(root, "future", "obsolete.json"), "{\"Theme\":\"light\",\"SyncKey\":\"local-secret\"}");
             File.WriteAllText(Path.Combine(root, "future", "keep.txt"), "old");
             File.WriteAllText(Path.Combine(root, "dbkey.protected"), "device-key");
             File.WriteAllText(Path.Combine(root, "Backups", "local.zip"), "existing-backup");
