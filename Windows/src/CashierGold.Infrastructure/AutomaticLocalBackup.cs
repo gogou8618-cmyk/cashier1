@@ -206,9 +206,9 @@ internal static class AutomaticLocalBackup
             {
                 try
                 {
-                    var detail = manifestError.Message.Replace('\\t', ' ').Replace('\\r', ' ').Replace('\\n', ' ');
+                    var detail = manifestError.Message.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
                     File.AppendAllText(LogPath,
-                        $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\\tتحديث سجل ملفات النسخ\\tتحذير\\tالنظام\\t{detail}{Environment.NewLine}", Encoding.UTF8);
+                        $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tتحديث سجل ملفات النسخ\tتحذير\tالنظام\t{detail}{Environment.NewLine}", Encoding.UTF8);
                 }
                 catch { }
             }
