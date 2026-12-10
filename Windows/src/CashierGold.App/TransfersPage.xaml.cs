@@ -39,11 +39,14 @@ public partial class TransfersPage : Page
         From.SelectedIndex = 0;
         To.SelectedIndex = warehouses.Count > 1 ? 1 : 0;
 
-        var visibleWarehouseIds = warehouses.Select(x => x.Id).ToList();
+        var branchWarehouseIds = db.Warehouses.AsNoTracking()
+            .Where(x => x.BranchId == branchId)
+            .Select(x => x.Id)
+            .ToList();
         var movementQuery = db.StockMovements
             .Where(x => x.Type.StartsWith("Transfer"))
             .AsNoTracking();
-        if (!isOwner) movementQuery = movementQuery.Where(x => visibleWarehouseIds.Contains(x.WarehouseId));
+        if (!isOwner) movementQuery = movementQuery.Where(x => branchWarehouseIds.Contains(x.WarehouseId));
 
         var moves = movementQuery.ToList();
         var productNames = db.Products.AsNoTracking().ToDictionary(p => p.Id, p => p.Name);
@@ -96,9 +99,9 @@ public partial class TransfersPage : Page
 
         // Re-check both warehouse permissions against the database; never trust the UI selection.
         var fromWarehouse = db.Warehouses.FirstOrDefault(x =>
-            x.Id == fromId && (isOwner || x.BranchId == branchId));
+            x.Id == fromId && x.IsActive && (isOwner || x.BranchId == branchId));
         var toWarehouse = db.Warehouses.FirstOrDefault(x =>
-            x.Id == toId && (isOwner || x.BranchId == branchId));
+            x.Id == toId && x.IsActive && (isOwner || x.BranchId == branchId));
 
         if (fromWarehouse == null || toWarehouse == null)
         {
