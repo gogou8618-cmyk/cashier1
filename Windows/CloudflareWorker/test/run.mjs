@@ -644,7 +644,7 @@ const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobil
 ok(managerShiftCloseRes.status === 201, "إغلاق شفت المدير بعد تسجيل المصروف العام");
 const managerClosedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' AND lower(json_extract(payload,'$.UserName'))='desktopmgr' ORDER BY id DESC LIMIT 1").first();
 const managerClosedShift = JSON.parse(managerClosedShiftRow.payload).Shift;
-ok(managerClosedShift.GeneralExpenses === 0, "المصروفات العامة في الشفت تقتصر على مدفوعات التجار ومشتريات المحل");
+ok(managerClosedShift.GeneralExpenses === 25 && managerClosedShift.OtherExpenses === 25 && managerClosedShift.GeneralExpensesTotal === 0 && managerClosedShift.TotalExpenses === 25, "المصروفات الأخرى تظل منفصلة وتُخصم من صافي الشفت");
 
 // Close cashier shift -> cashier returns, shop purchases, trader payments disappear for cashier
 const shiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
@@ -659,7 +659,7 @@ const cClosedTrader = await (await worker.fetch(new Request("https://x/api/mobil
 ok(cClosedRet.events.length === 0 && cClosedShop.events.length === 0 && cClosedTrader.events.length === 0, "بعد تقفيل الشفت تختفي المرتجعات ومشتريات المحل ودفع التجار عن الكاشير");
 const closedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' ORDER BY id DESC LIMIT 1").first();
 const closedShiftPayload = JSON.parse(closedShiftRow.payload).Shift;
-ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.GeneralExpenses === 350 && closedShiftPayload.StartedAt === cashierShiftStartedAt, "الخادم يحسب صافي نقدية الشفت والبطاقة والمصروفات من أحداث المستخدم ووقت بداية الشفت الحقيقي");
+ok(closedShiftPayload.CashSales === 50 && closedShiftPayload.CardSales === 200 && closedShiftPayload.ShopPurchases === 50 && closedShiftPayload.TraderPayments === 300 && closedShiftPayload.GeneralExpenses === 0 && closedShiftPayload.GeneralExpensesTotal === 350 && closedShiftPayload.TotalExpenses === 350 && closedShiftPayload.NetAfterExpenses === -100 && closedShiftPayload.StartedAt === cashierShiftStartedAt, "الخادم يفصل المصروفات العامة عن المصروفات الأخرى ويحسب صافي الشفت من كل الخصومات");
 const noShiftShop = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sp-no-shift", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "أكياس", Amount: 20 } })
