@@ -12,6 +12,15 @@ public readonly record struct BackupCounts(long Products, long Sales, long Purch
     public bool HasBusinessData => Products > 0 || Sales > 0 || Purchases > 0 || Expenses > 0 || Shifts > 0;
 }
 
+public static class BackupRotationPolicy
+{
+    public static bool ShouldRejectNewSnapshot(bool newHasBusinessData, bool currentHasBusinessData, bool previousHasBusinessData) =>
+        !newHasBusinessData && (currentHasBusinessData || previousHasBusinessData);
+
+    public static bool ShouldRotateCurrentToPrevious(bool currentArchiveIsValid, bool currentHasBusinessData, bool previousHasBusinessData) =>
+        currentArchiveIsValid && (currentHasBusinessData || !previousHasBusinessData);
+}
+
 public static class BackupContent
 {
     public static BackupCounts ReadCounts(string dbPath)
