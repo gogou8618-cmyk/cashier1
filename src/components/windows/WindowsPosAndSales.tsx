@@ -1675,7 +1675,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
 
   const openShiftReport = (r: ShiftRow, idx: number) => {
     const prev = shifts.slice(idx + 1).find((x) => x.userName === r.userName);
-    const prevActualCash = prev ? Math.max(0, prev.cashSales + prev.cardSales - prev.traderPayments - prev.shopPurchases - prev.generalExpenses) : 0;
+    const prevActualCash = prev ? prev.cashSales + prev.cardSales - prev.traderPayments - prev.shopPurchases : 0;
     setActiveReport({ row: r, prevActualCash });
   };
 
@@ -1733,8 +1733,9 @@ export const DesktopSalesShiftsPanel: React.FC<{
       {/* Exact تقرير الشفت modal matching SalesPage.xaml.cs lines 35-72 */}
       {activeReport && (() => {
         const r = activeReport.row;
-        const totalExpenses = r.traderPayments + r.shopPurchases + r.generalExpenses;
-        const actualCash = Math.max(0, r.cashSales + r.cardSales - totalExpenses);
+        const totalSalesBeforeExpenses = r.cashSales + r.cardSales;
+        const totalExpenses = r.traderPayments + r.shopPurchases;
+        const actualCash = totalSalesBeforeExpenses - totalExpenses;
         const prevCash = activeReport.prevActualCash;
         const change = prevCash === 0 ? (actualCash > 0 ? 100 : 0) : ((actualCash - prevCash) / prevCash) * 100;
         const up = change >= 0;
@@ -1763,6 +1764,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                 {[
                   { icon: 'pay_cash', label: tr(english, 'إجمالي البيع النقدي', 'Total cash sales'), val: r.cashSales, strong: false },
                   { icon: 'pay_card', label: tr(english, 'إجمالي البيع بالبطاقة', 'Total card sales'), val: r.cardSales, strong: false },
+                  { icon: 'sales', label: tr(english, 'إجمالي المبيعات قبل خصم المصروفات', 'Total sales before expenses'), val: totalSalesBeforeExpenses, strong: false },
                   { icon: 'expense_log', label: tr(english, 'مصروفات عامة', 'General expenses'), val: totalExpenses, strong: false },
                   { icon: 'shift_net', label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual cash net of expenses'), val: actualCash, strong: true },
                 ].map((m) => (
