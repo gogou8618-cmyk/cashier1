@@ -21,6 +21,7 @@ public partial class ExpensePage : Page
         if (!decimal.TryParse(Amount.Text, out var amount) || amount <= 0) { LanguageManager.Box(LanguageManager.T("أدخل مبلغاً صحيحاً.")); return; }
         var description = Description.Text.Trim();
         if (string.IsNullOrWhiteSpace(description)) { LanguageManager.Box(LanguageManager.T("اكتب وصف المصروف.")); return; }
+
         var branchId = Session.CurrentUser?.BranchId ?? 1;
         var userId = Session.CurrentUser?.Id ?? 1;
         if (!Session.IsOwner)
@@ -28,19 +29,32 @@ public partial class ExpensePage : Page
             using var check = new AppDbContext();
             if (ShiftService.OpenShift(check, branchId, userId) == null) { LanguageManager.Box(LanguageManager.T("ابدأ شفت جديد أولاً.")); return; }
         }
+
         using var db = new AppDbContext();
-        var expense = new Expense { BranchId = branchId, UserId = userId, Description = description, Amount = amount, CreatedAt = DateTime.Now };
-        db.Expenses.Add(expense); db.SaveChanges();
+        using var transaction = db.Database.BeginTransaction();
         try
         {
-            var code = db.Branches.FirstOrDefault(x => x.Id == expense.BranchId)?.Code ?? "MAIN";
-            var u = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == userId);
-            var uname = u?.UserName ?? Session.CurrentUser?.UserName ?? "";
-            var dname = string.IsNullOrWhiteSpace(u?.DisplayName) ? uname : u!.DisplayName;
-            db.SyncQueue.Add(new SyncQueue { EntityType = "Expense", EntityId = expense.Id, Operation = "Create", Payload = System.Text.Json.JsonSerializer.Serialize(new { Expense = expense, BranchCode = code, UserName = uname, DisplayName = dname, EmployeeName = dname }) });
+            var expense = new Expense { BranchId = branchId, UserId = userId, Description = description, Amount = amount, CreatedAt = DateTime.Now };
+            db.Expenses.Add(expense);
             db.SaveChanges();
+
+            var code = db.Branches.FirstOrDefault(x => x.Id == expense.BranchId)?.Code ?? "MAIN";
+            var userRecord = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == userId);
+            var userName = userRecord?.UserName ?? Session.CurrentUser?.UserName ?? "";
+            var displayName = string.IsNullOrWhiteSpace(userRecord?.DisplayName) ? userName : userRecord!.DisplayName;
+            db.SyncQueue.Add(new SyncQueue { EntityType = "Expense", EntityId = expense.Id, Operation = "Create", Payload = System.Text.Json.JsonSerializer.Serialize(new { Expense = expense, BranchCode = code, UserName = userName, DisplayName = displayName, EmployeeName = displayName }) });
+            db.SaveChanges();
+            transaction.Commit();
+
+            Description.Clear();
+            Amount.Clear();
+            Load();
+            LanguageManager.Box(LanguageManager.T("تم تسجيل المصروف."));
         }
-        catch { }
-        Description.Clear(); Amount.Clear(); Load(); LanguageManager.Box(LanguageManager.T("تم تسجيل المصروف."));
+        catch (Exception ex)
+        {
+            transaction.Rollback();
+            LanguageManager.Box(LanguageManager.T("تعذر تسجيل المصروف. لم يتم اعتماد أي تغيير.") + "\n\n" + (ex.InnerException?.Message ?? ex.Message));
+        }
     }
 }

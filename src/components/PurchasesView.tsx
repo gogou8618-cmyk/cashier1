@@ -3,7 +3,7 @@ import { Eye, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
-import { formatDateTime12, formatQty, getNum, getStr, parsePurchaseEvent, type ParsedPurchase } from '../utils/events';
+import { formatDateTime12, formatQty, getNum, getStr, latestPurchaseEvents, parsePurchaseEvent, type ParsedPurchase } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { isOwnerOrAdmin } from '../utils/permissions';
 
@@ -55,6 +55,7 @@ export const PurchasesView: React.FC<Props> = ({
   const [productEvents, setProductEvents] = useState<MobileEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [purchaseEditSyncWarning, setPurchaseEditSyncWarning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [detailPurchase, setDetailPurchase] = useState<(ParsedPurchase & { user: string }) | null>(null);
   const [editQtys, setEditQtys] = useState<number[]>([]);
@@ -94,15 +95,21 @@ export const PurchasesView: React.FC<Props> = ({
       setBranches(validBranches);
       if (!formBranch && validBranches[0]?.code) setFormBranch(validBranches[0].code);
       const target = branchFilter || 'ALL';
-      const [res, prodRes] = await Promise.all([
+      const [res, prodRes, editRes] = await Promise.all([
         fetchMobileOperationsCompat(client, validBranches, target, 'Purchase', {
           fromDate: fromDate || undefined,
           toDate: toDate || undefined,
           limit: 500,
         }),
         fetchMobileOperationsCompat(client, validBranches, target, 'Product', { limit: 1000 }),
+        fetchMobileOperationsCompat(client, validBranches, target, 'PurchaseEdit', {
+          fromDate: fromDate || undefined,
+          toDate: toDate || undefined,
+          limit: 500,
+        }).catch(() => null),
       ]);
-      setEvents(res.events);
+      setPurchaseEditSyncWarning(editRes === null);
+      setEvents([...res.events, ...(editRes?.events ?? [])].sort((a, b) => (b.id || 0) - (a.id || 0)));
       setProductEvents(prodRes.events);
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل المشتريات', 'Failed to load purchases'));
@@ -151,7 +158,7 @@ export const PurchasesView: React.FC<Props> = ({
 
   const parsedPurchases = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return events
+    return latestPurchaseEvents(events)
       .map((ev) => {
         const parsed = parsePurchaseEvent(ev);
         const p = ev.payload;
@@ -387,6 +394,12 @@ export const PurchasesView: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {purchaseEditSyncWarning && (
+        <div className="rounded-xl border p-3 text-xs" style={{ borderColor: 'color-mix(in srgb, var(--gold) 45%, var(--border))', color: 'var(--text-secondary)' }}>
+          {tr(english, 'تعذر تحميل تحديثات تعديل فواتير المشتريات من الخادم. ستظهر الفواتير الأصلية حتى يتم تحديث خدمة المزامنة.', 'Purchase invoice edit updates are not available from the server yet. Original invoices remain visible until the sync service is updated.')}
+        </div>
+      )}
 
       {/* Desktop PurchasesPage Invoice Builder Overlay Modal */}
       {showForm && (

@@ -334,6 +334,33 @@ const mgrOtherBranchPush = await (await worker.fetch(new Request("https://x/api/
 }), env)).json();
 ok(mgrOtherBranchPush.rejected.length === 1, "رفض إرسال Manager عمليات باسم فرع غير فرعه المعيّن");
 
+const managerTransferPush = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("MGR-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
+    FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "MGR-CROSS-TRANSFER",
+    Items: [{ Barcode: "111", Quantity: 1 }]
+  })])
+}), env);
+const managerTransferPushJson = await managerTransferPush.json();
+ok(managerTransferPushJson.rejected?.length === 1, "منع Manager من إرسال تحويل مخزون إلى فرع آخر عبر واجهة المزامنة");
+
+const branchKeyTransferPush = await call("POST", "/api/sync/push", b1, [
+  env2("BRANCH-KEY-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
+    FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "BRANCH-KEY-CROSS-TRANSFER",
+    Items: [{ Barcode: "111", Quantity: 1 }]
+  })
+]);
+ok(branchKeyTransferPush.j.rejected?.length === 1, "منع مفتاح الفرع من تنفيذ تحويل بين الفروع");
+
+const ownerTransferPush = await call("POST", "/api/sync/push", "owner-secret", [
+  env2("OWNER-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
+    FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "OWNER-CROSS-TRANSFER",
+    Items: [{ Barcode: "111", Quantity: 1 }]
+  })
+]);
+ok(ownerTransferPush.s === 200 && ownerTransferPush.j.acceptedEventIds?.includes("OWNER-CROSS-TRANSFER"), "السماح بمفتاح صاحب الشركة بإرسال تحويل بين الفروع");
+
 // ShopPurchase / TraderPayment + cursor pagination on /api/mobile/operations
 await call("POST", "/api/sync/push", "owner-secret", [
   env2("SHOP-EV-1", "BR1", "ShopPurchase", "Create", { ProductName: "مستلزمات", Total: 45, CreatedAt: today + "T10:00:00" }),
@@ -566,6 +593,85 @@ const freshCashierLogin = await call("POST", "/api/auth/login", "", { username: 
 const br1CashierToken = freshCashierLogin.j.accessToken;
 const freshMgrLogin = await call("POST", "/api/auth/login", "", { username: "desktopmgr", password });
 const br1MgrToken = freshMgrLogin.j.accessToken;
+
+// Restore tests above intentionally disable branches created after the snapshot.
+// Reactivate the destination fixture so these assertions isolate transfer authorization.
+await env.DB.prepare("UPDATE branches SET active=1 WHERE code='BR2' AND company_code='MAIN'").run();
+
+const managerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({
+    requestId: "manager-cross-branch-transfer-denied",
+    branchCode: "BR1",
+    entityType: "Transfer",
+    operation: "Create",
+    payload: { FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "MGR-TRF-DENIED", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] }
+  })
+}), env);
+ok(managerCrossBranchTransfer.status === 403, "منع مدير الفرع من التحويل إلى فرع آخر");
+
+const ownerCrossBranchTransfer = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${caseLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({
+    requestId: "owner-cross-branch-transfer-allowed",
+    branchCode: "BR1",
+    entityType: "Transfer",
+    operation: "Create",
+    payload: { FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "OWNER-TRF-ALLOWED", Items: [{ Barcode: "SKU-BR1", Quantity: 1 }] }
+  })
+}), env);
+const ownerCrossBranchTransferJson = await ownerCrossBranchTransfer.json();
+ok(ownerCrossBranchTransfer.status === 201, "السماح لصاحب الشركة بالتحويل بين الفروع: " + JSON.stringify({ status: ownerCrossBranchTransfer.status, body: ownerCrossBranchTransferJson }));
+
+const purchaseSummaryBeforeRes = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=BR1", {
+  headers: { Authorization: `Bearer ${br1MgrToken}` }
+}), env);
+const purchaseSummaryBefore = await purchaseSummaryBeforeRes.json();
+const purchaseOriginalPush = await call("POST", "/api/sync/push", b1, [
+  env2("PURCHASE-ORIGINAL-SNAPSHOT-1", "BR1", "Purchase", "Create", {
+    Purchase: { Id: 501, InvoiceNo: "P-EDIT-501", CreatedAt: today + "T09:00:00", Total: 20 },
+    BranchCode: "BR1",
+    Items: [{ Barcode: "SKU-BR1", Name: "Product BR1", Quantity: 2, UnitPrice: 10, Total: 20 }]
+  })
+]);
+ok(purchaseOriginalPush.s === 200 && purchaseOriginalPush.j.acceptedEventIds?.includes("PURCHASE-ORIGINAL-SNAPSHOT-1"), "قبول فاتورة المشتريات الأصلية قبل تعديلها");
+
+const purchaseEditPush = await call("POST", "/api/sync/push", b1, [
+  env2("PURCHASE-EDIT-SNAPSHOT-1", "BR1", "PurchaseEdit", "Create", {
+    Purchase: { Id: 501, InvoiceNo: "P-EDIT-501", CreatedAt: today + "T09:00:00", Total: 30 },
+    BranchCode: "BR1",
+    Items: [{ Barcode: "SKU-BR1", Name: "Product BR1", Quantity: 3, UnitPrice: 10, Total: 30 }],
+    Adjustments: [{ Barcode: "SKU-BR1", Name: "Product BR1", Delta: 1 }],
+    EditedAt: today + "T12:00:00",
+    EmployeeName: "desktopmgr"
+  })
+]);
+ok(purchaseEditPush.s === 200 && purchaseEditPush.j.acceptedEventIds?.includes("PURCHASE-EDIT-SNAPSHOT-1"), "قبول حدث تعديل فاتورة مشتريات من مزامنة الفرع");
+
+const managerPurchaseEditRead = await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=PurchaseEdit", {
+  headers: { Authorization: `Bearer ${br1MgrToken}` }
+}), env);
+const managerPurchaseEditJson = await managerPurchaseEditRead.json();
+ok(managerPurchaseEditRead.status === 200 && managerPurchaseEditJson.events?.some(ev => ev.entityType === "PurchaseEdit" && ev.payload?.Purchase?.InvoiceNo === "P-EDIT-501"), "مدير الفرع يستطيع قراءة أحدث تعديل فاتورة مشتريات");
+
+const cashierPurchaseEditRead = await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=PurchaseEdit", {
+  headers: { Authorization: `Bearer ${br1CashierToken}` }
+}), env);
+const cashierPurchaseEditJson = await cashierPurchaseEditRead.json();
+ok(cashierPurchaseEditRead.status === 200 && cashierPurchaseEditJson.events?.some(ev => ev.entityType === "PurchaseEdit" && ev.payload?.Purchase?.InvoiceNo === "P-EDIT-501"), "الكاشير يستطيع قراءة تعديل فاتورة مشتريات في فرعه");
+
+const purchaseSummaryAfterRes = await worker.fetch(new Request("https://x/api/mobile/summary?branchCode=BR1", {
+  headers: { Authorization: `Bearer ${br1MgrToken}` }
+}), env);
+const purchaseSummaryAfter = await purchaseSummaryAfterRes.json();
+ok(
+  purchaseSummaryAfter.todayPurchasesTotal - purchaseSummaryBefore.todayPurchasesTotal === 30 &&
+  purchaseSummaryAfter.purchaseInvoices - purchaseSummaryBefore.purchaseInvoices === 1 &&
+  purchaseSummaryAfter.purchaseItems - purchaseSummaryBefore.purchaseItems === 3,
+  "ملخص اليوم يحتسب أحدث نسخة من فاتورة المشتريات بعد التعديل دون تكرارها"
+);
 
 // The fixture's ShopPurchase/TraderPayment timestamps are 09:00-09:05 UTC.
 // Start the test shift before those events so the test validates actor isolation,

@@ -189,7 +189,7 @@ async function issueSession(env, username, companyCode = "MAIN") {
 
 const ALLOWED_USER_ROLES = new Set(["owner", "admin", "manager", "cashier"]);
 const MANAGER_AND_ABOVE_ROLES = new Set(["owner", "admin", "manager"]);
-const CASHIER_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
+const CASHIER_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "PurchaseEdit", "Shift", "ShopPurchase", "TraderPayment"]);
 const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
 
 function isAllowedMobileWriteOperation(type, operation) {
@@ -461,6 +461,11 @@ async function handlePush(req, env, auth) {
       continue;
     }
 
+    if (type === "Transfer" && !ownerOrAdmin) {
+      rejected.push({ eventId, reason: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" });
+      await log(env, upperBranch, "push", type, 1, "blocked", "محاولة تحويل بين الفروع بدون صلاحية المالك", auth.companyCode);
+      continue;
+    }
     let held = 0, note = null;
     if (!ownerOrAdmin && OWNER_ONLY.has(type)) { held = 2; note = "للمالك فقط"; }
     let payloadToStore = payload, priceChange = null;
@@ -551,6 +556,10 @@ async function handleRestoreReplay(req, env, auth) {
     }
     if (branch !== "CENTRAL") touchedBranches.add(branch);
     if (type === "Transfer") {
+      if (!isOwnerOrAdminActor(auth)) {
+        rejected.push({ eventId: rawId, reason: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" });
+        continue;
+      }
       const destination = String(payload.ToBranchCode ?? payload.toBranchCode ?? "").trim().toUpperCase();
       if (!destination || !(await isCompanyBranchValid(env, auth, destination))) {
         rejected.push({ eventId: rawId, reason: "فرع وجهة التحويل غير مسجل أو موقوف داخل الشركة" }); continue;
@@ -889,23 +898,28 @@ async function handleMobileSummary(url, env, auth) {
 
   // Query today's purchases/expenses & latest shifts separately so many expenses never push out Shift rows
   const todayOps = await env.DB.prepare(
-    "SELECT entity_type,created_at,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type IN ('Purchase','Expense','ShopPurchase','TraderPayment') AND held=0 AND substr(COALESCE(created_at,received_at),1,10)=? ORDER BY id DESC"
+    "SELECT id,event_id,entity_type,created_at,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type IN ('Purchase','PurchaseEdit','Expense','ShopPurchase','TraderPayment') AND held=0 AND substr(COALESCE(created_at,received_at),1,10)=? ORDER BY id DESC"
   ).bind(auth.companyCode, branch, today).all();
   let todayExpenses = 0, todayShopPurchases = 0, todayTraderPayments = 0, purchaseInvoices = 0, purchaseItems = 0, todayPurchasesTotal = 0;
+  const latestTodayPurchases = new Map();
   for (const row of (todayOps.results || [])) {
     let p;
     try { p = typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload; } catch { continue; }
-    const entity = row.entity_type === "Purchase" ? (p?.Purchase || p?.purchase || p || {}) : row.entity_type === "Expense" ? (p?.Expense || p?.expense || p || {}) : p || {};
-    const amount = Number(entity.Amount ?? entity.amount ?? entity.Total ?? entity.total ?? 0);
-    if (row.entity_type === "Purchase") {
-      purchaseInvoices++;
-      const pTotal = Number(entity.Total ?? entity.total ?? 0);
-      if (Number.isFinite(pTotal)) todayPurchasesTotal += pTotal;
-      for (const item of (Array.isArray(p?.Items) ? p.Items : (Array.isArray(p?.items) ? p.items : []))) {
-        const quantity = Number(item.Quantity ?? item.quantity ?? 0);
-        if (Number.isFinite(quantity)) purchaseItems += quantity;
+
+    if (row.entity_type === "Purchase" || row.entity_type === "PurchaseEdit") {
+      const entity = p?.Purchase || p?.purchase || p || {};
+      const invoice = String(entity.InvoiceNo || entity.invoiceNo || "").trim();
+      const invoiceDate = String(entity.CreatedAt || entity.createdAt || row.created_at || "").slice(0, 10);
+      if (invoiceDate === today) {
+        const key = invoice || String(row.event_id || row.id);
+        if (!latestTodayPurchases.has(key)) latestTodayPurchases.set(key, { entity, payload: p });
       }
-    } else if (row.entity_type === "ShopPurchase" && Number.isFinite(amount)) {
+      continue;
+    }
+
+    const entity = row.entity_type === "Expense" ? (p?.Expense || p?.expense || p || {}) : p || {};
+    const amount = Number(entity.Amount ?? entity.amount ?? entity.Total ?? entity.total ?? 0);
+    if (row.entity_type === "ShopPurchase" && Number.isFinite(amount)) {
       todayShopPurchases += amount;
       todayExpenses += amount;
     } else if (row.entity_type === "TraderPayment" && Number.isFinite(amount)) {
@@ -917,6 +931,15 @@ async function handleMobileSummary(url, env, auth) {
       const description = String(entity.Description || entity.description || "");
       if (category === "ShopPurchase" || description.startsWith("شراء منتج للمحل:")) todayShopPurchases += amount;
       else if (category === "TraderPayment" || description.startsWith("دفع فاتورة لتاجر:")) todayTraderPayments += amount;
+    }
+  }
+  for (const { entity, payload } of latestTodayPurchases.values()) {
+    purchaseInvoices++;
+    const total = Number(entity.Total ?? entity.total ?? 0);
+    if (Number.isFinite(total)) todayPurchasesTotal += total;
+    for (const item of (Array.isArray(payload?.Items) ? payload.Items : (Array.isArray(payload?.items) ? payload.items : []))) {
+      const quantity = Number(item.Quantity ?? item.quantity ?? 0);
+      if (Number.isFinite(quantity)) purchaseItems += quantity;
     }
   }
 
@@ -985,7 +1008,7 @@ async function handleMobileSummary(url, env, auth) {
   } };
 }
 
-const MOBILE_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
+const MOBILE_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "PurchaseEdit", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
 const MOBILE_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
 function eventPayload(value) { try { return typeof value === "string" ? JSON.parse(value) : value; } catch { return {}; } }
 
@@ -1005,7 +1028,7 @@ function extractEventTimestamp(entityType, p, fallbackCreatedAt) {
     ? (sale.CreatedAt || sale.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
     : entityType === "Expense"
       ? (expense.CreatedAt || expense.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
-      : entityType === "Purchase"
+      : entityType === "Purchase" || entityType === "PurchaseEdit"
         ? (purchase.CreatedAt || purchase.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
         : entityType === "Shift"
           ? (shift.StartedAt || shift.startedAt || shift.ClosedAt || shift.closedAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
@@ -1313,6 +1336,9 @@ async function handleMobileOperations(req, url, env, auth) {
   if (type === "TraderPayment" && (!(Number(b.payload.Amount ?? 0) > 0) || !String(b.payload.TraderName || b.payload.SupplierName || "").trim())) return { status: 400, body: { error: "اسم التاجر والمبلغ مطلوبان" } };
   if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0)))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة الاستلام" } };
   if (type === "Transfer") {
+    if (!isOwnerOrAdminActor(auth)) {
+      return { status: 403, body: { error: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" } };
+    }
     const destRaw = String(b.payload.ToBranchCode || b.payload.DestinationBranchCode || "").trim().toUpperCase();
     const destRow = destRaw ? await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(destRaw, auth.companyCode).first() : null;
     const destination = destRow ? destRow.code : (destRaw === "MAIN" && auth.companyCode === "MAIN" ? "MAIN" : null);

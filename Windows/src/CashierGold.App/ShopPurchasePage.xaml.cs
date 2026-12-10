@@ -16,23 +16,42 @@ public partial class ShopPurchasePage:Page{
   }
   Grid.ItemsSource=query.OrderByDescending(x=>x.CreatedAt).AsNoTracking().ToList().Select(x=>new { الوصف=x.Description, المبلغ=x.Amount, المستخدم=users.GetValueOrDefault(x.UserId,"غير معروف"), التاريخ_والوقت=Fmt.DateTime12(x.CreatedAt) }).ToList();
  }
- void Save_Click(object s,RoutedEventArgs e){
+ void Save_Click(object s,RoutedEventArgs e)
+ {
   var branchId=Session.CurrentUser?.BranchId??1;
   var userId=Session.CurrentUser?.Id??1;
-  if(!Session.IsOwner){using var check=new AppDbContext();if(ShiftService.OpenShift(check,branchId,userId)==null){LanguageManager.Box(LanguageManager.T("ابدأ شفت جديد أولاً."));return;}}
+  if(!Session.IsOwner)
+  {
+   using var check=new AppDbContext();
+   if(ShiftService.OpenShift(check,branchId,userId)==null){LanguageManager.Box(LanguageManager.T("ابدأ شفت جديد أولاً."));return;}
+  }
   if(!decimal.TryParse(Amount.Text,out var amount)||amount<=0){LanguageManager.Box(LanguageManager.T("أدخل مبلغاً صحيحاً."));return;}
-  var d=Description.Text.Trim();if(string.IsNullOrWhiteSpace(d)){LanguageManager.Box(LanguageManager.T("اكتب وصف الشراء."));return;}
+  var description=Description.Text.Trim();
+  if(string.IsNullOrWhiteSpace(description)){LanguageManager.Box(LanguageManager.T("اكتب وصف الشراء."));return;}
+
   using var db=new AppDbContext();
-  var expense=new CashierGold.Core.Expense{BranchId=branchId,UserId=userId,Description="شراء منتج للمحل: "+d,Amount=amount};
-  db.Expenses.Add(expense);db.SaveChanges();
-  try{
-   var code=db.Branches.FirstOrDefault(x=>x.Id==expense.BranchId)?.Code??"MAIN";
-   var u=db.Users.AsNoTracking().FirstOrDefault(x=>x.Id==userId);
-   var uname=u?.UserName??Session.CurrentUser?.UserName??"";
-   var dname=string.IsNullOrWhiteSpace(u?.DisplayName)?uname:u!.DisplayName;
-   db.SyncQueue.Add(new SyncQueue{EntityType="Expense",EntityId=expense.Id,Operation="Create",Payload=System.Text.Json.JsonSerializer.Serialize(new{Expense=expense,BranchCode=code,UserName=uname,DisplayName=dname,EmployeeName=dname})});
+  using var transaction=db.Database.BeginTransaction();
+  try
+  {
+   var expense=new CashierGold.Core.Expense{BranchId=branchId,UserId=userId,Description="شراء منتج للمحل: "+description,Amount=amount};
+   db.Expenses.Add(expense);
    db.SaveChanges();
-  }catch{}
-  Description.Clear();Amount.Clear();Load();LanguageManager.Box(LanguageManager.T("تم تسجيل شراء المنتج للمحل."));
- }
+
+   var code=db.Branches.FirstOrDefault(x=>x.Id==expense.BranchId)?.Code??"MAIN";
+   var userRecord=db.Users.AsNoTracking().FirstOrDefault(x=>x.Id==userId);
+   var userName=userRecord?.UserName??Session.CurrentUser?.UserName??"";
+   var displayName=string.IsNullOrWhiteSpace(userRecord?.DisplayName)?userName:userRecord!.DisplayName;
+   db.SyncQueue.Add(new SyncQueue{EntityType="Expense",EntityId=expense.Id,Operation="Create",Payload=System.Text.Json.JsonSerializer.Serialize(new{Expense=expense,BranchCode=code,UserName=userName,DisplayName=displayName,EmployeeName=displayName})});
+   db.SaveChanges();
+   transaction.Commit();
+
+   Description.Clear();Amount.Clear();Load();
+   LanguageManager.Box(LanguageManager.T("تم تسجيل شراء المنتج للمحل."));
+  }
+  catch(Exception ex)
+  {
+   transaction.Rollback();
+   LanguageManager.Box(LanguageManager.T("تعذر تسجيل شراء المنتج للمحل. لم يتم اعتماد أي تغيير.")+"\n\n"+(ex.InnerException?.Message??ex.Message));
+  }
+}
 }

@@ -54,7 +54,13 @@ public partial class PurchasesPage
         Purchase purchase;
         using (var db = new AppDbContext())
         {
-            purchase = db.Purchases.AsNoTracking().First(x => x.Id == r.Id);
+            var branchId = Session.CurrentUser?.BranchId ?? 1;
+            purchase = db.Purchases.AsNoTracking().FirstOrDefault(x => x.Id == r.Id && (Session.IsOwner || x.BranchId == branchId))!;
+            if (purchase == null)
+            {
+                LanguageManager.Box(T2("لا تملك صلاحية الوصول إلى فاتورة هذا الفرع.", "You do not have access to this branch invoice."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             lines = (from i in db.PurchaseItems.AsNoTracking() where i.PurchaseId == r.Id join p in db.Products.AsNoTracking() on i.ProductId equals p.Id
                      select new PLine { ProductId = p.Id, Barcode = p.Barcode, Name = p.Name, Quantity = i.Quantity, Original = i.Quantity }).ToList();
         }
@@ -105,6 +111,15 @@ public partial class PurchasesPage
         try
         {
             using var db = new AppDbContext();
+            var branchId = Session.CurrentUser?.BranchId ?? 1;
+            var storedPurchase = db.Purchases.FirstOrDefault(x => x.Id == purchase.Id && (Session.IsOwner || x.BranchId == branchId));
+            if (storedPurchase == null)
+            {
+                LanguageManager.Box(T2("لا تملك صلاحية تعديل فاتورة هذا الفرع.", "You do not have permission to edit this branch invoice."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            purchase = storedPurchase;
+            using var transaction = db.Database.BeginTransaction();
             var inv = new InventoryService();
             var uid = Session.CurrentUser?.Id ?? 1;
             foreach (var l in changed)
@@ -131,6 +146,48 @@ public partial class PurchasesPage
             var p = db.Purchases.First(x => x.Id == purchase.Id);
             p.Total = db.PurchaseItems.Where(x => x.PurchaseId == p.Id).ToList().Sum(x => x.Total);
             db.SaveChanges();
+
+            var branchCode = db.Branches.FirstOrDefault(x => x.Id == p.BranchId)?.Code ?? "MAIN";
+            var userRecord = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == uid);
+            var userName = userRecord?.UserName ?? Session.CurrentUser?.UserName ?? "";
+            var displayName = string.IsNullOrWhiteSpace(userRecord?.DisplayName) ? userName : userRecord!.DisplayName;
+            var updatedItems = (from item in db.PurchaseItems.AsNoTracking()
+                                where item.PurchaseId == p.Id
+                                join product in db.Products.AsNoTracking() on item.ProductId equals product.Id
+                                select new
+                                {
+                                    Barcode = product.Barcode,
+                                    Name = product.Name,
+                                    Quantity = item.Quantity,
+                                    UnitPrice = item.UnitPrice,
+                                    Total = item.Total
+                                }).ToList();
+            var adjustments = changed.Select(line => new
+            {
+                Barcode = line.Barcode,
+                Name = line.Name,
+                Delta = line.Quantity - line.Original
+            }).ToList();
+
+            db.SyncQueue.Add(new SyncQueue
+            {
+                EntityType = "PurchaseEdit",
+                EntityId = p.Id,
+                Operation = "Create",
+                Payload = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    Purchase = p,
+                    BranchCode = branchCode,
+                    Items = updatedItems,
+                    Adjustments = adjustments,
+                    EditedAt = DateTime.Now,
+                    UserName = userName,
+                    DisplayName = displayName,
+                    EmployeeName = displayName
+                })
+            });
+            db.SaveChanges();
+            transaction.Commit();
             LanguageManager.Box(T2("تم تعديل الفاتورة وتحديث رصيد المخزن.", "Invoice updated and stock adjusted."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
             return true;
         }

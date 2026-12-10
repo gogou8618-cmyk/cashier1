@@ -35,7 +35,7 @@ import {
 import { createClient, login } from '../api';
 import { tr } from '../i18n';
 import type { BackupSnapshotPayload, BranchStatus, CloudBackupMeta, MobileEvent, MobileSummary, SessionData } from '../types';
-import { extractItems, formatDateTime12, getNum, getStr, money } from '../utils/events';
+import { extractItems, formatDateTime12, getNum, getStr, latestPurchaseEvents, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { canAccessBackup, canAccessRoute, getDefaultRoute } from '../utils/permissions';
 import { DesktopIcon } from './DesktopIcon';
@@ -246,13 +246,24 @@ const DesktopDashboardPanel: React.FC<{
         const pur = (p.Purchase ?? p.purchase ?? p) as Record<string, unknown>;
         const tot = getNum(pur, 'Total', 'total');
         const inv = getStr(pur, 'InvoiceNo', 'invoiceNo') || ev.eventId.slice(0, 6);
-        if (dayKey === todayKey) purToday += tot;
-        else if (dayKey === yesterdayKey) purYest += tot;
         activityList.push({
           text: tr(english, `فاتورة مشتريات #${inv}`, `Purchase #${inv}`),
           time: formatDateTime12(createdAt, english),
         });
         for (const it of items) applyQty(it.barcode, it.quantity);
+      } else if (ev.entityType === 'PurchaseEdit') {
+        const pur = (p.Purchase ?? p.purchase ?? p) as Record<string, unknown>;
+        const inv = getStr(pur, 'InvoiceNo', 'invoiceNo') || ev.eventId.slice(0, 6);
+        const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : [];
+        for (const raw of adjustments) {
+          if (!raw || typeof raw !== 'object') continue;
+          const adjustment = raw as Record<string, unknown>;
+          applyQty(getStr(adjustment, 'Barcode', 'barcode'), getNum(adjustment, 'Delta', 'delta'));
+        }
+        activityList.push({
+          text: tr(english, `تعديل فاتورة مشتريات #${inv}`, `Purchase edit #${inv}`),
+          time: formatDateTime12(getStr(p, 'EditedAt', 'editedAt') || createdAt, english),
+        });
       } else if (ev.entityType === 'Return') {
         const ret = (p.Sale ?? p.sale ?? p) as Record<string, unknown>;
         const tot = getNum(ret, 'Total', 'total');
@@ -270,6 +281,16 @@ const DesktopDashboardPanel: React.FC<{
       } else if (ev.entityType === 'StockAdjustment') {
         applyQty(getStr(p, 'Barcode', 'barcode'), getNum(p, 'Delta', 'delta', 'Quantity', 'quantity'));
       }
+    }
+
+    for (const ev of latestPurchaseEvents(events)) {
+      const p = ev.payload;
+      const pur = (p.Purchase ?? p.purchase ?? p) as Record<string, unknown>;
+      const createdAt = getStr(pur, 'CreatedAt', 'createdAt') || ev.createdAt;
+      const dayKey = createdAt ? createdAt.slice(0, 10) : '';
+      const total = getNum(pur, 'Total', 'total');
+      if (dayKey === todayKey) purToday += total;
+      else if (dayKey === yesterdayKey) purYest += total;
     }
 
     const sT = summary ? Math.max(salesToday - returnsToday, summary.todaySales ?? 0) : salesToday - returnsToday;

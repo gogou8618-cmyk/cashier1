@@ -183,6 +183,20 @@ export const InventoryView: React.FC<Props> = ({
         const ref = getStr(pur, 'InvoiceNo', 'invoiceNo') || ev.eventId;
         const dt = getStr(pur, 'CreatedAt', 'createdAt') || ev.createdAt;
         for (const it of extractItems(p)) addMove(it.barcode, it.name, bc, it.quantity, english ? 'Purchase' : 'مشتريات', dt, ref);
+      } else if (ev.entityType === 'PurchaseEdit') {
+        const pur = asRec(p.Purchase) || asRec(p.purchase) || p;
+        const ref = getStr(pur, 'InvoiceNo', 'invoiceNo') || ev.eventId;
+        const dt = getStr(p, 'EditedAt', 'editedAt') || ev.createdAt;
+        const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : [];
+        for (const raw of adjustments) {
+          const adjustment = asRec(raw);
+          if (!adjustment) continue;
+          const barcode = getStr(adjustment, 'Barcode', 'barcode');
+          const delta = getNum(adjustment, 'Delta', 'delta');
+          if (!barcode || delta === 0) continue;
+          const name = getStr(adjustment, 'Name', 'name') || barcode;
+          addMove(barcode, name, bc, delta, english ? 'Purchase edit' : 'تعديل مشتريات', dt, ref);
+        }
       } else if (ev.entityType === 'Sale') {
         const sale = asRec(p.Sale) || asRec(p.sale) || p;
         const ref = getStr(sale, 'InvoiceNo', 'invoiceNo') || ev.eventId;

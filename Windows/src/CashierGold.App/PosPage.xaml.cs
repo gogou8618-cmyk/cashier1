@@ -567,10 +567,17 @@ public partial class PosPage : Page
             }
         }
         if (LanguageManager.Box("هل أنت متأكد من بدء شفت جديد؟", "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        using var db=new AppDbContext();
-        ShiftService.Start(db,Session.CurrentUser?.BranchId??1,Session.CurrentUser?.Id??1);
-        RefreshShiftStatus();
-        LanguageManager.Box("تم بدء الشفت الجديد.", "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
+        try
+        {
+            using var db = new AppDbContext();
+            ShiftService.Start(db, Session.CurrentUser?.BranchId ?? 1, Session.CurrentUser?.Id ?? 1);
+            RefreshShiftStatus();
+            LanguageManager.Box("تم بدء الشفت الجديد.", "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            LanguageManager.Box(TT("تعذر بدء الشفت. لم يتم اعتماد أي تغيير.", "Could not start the shift. No changes were committed.") + "\n\n" + (ex.InnerException?.Message ?? ex.Message), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
     void CloseShift_Click(object? s,RoutedEventArgs? e)
     {
@@ -587,10 +594,17 @@ public partial class PosPage : Page
             return;
         }
         if (LanguageManager.Box("هل أنت متأكد من تقفيل الشفت؟", "Cashier Gold", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        ShiftService.Close(db,sh);
-        LanguageManager.Box("تم تقفيل الشفت بنجاح.","Cashier Gold",MessageBoxButton.OK,MessageBoxImage.Information);
-        PosOrders.Reset(); SwitchTo(0, false);
-        RefreshShiftStatus(); LoadHistory();
+        try
+        {
+            ShiftService.Close(db, sh);
+            LanguageManager.Box("تم تقفيل الشفت بنجاح.", "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);
+            PosOrders.Reset(); SwitchTo(0, false);
+            RefreshShiftStatus(); LoadHistory();
+        }
+        catch (Exception ex)
+        {
+            LanguageManager.Box(TT("تعذر تقفيل الشفت. لم يتم اعتماد أي تغيير.", "Could not close the shift. No changes were committed.") + "\n\n" + (ex.InnerException?.Message ?? ex.Message), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     void Pay(string method)
