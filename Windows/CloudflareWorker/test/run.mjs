@@ -345,16 +345,21 @@ const managerTransferPush = await worker.fetch(new Request("https://x/api/sync/p
 const managerTransferPushJson = await managerTransferPush.json();
 ok(managerTransferPushJson.rejected?.length === 1, "منع Manager من إرسال تحويل مخزون إلى فرع آخر عبر واجهة المزامنة");
 
-const ownerTransferPush = await worker.fetch(new Request("https://x/api/sync/push", {
-  method: "POST",
-  headers: { Authorization: `Bearer ${caseLogin.j.accessToken}`, "content-type": "application/json" },
-  body: JSON.stringify([env2("OWNER-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
+const branchKeyTransferPush = await call("POST", "/api/sync/push", k1, [
+  env2("BRANCH-KEY-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
+    FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "BRANCH-KEY-CROSS-TRANSFER",
+    Items: [{ Barcode: "111", Quantity: 1 }]
+  })
+]);
+ok(branchKeyTransferPush.j.rejected?.length === 1, "منع مفتاح الفرع من تنفيذ تحويل بين الفروع");
+
+const ownerTransferPush = await call("POST", "/api/sync/push", "owner-secret", [
+  env2("OWNER-CROSS-TRANSFER", "BR1", "Transfer", "Create", {
     FromBranchCode: "BR1", ToBranchCode: "MAIN", Reference: "OWNER-CROSS-TRANSFER",
     Items: [{ Barcode: "111", Quantity: 1 }]
-  })])
-}), env);
-const ownerTransferPushJson = await ownerTransferPush.json();
-ok(ownerTransferPush.status === 200 && ownerTransferPushJson.acceptedEventIds?.includes("OWNER-CROSS-TRANSFER"), "السماح لصاحب الشركة بإرسال تحويل بين الفروع");
+  })
+]);
+ok(ownerTransferPush.s === 200 && ownerTransferPush.j.acceptedEventIds?.includes("OWNER-CROSS-TRANSFER"), "السماح بمفتاح صاحب الشركة بإرسال تحويل بين الفروع");
 
 // ShopPurchase / TraderPayment + cursor pagination on /api/mobile/operations
 await call("POST", "/api/sync/push", "owner-secret", [
