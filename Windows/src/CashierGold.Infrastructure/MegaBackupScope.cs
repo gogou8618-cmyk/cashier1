@@ -20,6 +20,17 @@ public static class MegaBackupScope
         return slug + "_" + fingerprint;
     }
 
+    /// <summary>
+    /// Legacy names are safe to query only for plain ASCII alphanumeric codes.
+    /// Punctuation, whitespace, Unicode formatting and truncation can collide.
+    /// </summary>
+    public static bool CanUseLegacy(string? value)
+    {
+        var canonical = Canonicalize(value);
+        return canonical.Length is > 0 and <= 32 &&
+            canonical.All(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9');
+    }
+
     /// <summary>Pre-fingerprint naming retained only for safe legacy lookup.</summary>
     public static string NormalizeLegacy(string? value)
     {
