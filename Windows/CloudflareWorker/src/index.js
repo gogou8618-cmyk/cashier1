@@ -641,6 +641,18 @@ async function handleRestoreReplay(req, env, auth) {
       if (id > 0) businessDuplicate = await env.DB.prepare(
         "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Expense' AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Expense.Id'),json_extract(payload,'$.expense.id'),json_extract(payload,'$.Id'))=? LIMIT 1"
       ).bind(auth.companyCode, branch, id).first();
+    } else if (!businessDuplicate && type === "Shift") {
+      const shift = normalizedPayload.Shift ?? normalizedPayload.shift ?? normalizedPayload;
+      const id = Number(shift.Id ?? shift.id ?? 0);
+      const status = String(shift.Status ?? shift.status ?? "").trim();
+      if (id > 0 && status) businessDuplicate = await env.DB.prepare(
+        "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Shift.Id'),json_extract(payload,'$.shift.id'),json_extract(payload,'$.Id'))=? AND UPPER(COALESCE(json_extract(payload,'$.Shift.Status'),json_extract(payload,'$.shift.status'),''))=UPPER(?) LIMIT 1"
+      ).bind(auth.companyCode, branch, id, status).first();
+    } else if (!businessDuplicate && type === "Branch") {
+      const code = String(normalizedPayload.Code ?? normalizedPayload.code ?? "").trim().toUpperCase();
+      if (code) businessDuplicate = await env.DB.prepare(
+        "SELECT id FROM events WHERE company=? AND entity_type='Branch' AND json_valid(payload) AND UPPER(COALESCE(json_extract(payload,'$.Code'),json_extract(payload,'$.code'),''))=UPPER(?) LIMIT 1"
+      ).bind(auth.companyCode, code).first();
     } else if (!businessDuplicate && type === "Transfer") {
       const reference = String(normalizedPayload.Reference ?? normalizedPayload.reference ?? "").trim();
       if (reference) businessDuplicate = await env.DB.prepare(
