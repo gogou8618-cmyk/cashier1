@@ -1764,7 +1764,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                 {[
                   { icon: 'pay_cash', label: tr(english, 'إجمالي البيع النقدي', 'Total cash sales'), val: r.cashSales, strong: false },
                   { icon: 'pay_card', label: tr(english, 'إجمالي البيع بالبطاقة', 'Total card sales'), val: r.cardSales, strong: false },
-                  { icon: 'sales', label: tr(english, 'إجمالي المبيعات قبل خصم المصروفات', 'Total sales before expenses'), val: totalSalesBeforeExpenses, strong: false },
+                  { icon: 'pay_cash', label: tr(english, 'إجمالي المبيعات قبل خصم المصروفات', 'Total sales before expenses'), val: totalSalesBeforeExpenses, strong: false },
                   { icon: 'expense_log', label: tr(english, 'مصروفات عامة', 'General expenses'), val: totalExpenses, strong: false },
                   { icon: 'shift_net', label: tr(english, 'إجمالي النقدية الفعلية بعد خصم المصاريف', 'Actual cash net of expenses'), val: actualCash, strong: true },
                 ].map((m) => (
@@ -1794,7 +1794,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                   <span className="text-2xl font-extrabold">{Math.abs(change).toFixed(1)}%</span>
                 </div>
                 <div className="w-full h-3 rounded-full overflow-hidden glass-input">
-                  <div className="h-full rounded-full" style={{ width: `${Math.round((actualCash / maxBar) * 100)}%`, backgroundColor: 'var(--gold)' }} />
+                  <div className="h-full rounded-full" style={{ width: `${Math.max(0, Math.min(100, Math.round((actualCash / maxBar) * 100)))}%`, backgroundColor: 'var(--gold)' }} />
                 </div>
               </div>
 
