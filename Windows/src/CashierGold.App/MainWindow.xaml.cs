@@ -140,7 +140,7 @@ public partial class MainWindow : Window
         PurchasesBtn.Visibility = !firstBranchRequired && Session.Can("Purchases") ? Visibility.Visible : Visibility.Collapsed;
         TransfersBtn.Visibility = !firstBranchRequired && Session.Can("Transfers") ? Visibility.Visible : Visibility.Collapsed;
         BranchesBtn.Visibility = Session.Can("Branches") ? Visibility.Visible : Visibility.Collapsed;
-        ReportsBtn.Visibility = Session.Can("Reports") ? Visibility.Visible : Visibility.Collapsed;
+        ReportsBtn.Visibility = !firstBranchRequired && Session.Can("Reports") ? Visibility.Visible : Visibility.Collapsed;
         UsersBtn.Visibility = !firstBranchRequired && Session.Can("Users") ? Visibility.Visible : Visibility.Collapsed;
         SettingsBtn.Visibility = Session.Can("Settings") ? Visibility.Visible : Visibility.Collapsed;
         BackupBtn.Visibility = Session.Can("Backup") ? Visibility.Visible : Visibility.Collapsed;
@@ -157,7 +157,7 @@ public partial class MainWindow : Window
             var current = Session.CurrentUser;
             if (current != null)
             {
-                var saved = db.Users.AsNoTracking().FirstOrDefault(x => x.Id == current.Id);
+                var saved = db.Users.FirstOrDefault(x => x.Id == current.Id);
                 if (saved != null) current.BranchId = saved.BranchId;
             }
         }
