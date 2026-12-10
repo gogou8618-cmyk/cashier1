@@ -55,6 +55,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
   const [schedule, setSchedule] = useState(savedPrefs.schedule ?? '0');
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [busy, setBusy] = useState(false);
+  const [latestCloud, setLatestCloud] = useState<CloudBackupMeta | null>(null);
   const [lastBackupTime, setLastBackupTime] = useState<string>(
     savedLocalMeta.time || tr(english, 'لم يتم إنشاء نسخة يدوية بعد', 'No manual snapshot yet')
   );
@@ -94,6 +95,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
     if (!allowed) return;
     try {
       const ov = await client.backupOverview();
+      setLatestCloud(ov.latestCloud || null);
       if (Array.isArray(ov.activities)) {
         setActivities(
           ov.activities.map((a) => ({
