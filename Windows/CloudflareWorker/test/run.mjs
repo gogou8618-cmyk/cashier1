@@ -673,10 +673,10 @@ ok(
   "ملخص اليوم يحتسب أحدث نسخة من فاتورة المشتريات بعد التعديل دون تكرارها"
 );
 
-// The fixture's ShopPurchase/TraderPayment timestamps are 09:00-09:05 UTC.
-// Start the test shift before those events so the test validates actor isolation,
-// not an accidental timestamp-before-shift exclusion.
-const cashierShiftStartedAt = today + "T08:00:00";
+// جميع أوقات العمليات أدناه محسوبة بالنسبة لبداية الشفت (وليست أوقاتًا ثابتة مثل "09:00")
+// حتى لا يعتمد نجاح الاختبار على ساعة تشغيله الفعلية في اليوم.
+const cashierShiftStartedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+const afterShiftStart = (minutesAfter) => new Date(Date.parse(cashierShiftStartedAt) + minutesAfter * 60 * 1000).toISOString();
 const shiftStartRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sh-c-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: cashierShiftStartedAt }, UserName: "cashier-br1" } })
@@ -685,22 +685,22 @@ ok(shiftStartRes.status === 201, "الكاشير يفتح شفت للتحقق م
 
 const cashierSaleRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sale-shift-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SHIFT-SALE-1", Subtotal: 120, Discount: 20, Total: 100, PaymentMethod: "Cash", CashierName: "cashier-br1", CreatedAt: today + "T08:45:00" }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 2, UnitPrice: 60, Total: 120 }] } })
+  body: JSON.stringify({ requestId: "sale-shift-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SHIFT-SALE-1", Subtotal: 120, Discount: 20, Total: 100, PaymentMethod: "Cash", CashierName: "cashier-br1", CreatedAt: afterShiftStart(5) }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 2, UnitPrice: 60, Total: 120 }] } })
 }), env);
 ok(cashierSaleRes.status === 201, "تسجيل مبيعات الكاش ضمن شفت الكاشير");
 const cashierCardSaleRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sale-shift-card-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SHIFT-CARD-1", Total: 200, PaymentMethod: "Card", CashierName: "cashier-br1", CreatedAt: today + "T08:50:00" }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 2, UnitPrice: 100, Total: 200 }] } })
+  body: JSON.stringify({ requestId: "sale-shift-card-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SHIFT-CARD-1", Total: 200, PaymentMethod: "Card", CashierName: "cashier-br1", CreatedAt: afterShiftStart(10) }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 2, UnitPrice: 100, Total: 200 }] } })
 }), env);
 ok(cashierCardSaleRes.status === 201, "تسجيل مبيعات البطاقة منفصلة عن النقدية");
 
 const shopPurchaseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sp-c-1", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "أكياس", Quantity: 10, Price: 5, Total: 50, EmployeeName: "cashier-br1", CreatedAt: today + "T09:00:00" } })
+  body: JSON.stringify({ requestId: "sp-c-1", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "أكياس", Quantity: 10, Price: 5, Total: 50, EmployeeName: "cashier-br1", CreatedAt: afterShiftStart(15) } })
 }), env);
 const traderPaymentRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "tp-c-1", branchCode: "BR1", entityType: "TraderPayment", operation: "Create", payload: { TraderName: "تاجر الذهب", Amount: 300, EmployeeName: "cashier-br1", CreatedAt: today + "T09:05:00" } })
+  body: JSON.stringify({ requestId: "tp-c-1", branchCode: "BR1", entityType: "TraderPayment", operation: "Create", payload: { TraderName: "تاجر الذهب", Amount: 300, EmployeeName: "cashier-br1", CreatedAt: afterShiftStart(20) } })
 }), env);
 ok(shopPurchaseRes.status === 201 && traderPaymentRes.status === 201, "الكاشير يسجل مشتريات المحل ومدفوعات التجار أثناء شفته المفتوح");
 const genericReturnBlocked = await worker.fetch(new Request("https://x/api/mobile/operations", {
@@ -741,14 +741,14 @@ ok(
 
 const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "general-expense-manager-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "فاتورة كهرباء", Amount: 25, CreatedAt: today + "T10:00:00" }, UserName: "desktopmgr", EmployeeName: "desktopmgr" } })
+  body: JSON.stringify({ requestId: "general-expense-manager-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "فاتورة كهرباء", Amount: 25, CreatedAt: afterShiftStart(25) }, UserName: "desktopmgr", EmployeeName: "desktopmgr" } })
 }), env);
 ok(managerExpenseRes.status === 201, "المدير يسجل مصروفًا عامًا أثناء شفته المفتوح");
 const managerOpenExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
 ok(managerOpenExpenses.events.length === 1 && String(managerOpenExpenses.events[0].userName).toLowerCase() === "desktopmgr", "المدير يشاهد المصروف العام المسجل أثناء شفته");
 const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: today + "T17:00:00" }, UserName: "desktopmgr" } })
+  body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: afterShiftStart(45) }, UserName: "desktopmgr" } })
 }), env);
 ok(managerShiftCloseRes.status === 201, "إغلاق شفت المدير بعد تسجيل المصروف العام");
 const managerClosedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' AND lower(json_extract(payload,'$.UserName'))='desktopmgr' ORDER BY id DESC LIMIT 1").first();
@@ -758,7 +758,7 @@ ok(managerClosedShift.GeneralExpenses === 25 && managerClosedShift.OtherExpenses
 // Close cashier shift -> cashier returns, shop purchases, trader payments disappear for cashier
 const shiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sh-c-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: today + "T17:00:00" }, UserName: "cashier-br1" } })
+  body: JSON.stringify({ requestId: "sh-c-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: afterShiftStart(45) }, UserName: "cashier-br1" } })
 }), env);
 ok(shiftCloseRes.status === 201, "إغلاق شفت الكاشير بنجاح");
 
