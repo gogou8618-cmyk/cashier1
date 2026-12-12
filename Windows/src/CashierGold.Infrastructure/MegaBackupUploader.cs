@@ -295,9 +295,9 @@ internal static class MegaBackupUploader
 
             Log("MEGA upload: connecting to account");
             await client.LoginAsync(email, password);
-            Log("MEGA upload: account login succeeded; locating existing backup folder");
-            var folder = await GetExistingFolderAsync(client);
-            Log("MEGA upload: existing backup folder located; uploading encrypted archive");
+            Log("MEGA upload: account login succeeded; locating backup folder");
+            var folder = await GetOrCreateFolderAsync(client);
+            Log("MEGA upload: backup folder ready; uploading encrypted archive");
             // Fixed-width UTC ticks plus a random suffix keep names unique and sortable within the same second.
             var fileName = MegaBackupRetentionPolicy.BuildFileName(prefix, DateTime.UtcNow, Guid.NewGuid().ToString("N").Substring(0, 8));
 
@@ -360,12 +360,11 @@ internal static class MegaBackupUploader
         catch (Exception ex) { Log("MEGA backup retention cleanup failed (old copies left in place): " + ex.Message); }
     }
 
+    // Used for restore: a missing folder means there is genuinely nothing to restore yet,
+    // so this never creates one — it only ever looks for what might already be there.
     private static async Task<INode> GetExistingFolderAsync(MegaApiClient client)
     {
         var nodes = (await client.GetNodesAsync()).ToList();
-
-        // Reuse the user's existing MEGA folder by its supplied node handle first.
-        // Fall back to its established name only; never create a second backup folder.
         var existing = nodes.FirstOrDefault(n => n.Type == NodeType.Directory &&
             string.Equals(n.Id, ExistingFolderId, StringComparison.Ordinal));
         if (existing is not null) return existing;
@@ -374,7 +373,28 @@ internal static class MegaBackupUploader
         var named = nodes.FirstOrDefault(n => n.Type == NodeType.Directory && n.ParentId == root.Id &&
             string.Equals(n.Name, RemoteFolderName, StringComparison.OrdinalIgnoreCase));
         return named ?? throw new InvalidOperationException(
-            "The existing MEGA backup folder was not found. No new folder was created; check the saved MEGA folder link.");
+            "No MEGA backup folder was found yet. Upload a backup first.");
+    }
+
+    // Used for upload: reuse the existing MEGA folder by its known node handle or name,
+    // and only create a fresh "CashierGold-Backups" folder when the account has neither —
+    // this is the normal case for any MEGA account that has never stored a Cashier Gold
+    // backup before, so upload must not be permanently blocked by a folder that was never
+    // there to begin with. It never creates a second folder once one already exists.
+    private static async Task<INode> GetOrCreateFolderAsync(MegaApiClient client)
+    {
+        var nodes = (await client.GetNodesAsync()).ToList();
+        var existing = nodes.FirstOrDefault(n => n.Type == NodeType.Directory &&
+            string.Equals(n.Id, ExistingFolderId, StringComparison.Ordinal));
+        if (existing is not null) return existing;
+
+        var root = nodes.Single(n => n.Type == NodeType.Root);
+        var named = nodes.FirstOrDefault(n => n.Type == NodeType.Directory && n.ParentId == root.Id &&
+            string.Equals(n.Name, RemoteFolderName, StringComparison.OrdinalIgnoreCase));
+        if (named is not null) return named;
+
+        Log("MEGA upload: no existing backup folder found in this account; creating '" + RemoteFolderName + "'");
+        return await client.CreateFolderAsync(RemoteFolderName, root);
     }
 
     private static string GetProfileCodeRaw()
