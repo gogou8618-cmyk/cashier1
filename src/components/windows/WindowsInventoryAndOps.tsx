@@ -225,6 +225,10 @@ export const DesktopStockPanel: React.FC<{
       setEditorModal({ ...editorModal, error: tr(english, 'هذا الباركود مستخدم بالفعل.', 'Barcode already exists.') });
       return;
     }
+    if (!selectedBranch) {
+      setEditorModal({ ...editorModal, error: tr(english, 'لا يوجد فرع مسجل بعد. اطلب من حساب الإدارة (جولد) إضافة فرع أولاً.', 'No branch is registered yet. Ask the gold admin account to add a branch first.') });
+      return;
+    }
     try {
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),
@@ -700,6 +704,10 @@ export const DesktopPurchasesPanel: React.FC<{
       setMsg(tr(english, 'أضف منتجات إلى الفاتورة أولاً.', 'Add items to invoice first.'));
       return;
     }
+    if (!selectedBranch) {
+      setMsg(tr(english, 'لا يوجد فرع مسجل بعد. اطلب من حساب الإدارة (جولد) إضافة فرع أولاً.', 'No branch is registered yet. Ask the gold admin account to add a branch first.'));
+      return;
+    }
     const total = rows.reduce((a, r) => a + r.quantity * r.unitPrice, 0);
     const invNo = `P-${Date.now().toString().slice(-6)}`;
     try {
@@ -921,6 +929,10 @@ export const DesktopPurchasesPanel: React.FC<{
               <button
                 type="button"
                 onClick={async () => {
+                  if (!selectedBranch) {
+                    setMsg(tr(english, 'لا يوجد فرع مسجل بعد. اطلب من حساب الإدارة (جولد) إضافة فرع أولاً.', 'No branch is registered yet. Ask the gold admin account to add a branch first.'));
+                    return;
+                  }
                   for (const l of histModal.edited) {
                     const nextQ = parseFloat(l.quantity) || 0;
                     const delta = nextQ - l.original;
@@ -982,6 +994,10 @@ export const DesktopPurchasesPanel: React.FC<{
                   }
                   if (catalog.some((c) => c.barcode.toLowerCase() === bc.toLowerCase())) {
                     setNewProd((prev) => ({ ...prev, error: tr(english, 'هذا الباركود مستخدم بالفعل.', 'Barcode already exists.') }));
+                    return;
+                  }
+                  if (!selectedBranch) {
+                    setNewProd((prev) => ({ ...prev, error: tr(english, 'لا يوجد فرع مسجل بعد. اطلب من حساب الإدارة (جولد) إضافة فرع أولاً.', 'No branch is registered yet. Ask the gold admin account to add a branch first.') }));
                     return;
                   }
                   await client.createMobileOperation({
@@ -1303,6 +1319,10 @@ export const DesktopShopPurchasePanel: React.FC<{
 
   const save = async () => {
     const branch = selectedBranch || '';
+    if (!branch) {
+      setMsg(tr(english, 'لا يوجد فرع مسجل بعد. اطلب من حساب الإدارة (جولد) إضافة فرع أولاً.', 'No branch is registered yet. Ask the gold admin account to add a branch first.'));
+      return;
+    }
     const summary = await client.mobileSummary(branch).catch(() => null);
     const activeShift = summary?.userLatestShift;
     if (!isOwner && activeShift?.status !== 'Open') {
@@ -1478,6 +1498,10 @@ export const DesktopTraderPaymentPanel: React.FC<{
 
   const save = async () => {
     const branch = selectedBranch || '';
+    if (!branch) {
+      setMsg(tr(english, 'لا يوجد فرع مسجل بعد. اطلب من حساب الإدارة (جولد) إضافة فرع أولاً.', 'No branch is registered yet. Ask the gold admin account to add a branch first.'));
+      return;
+    }
     const summary = await client.mobileSummary(branch).catch(() => null);
     const activeShift = summary?.userLatestShift;
     if (!isOwner && activeShift?.status !== 'Open') {

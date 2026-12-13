@@ -180,7 +180,10 @@ public static class CentralClient
             using var okDoc = JsonDocument.Parse(body);
             var root = okDoc.RootElement;
             var disp = root.TryGetProperty("displayName", out var dp) ? dp.GetString() : username;
-            var role = root.TryGetProperty("role", out var rp) ? rp.GetString() : "Owner";
+            // Fail closed when the server response is missing a role entirely, same as the
+            // explicit null/unrecognized-role handling in LoginWindow.xaml.cs — never default
+            // a malformed/incomplete login response to the most-privileged role.
+            var role = root.TryGetProperty("role", out var rp) ? rp.GetString() : "Cashier";
             var br = root.TryGetProperty("branchCode", out var bp) && bp.ValueKind == JsonValueKind.String ? bp.GetString() : null;
             return new RemoteLoginResult(true, disp, role, br, null);
         }
