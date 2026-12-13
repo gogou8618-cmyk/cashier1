@@ -89,7 +89,7 @@ export const DesktopStockPanel: React.FC<{
     try {
       const st = await client.status();
       const real = filterRealBranches(st.branches);
-      const branch = selectedBranch || real[0]?.code || 'MAIN';
+      const branch = selectedBranch || real[0]?.code || '';
       const branchName = real.find((b) => b.code === branch)?.name || branch;
       const whLabel = tr(english, `مخزن ${branchName}`, `${branchName} Warehouse`);
 
@@ -228,7 +228,7 @@ export const DesktopStockPanel: React.FC<{
     try {
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),
-        branchCode: selectedBranch || 'MAIN',
+        branchCode: selectedBranch || '',
         entityType: 'Product',
         operation: 'Upsert',
         payload: {
@@ -625,7 +625,7 @@ export const DesktopPurchasesPanel: React.FC<{
     try {
       const st = await client.status();
       const real = filterRealBranches(st.branches);
-      const branch = selectedBranch || real[0]?.code || 'MAIN';
+      const branch = selectedBranch || real[0]?.code || '';
       const [prodOps, purOps] = await Promise.all([
         fetchMobileOperationsCompat(client, real, branch, 'Product', { limit: 1000 }),
         fetchMobileOperationsCompat(client, real, branch, 'Purchase', { limit: 500 }),
@@ -705,7 +705,7 @@ export const DesktopPurchasesPanel: React.FC<{
     try {
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),
-        branchCode: selectedBranch || 'MAIN',
+        branchCode: selectedBranch || '',
         entityType: 'Purchase',
         operation: 'Create',
         payload: {
@@ -927,7 +927,7 @@ export const DesktopPurchasesPanel: React.FC<{
                     if (delta !== 0) {
                       await client.createMobileOperation({
                         requestId: crypto.randomUUID(),
-                        branchCode: selectedBranch || 'MAIN',
+                        branchCode: selectedBranch || '',
                         entityType: 'StockAdjustment',
                         operation: 'Adjust',
                         payload: { Barcode: l.barcode, Delta: delta, Reason: `PurchaseEdit ${histModal.entry.invoiceNo}` },
@@ -986,7 +986,7 @@ export const DesktopPurchasesPanel: React.FC<{
                   }
                   await client.createMobileOperation({
                     requestId: crypto.randomUUID(),
-                    branchCode: selectedBranch || 'MAIN',
+                    branchCode: selectedBranch || '',
                     entityType: 'Product',
                     operation: 'Upsert',
                     payload: {
@@ -1040,7 +1040,7 @@ export const DesktopTransfersPanel: React.FC<{
       const st = await client.status();
       const real = filterRealBranches(st.branches);
       setBranches(real);
-      const defFrom = fromCode || real[0]?.code || 'MAIN';
+      const defFrom = fromCode || real[0]?.code || '';
       if (!fromCode) setFromCode(defFrom);
       if (!toCode) setToCode((real.find((b) => b.code !== defFrom) ?? real[0])?.code || '');
 
@@ -1244,7 +1244,7 @@ export const DesktopShopPurchasePanel: React.FC<{
     try {
       const st = await client.status();
       const real = filterRealBranches(st.branches);
-      const branch = selectedBranch || real[0]?.code || 'MAIN';
+      const branch = selectedBranch || real[0]?.code || '';
       const [ops, summary] = await Promise.all([
         fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 600 }),
         client.mobileSummary(branch).catch(() => null),
@@ -1302,7 +1302,7 @@ export const DesktopShopPurchasePanel: React.FC<{
   }, [load]);
 
   const save = async () => {
-    const branch = selectedBranch || 'MAIN';
+    const branch = selectedBranch || '';
     const summary = await client.mobileSummary(branch).catch(() => null);
     const activeShift = summary?.userLatestShift;
     if (!isOwner && activeShift?.status !== 'Open') {
@@ -1418,7 +1418,7 @@ export const DesktopTraderPaymentPanel: React.FC<{
     try {
       const st = await client.status();
       const real = filterRealBranches(st.branches);
-      const branch = selectedBranch || real[0]?.code || 'MAIN';
+      const branch = selectedBranch || real[0]?.code || '';
       const [ops, summary] = await Promise.all([
         fetchMobileOperationsCompat(client, real, branch, undefined, { limit: 600 }),
         client.mobileSummary(branch).catch(() => null),
@@ -1477,7 +1477,7 @@ export const DesktopTraderPaymentPanel: React.FC<{
   }, [load]);
 
   const save = async () => {
-    const branch = selectedBranch || 'MAIN';
+    const branch = selectedBranch || '';
     const summary = await client.mobileSummary(branch).catch(() => null);
     const activeShift = summary?.userLatestShift;
     if (!isOwner && activeShift?.status !== 'Open') {
@@ -1625,7 +1625,7 @@ export const DesktopExpensesLogPanel: React.FC<{
       const st = await client.status();
       const real = filterRealBranches(st.branches);
       setBranches(real);
-      const targetBranches = branchFilter === 'ALL' ? (real.length > 0 ? real.map((b) => b.code) : ['MAIN']) : [branchFilter];
+      const targetBranches = branchFilter === 'ALL' ? real.map((b) => b.code) : [branchFilter];
 
       const batches = await Promise.all(
         targetBranches.map((bc) =>

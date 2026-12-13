@@ -1397,7 +1397,7 @@ export const DesktopUsersPanel: React.FC<{
                   <td className="p-3 font-mono font-bold">{u.username}</td>
                   <td className="p-3 font-semibold">{u.display_name || u.username}</td>
                   <td className="p-3 text-center">{u.role}</td>
-                  <td className="p-3 text-center font-mono">{u.branch_code || 'MAIN'}</td>
+                  <td className="p-3 text-center font-mono">{u.branch_code || '-'}</td>
                   <td className="p-3 text-center">
                     {!locked && (
                       <button

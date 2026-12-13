@@ -212,7 +212,10 @@ export const PurchasesView: React.FC<Props> = ({
   };
 
   const saveInvoice = async () => {
-    if (!formBranch) return;
+    if (!formBranch) {
+      setError(tr(english, 'اختر الفرع أولاً. لو مفيش فرع في القائمة، اطلب من حساب الإدارة (جولد) إضافة فرع.', 'Select a branch first. If none is listed, ask the gold admin account to add one.'));
+      return;
+    }
     if (draftRows.length === 0) {
       setError(tr(english, 'أضف منتجات إلى الفاتورة أولاً.', 'Add products to the invoice first.'));
       return;
@@ -316,7 +319,11 @@ export const PurchasesView: React.FC<Props> = ({
       setError(tr(english, 'هذا الباركود مستخدم بالفعل.', 'This barcode already exists.'));
       return;
     }
-    const targetBranch = formBranch || (branchFilter !== 'ALL' ? branchFilter : branches[0]?.code) || 'MAIN';
+    const targetBranch = formBranch || (branchFilter !== 'ALL' ? branchFilter : branches[0]?.code) || '';
+    if (!targetBranch) {
+      setError(tr(english, 'لا يوجد فرع مسجل بعد. اطلب من حساب الإدارة (جولد) إضافة فرع أولاً.', 'No branch is registered yet. Ask the gold admin account to add a branch first.'));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {

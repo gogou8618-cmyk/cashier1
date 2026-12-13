@@ -714,9 +714,14 @@ const cashierReturnRes = await worker.fetch(new Request("https://x/api/mobile/re
 }), env);
 const cashierReturnJson = await cashierReturnRes.json();
 ok(cashierReturnRes.status === 201 && cashierReturnJson.total === 50, "المرتجع الجزئي يعيد نصف صافي الفاتورة بعد خصم الخصم الأصلي");
+// Relative to actual run time (not a hardcoded wall-clock literal) so the manager's
+// return just below is never wrongly excluded as "before shift start" depending on
+// what time of day the suite happens to run.
+const managerShiftStartedAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+const afterManagerShiftStart = (minutesAfter) => new Date(Date.parse(managerShiftStartedAt) + minutesAfter * 60 * 1000).toISOString();
 await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: today + "T09:30:00" }, UserName: "desktopmgr" } })
+  body: JSON.stringify({ requestId: "sh-m-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: managerShiftStartedAt }, UserName: "desktopmgr" } })
 }), env);
 const managerReturnRes = await worker.fetch(new Request("https://x/api/mobile/returns", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
@@ -741,14 +746,14 @@ ok(
 
 const managerExpenseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "general-expense-manager-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "فاتورة كهرباء", Amount: 25, CreatedAt: afterShiftStart(25) }, UserName: "desktopmgr", EmployeeName: "desktopmgr" } })
+  body: JSON.stringify({ requestId: "general-expense-manager-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "فاتورة كهرباء", Amount: 25, CreatedAt: afterManagerShiftStart(1) }, UserName: "desktopmgr", EmployeeName: "desktopmgr" } })
 }), env);
 ok(managerExpenseRes.status === 201, "المدير يسجل مصروفًا عامًا أثناء شفته المفتوح");
 const managerOpenExpenses = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Expense", { headers: { Authorization: `Bearer ${br1MgrToken}` } }), env)).json();
 ok(managerOpenExpenses.events.length === 1 && String(managerOpenExpenses.events[0].userName).toLowerCase() === "desktopmgr", "المدير يشاهد المصروف العام المسجل أثناء شفته");
 const managerShiftCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
-  body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: afterShiftStart(45) }, UserName: "desktopmgr" } })
+  body: JSON.stringify({ requestId: "sh-m-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: afterManagerShiftStart(2) }, UserName: "desktopmgr" } })
 }), env);
 ok(managerShiftCloseRes.status === 201, "إغلاق شفت المدير بعد تسجيل المصروف العام");
 const managerClosedShiftRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' AND lower(json_extract(payload,'$.UserName'))='desktopmgr' ORDER BY id DESC LIMIT 1").first();
@@ -782,6 +787,35 @@ const noShiftReturn = await worker.fetch(new Request("https://x/api/mobile/retur
   body: JSON.stringify({ requestId: "return-no-shift", branchCode: "BR1", originalInvoiceNo: "SHIFT-SALE-1", items: [{ barcode: "SKU-BR1", quantity: 0.5 }] })
 }), env);
 ok(noShiftShop.status === 409 && noShiftTrader.status === 409 && noShiftReturn.status === 409, "الخادم يمنع مشتريات المحل ومدفوعات التجار والمرتجعات بعد إغلاق شفت المستخدم");
+
+// Regression test: the Windows desktop app serializes DateTime.Now (local time) with an
+// explicit numeric UTC offset, eg. "...+02:00" for Cairo, not a "Z" suffix. The server must
+// convert that to a true UTC instant before comparing it against other (already-UTC) event
+// times, instead of naively truncating the string as if its wall-clock digits were UTC —
+// which previously made a desktop-reported shift start read as hours later than it truly
+// was, and could wrongly exclude a real, in-shift event as "before shift start".
+{
+  const trueStartMs = Date.now() - 10 * 60 * 1000;
+  const desktopStyleStartedAt = new Date(trueStartMs + 2 * 60 * 60 * 1000).toISOString().replace("Z", "+02:00");
+  const tzShiftOpen = await worker.fetch(new Request("https://x/api/mobile/operations", {
+    method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ requestId: "sh-c-tz-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: desktopStyleStartedAt }, UserName: "cashier-br1" } })
+  }), env);
+  ok(tzShiftOpen.status === 201, "فتح شفت باستخدام توقيت بصيغة الويندوز (مع إزاحة +02:00)");
+  const trueInShiftCreatedAt = new Date(trueStartMs + 2 * 60 * 1000).toISOString();
+  const tzShopPurchase = await worker.fetch(new Request("https://x/api/mobile/operations", {
+    method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ requestId: "sp-tz-1", branchCode: "BR1", entityType: "ShopPurchase", operation: "Create", payload: { ProductName: "اختبار التوقيت", Amount: 10, CreatedAt: trueInShiftCreatedAt } })
+  }), env);
+  ok(tzShopPurchase.status === 201, "تسجيل مشترى للمحل بتوقيت UTC حقيقي بعد بدء الشفت فعليًا");
+  const tzOpenShop = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=ShopPurchase", { headers: { Authorization: `Bearer ${br1CashierToken}` } }), env)).json();
+  ok(tzOpenShop.events.length === 1, "الخادم يحوّل إزاحة +02:00 إلى UTC حقيقي فلا يستبعد حدثًا وقع فعليًا بعد بدء الشفت");
+  const tzShiftClose = await worker.fetch(new Request("https://x/api/mobile/operations", {
+    method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ requestId: "sh-c-tz-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: new Date().toISOString() }, UserName: "cashier-br1" } })
+  }), env);
+  ok(tzShiftClose.status === 201, "إغلاق شفت اختبار التوقيت");
+}
 
 // Owner still sees ALL historical returns & can filter by single user
 const ownerAllRet = await (await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=BR1&type=Return", { headers: { Authorization: `Bearer ${ownerBearer}` } }), env)).json();

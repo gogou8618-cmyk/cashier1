@@ -158,12 +158,17 @@ public partial class LoginWindow : Window
                 var remote = await CentralClient.TryRemoteLoginAsync(name, password, settings);
                 if (remote.Ok)
                 {
-                    var normalizedRole = (remote.Role ?? "Owner").Trim().ToLowerInvariant() switch
+                    // Map every real server role explicitly, and fail CLOSED to the least-privileged
+                    // local role (Cashier) for anything unrecognized (null, a typo, a future role the
+                    // desktop client doesn't know about yet) — never fail open to Owner, which would
+                    // silently grant full local access on an unexpected/garbled server response.
+                    var normalizedRole = (remote.Role ?? "").Trim().ToLowerInvariant() switch
                     {
+                        "admin" => "Admin",
                         "owner" => "Owner",
                         "manager" => "Manager",
                         "cashier" => "Cashier",
-                        _ => "Owner"
+                        _ => "Cashier"
                     };
 
                     var branches = db.Branches.ToList();

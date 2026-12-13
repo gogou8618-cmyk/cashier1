@@ -1015,6 +1015,21 @@ function eventPayload(value) { try { return typeof value === "string" ? JSON.par
 function normalizeIsoComparable(raw) {
   const s = String(raw || "").trim();
   if (!s) return "";
+  // Parse as an actual instant first so an explicit UTC "Z" suffix or a numeric
+  // timezone offset (eg. the Windows desktop app serializing DateTime.Now, which is
+  // local time, as "...+02:00") is correctly converted to a true UTC instant before
+  // comparison. Without this, a Windows-originated timestamp with a "+02:00" offset
+  // was silently truncated as if its local wall-clock digits were already UTC,
+  // making every desktop-reported time read as hours later than it truly was in UTC
+  // terms whenever it was compared against a mobile- or server-generated UTC time
+  // (eg. shift-scoping filters) — the same class of bug fixed in the test fixtures,
+  // but able to occur for real across device types in production.
+  // A string with no timezone info at all keeps the previous assumption that it is
+  // already UTC (this Worker always runs in UTC, so Date.parse treats it that way too).
+  const ms = Date.parse(s);
+  if (!Number.isNaN(ms)) {
+    return new Date(ms).toISOString().replace("T", " ").slice(0, 19);
+  }
   const cleaned = s.replace("T", " ").replace(/Z$/i, "");
   return cleaned.length >= 19 ? cleaned.slice(0, 19) : cleaned;
 }

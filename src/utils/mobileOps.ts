@@ -90,10 +90,14 @@ export async function fetchMobileOperationsCompat(
     if (!isFallbackStatus(err)) throw err;
   }
 
-  const branchCodes =
-    target.toUpperCase() === 'ALL'
-      ? (branches.length > 0 ? branches.map((b) => b.code) : ['MAIN'])
-      : [target];
+  // No branch is registered yet (branches are now added only via the gold admin
+  // account; there is no implicit "MAIN" branch), so there is nothing to query —
+  // return an empty result instead of guessing a branch code that does not exist.
+  if (target.toUpperCase() === 'ALL' && branches.length === 0) {
+    return { branchCode: target, events: [] };
+  }
+
+  const branchCodes = target.toUpperCase() === 'ALL' ? branches.map((b) => b.code) : [target];
 
   if (type === 'Product') {
     for (const code of branchCodes) {

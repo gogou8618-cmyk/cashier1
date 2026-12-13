@@ -149,9 +149,13 @@ export const ExpensesView: React.FC<Props> = ({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetBranch = formBranch || selectedBranch || branches[0]?.code || 'MAIN';
+    const targetBranch = formBranch || selectedBranch || branches[0]?.code || '';
     const d = description.trim();
     const amt = Number(amount);
+    if (!targetBranch) {
+      setError(tr(english, 'لا يوجد فرع مسجل بعد. اطلب من حساب الإدارة (جولد) إضافة فرع أولاً.', 'No branch is registered yet. Ask the gold admin account to add a branch first.'));
+      return;
+    }
     if (!d) {
       setError(tr(english, 'اكتب وصف المصروف.', 'Enter expense description.'));
       return;

@@ -80,8 +80,11 @@ export const TransfersView: React.FC<Props> = ({
       const st = await client.status();
       const validBranches = filterRealBranches(st.branches);
       setBranches(validBranches);
-      if (!fromBranch && validBranches[0]?.code) setFromBranch(validBranches[0].code);
-      if (!toBranch && validBranches[1]?.code) setToBranch(validBranches[1].code);
+      // Functional updates so filling in a default "from"/"to" branch doesn't make
+      // `load` depend on fromBranch/toBranch — otherwise every manual change to those
+      // dropdowns would change `load`'s identity and trigger a redundant full refetch.
+      setFromBranch((prev) => prev || validBranches[0]?.code || prev);
+      setToBranch((prev) => prev || validBranches[1]?.code || prev);
       const target = branchFilter || 'ALL';
       const [res, prodRes] = await Promise.all([
         fetchMobileOperationsCompat(client, validBranches, target, 'Transfer', { limit: 300 }),
@@ -94,7 +97,7 @@ export const TransfersView: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [client, branchFilter, fromBranch, toBranch, english]);
+  }, [client, branchFilter, english]);
 
   useEffect(() => {
     load();

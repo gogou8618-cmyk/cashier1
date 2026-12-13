@@ -62,7 +62,7 @@ export const SettingsView: React.FC<Props> = ({
   const [pairingCode, setPairingCode] = useState('');
   const [serverUrl, setServerUrl] = useState(session.serverUrl || window.location.origin);
   const [companyCode, setCompanyCode] = useState(session.companyCode || '');
-  const [branchCode, setBranchCode] = useState(session.branchCode || 'MAIN');
+  const [branchCode, setBranchCode] = useState(session.branchCode || '');
   const [syncKey, setSyncKey] = useState('');
   const [multiCashier, setMultiCashier] = useState(true);
   const [receipt, setReceipt] = useState<WindowsReceiptSettings>(() => loadReceiptSettings());

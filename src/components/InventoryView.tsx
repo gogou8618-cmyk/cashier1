@@ -295,7 +295,11 @@ export const InventoryView: React.FC<Props> = ({
       setError(tr(english, 'أدخل سعر الشراء وسعر البيع بشكل صحيح.', 'Enter valid purchase and sale prices.'));
       return;
     }
-    const targetBranch = branchFilter !== 'ALL' ? branchFilter : branches[0]?.code || 'MAIN';
+    const targetBranch = (branchFilter !== 'ALL' ? branchFilter : branches[0]?.code) || '';
+    if (!targetBranch) {
+      setError(tr(english, 'لا يوجد فرع مسجل بعد. اطلب من حساب الإدارة (جولد) إضافة فرع أولاً.', 'No branch is registered yet. Ask the gold admin account to add a branch first.'));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setMessage(null);
