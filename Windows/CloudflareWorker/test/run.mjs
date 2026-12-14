@@ -486,8 +486,20 @@ const restorePendingEventId = "MAIN:RESTORE-PENDING-PRICE-SEED";
 await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,1)")
   .bind(restorePendingEventId, "MAIN", "BR1", "restore-test", "Product", "Upsert", JSON.stringify({ Barcode: "111", Name: "خاتم", SalePrice: 66 }), new Date().toISOString(), new Date().toISOString()).run();
 const restorePendingEventRow = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company='MAIN'").bind(restorePendingEventId).first();
+const restorePendingSharedCreatedAt = new Date().toISOString();
 await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES('MAIN','111','خاتم',77,66,'BR1','pending',?,?)")
-  .bind(restorePendingEventRow.id, new Date().toISOString()).run();
+  .bind(restorePendingEventRow.id, restorePendingSharedCreatedAt).run();
+
+// A second pending price change that deliberately shares every field restore used to
+// look a freshly-inserted row up by (barcode, branch_code, new_price, status, created_at)
+// with the one above, except its own event — regression test for the ambiguous re-query
+// that used to link both restored rows to whichever one happened to get the highest id.
+const restorePendingEventId2 = "MAIN:RESTORE-PENDING-PRICE-SEED-2";
+await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,1)")
+  .bind(restorePendingEventId2, "MAIN", "BR1", "restore-test", "Product", "Upsert", JSON.stringify({ Barcode: "111", Name: "خاتم", SalePrice: 66 }), new Date().toISOString(), new Date().toISOString()).run();
+const restorePendingEventRow2 = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company='MAIN'").bind(restorePendingEventId2).first();
+await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES('MAIN','111','خاتم',77,66,'BR1','pending',?,?)")
+  .bind(restorePendingEventRow2.id, restorePendingSharedCreatedAt).run();
 
 // Export a local restore point, then add a later event that must disappear after restoring it.
 const exportedSnap = await (await worker.fetch(new Request("https://x/api/admin/backup/export", { headers: { "X-CashierGold-Key": "owner-secret" } }), env)).json();
@@ -528,6 +540,17 @@ ok(restoreJson.restoredBranchKeys.some(b => b.code === "BR2" && !!b.key && b.key
 ok(goldAfterRestore?.password_hash === goldBeforeRestore?.password_hash && goldAfterRestore?.role === goldBeforeRestore?.role && goldAfterRestore?.active === goldBeforeRestore?.active, "الاستعادة لا تغيّر حساب gold أو كلمة مروره أو صلاحياته");
 ok(restoreJson.restoredPriceChanges >= 1 && !!restoredPending?.event_row, "استعادة طلبات الأسعار المعلقة وربطها بالأحداث المستعادة");
 ok(rebuiltReturnBalances.c > 0 && restoreJson.restoredReturnBalances > 0, "إعادة بناء أرصدة المرتجعات من فواتير البيع والمرتجعات المستعادة");
+
+// Regression: two restored price_changes rows that share barcode/branch/new_price/status/
+// created_at must each link to THEIR OWN restored event, not both to the same one.
+const restoredAmbiguousPair = await env.DB.prepare("SELECT pc.event_row, e.event_id FROM price_changes pc JOIN events e ON e.id = pc.event_row WHERE pc.company_code='MAIN' AND pc.barcode='111' AND pc.new_price=66 AND pc.status='pending'").all();
+const ambiguousEventIds = new Set((restoredAmbiguousPair.results || []).map((r) => r.event_id));
+ok(
+  (restoredAmbiguousPair.results || []).length === 2 &&
+  ambiguousEventIds.has(restorePendingEventId) &&
+  ambiguousEventIds.has(restorePendingEventId2),
+  "استعادة سجلّي أسعار متطابقين في كل الحقول تربط كل سجل بحدثه الصحيح دون التباس"
+);
 
 // Multi-tenant same username, branch code and event ID isolation across companies
 const mainCollisionPush = await call("POST", "/api/sync/push", "owner-secret", [env2("TENANT-COLLISION", "MAIN", "Expense", "Create", { amount: 11 })]);

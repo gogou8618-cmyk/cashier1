@@ -1960,17 +1960,17 @@ async function handleAdmin(req, url, env, auth) {
     const id = Number(pm[1]), ch = await env.DB.prepare("SELECT * FROM price_changes WHERE id=? AND company_code=? AND status='pending'").bind(id, auth.companyCode).first();
     if (!ch) return { status: 404, body: { error: "الطلب غير موجود أو تم البت فيه" } };
     if (pm[2] === "reject") {
-      await env.DB.prepare("UPDATE price_changes SET status='rejected',decided_at=?,decided_by=? WHERE id=? AND company_code=?").bind(now(), auth.username || "owner", id, auth.companyCode).run();
-      if (ch.old_price == null && ch.event_row) await env.DB.prepare("UPDATE events SET held=2 WHERE id=?").bind(ch.event_row).run();
+      await env.DB.prepare("UPDATE price_changes SET status='rejected',decided_at=?,decided_by=? WHERE id=? AND company_code=? AND status='pending'").bind(now(), auth.username || "owner", id, auth.companyCode).run();
+      if (ch.old_price == null && ch.event_row) await env.DB.prepare("UPDATE events SET held=2 WHERE id=? AND company=?").bind(ch.event_row, auth.companyCode).run();
       await log(env, ch.branch_code, "admin", "Price", 1, "ok", `رفض سعر ${ch.barcode}`, auth.companyCode);
       return { status: 200, body: { ok: true } };
     }
     await env.DB.prepare("INSERT INTO product_prices_by_company(company_code,barcode,price,updated_at,decided_by) VALUES(?,?,?,?,?) ON CONFLICT(company_code,barcode) DO UPDATE SET price=?,updated_at=?,decided_by=?").bind(auth.companyCode, ch.barcode, ch.new_price, now(), auth.username || "owner", ch.new_price, now(), auth.username || "owner").run();
-    await env.DB.prepare("UPDATE price_changes SET status='approved',decided_at=?,decided_by=? WHERE id=? AND company_code=?").bind(now(), auth.username || "owner", id, auth.companyCode).run();
-    const ev = ch.event_row ? await env.DB.prepare("SELECT * FROM events WHERE id=?").bind(ch.event_row).first() : null;
+    await env.DB.prepare("UPDATE price_changes SET status='approved',decided_at=?,decided_by=? WHERE id=? AND company_code=? AND status='pending'").bind(now(), auth.username || "owner", id, auth.companyCode).run();
+    const ev = ch.event_row ? await env.DB.prepare("SELECT * FROM events WHERE id=? AND company=?").bind(ch.event_row, auth.companyCode).first() : null;
     let p = {}; try { p = JSON.parse(ev?.payload || "{}"); } catch { }
     p.Barcode = p.Barcode ?? ch.barcode; p.Name = p.Name ?? ch.name; p.SalePrice = ch.new_price; delete p.salePrice;
-    if (ev && ev.held === 1) await env.DB.prepare("UPDATE events SET held=0,payload=? WHERE id=?").bind(JSON.stringify(p), ev.id).run();
+    if (ev && ev.held === 1) await env.DB.prepare("UPDATE events SET held=0,payload=? WHERE id=? AND company=?").bind(JSON.stringify(p), ev.id, auth.companyCode).run();
     await env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)")
       .bind(auth.companyCode + ":CENTRAL:price:" + id, auth.companyCode, "CENTRAL", "central", "Product", "Upsert", JSON.stringify(p), now(), now()).run();
     await log(env, ch.branch_code, "admin", "Price", 1, "ok", `اعتماد سعر ${ch.barcode} = ${ch.new_price}`, auth.companyCode);
@@ -2221,11 +2221,19 @@ async function handleAdmin(req, url, env, auth) {
     restoredReturnBalances = saleBalanceStmts.length;
     restoreStmts.push(...saleBalanceStmts, ...returnBalanceStmts);
 
-    const batchResults = await env.DB.batch(restoreStmts);
-    for (let i = eventInsertStartIdx; i < eventInsertEndIdx; i++) {
-      restoredEvents += Number(batchResults[i]?.meta?.changes || 0);
-    }
-
+    // Build the price_changes inserts up front and run them INSIDE the same atomic
+    // batch as everything else (it already includes a DELETE FROM price_changes for
+    // this company), instead of as separate sequential .run() calls afterward. Doing
+    // them afterward meant a mid-loop failure (or a request retry/double-submit) could
+    // leave price_changes partially restored alongside an already-committed batch, and
+    // re-querying by barcode/branch/price/status/created_at to find the row just
+    // inserted was ambiguous whenever two snapshot entries shared all of those fields
+    // (eg. a batch of price changes recorded in the same second) — both would resolve
+    // to the same "most recent" id, wrongly linking the second one's event_row to the
+    // first's price_changes row. Using the batch result's own last_row_id removes the
+    // ambiguity entirely.
+    const priceChangeEntries = [];
+    const priceChangeInsertStartIdx = restoreStmts.length;
     if (Array.isArray(snapshot.priceChanges)) {
       for (const pc of snapshot.priceChanges) {
         const barcode = String(pc?.barcode || "").trim();
@@ -2234,18 +2242,27 @@ async function handleAdmin(req, url, env, auth) {
         const status = String(pc?.status || "pending").toLowerCase();
         if (!barcode || !snapshotBranchCodes.has(branchCode) || !Number.isFinite(newPrice) || !["pending", "approved", "rejected"].includes(status)) continue;
         const createdAt = pc.created_at || pc.createdAt || now();
-        await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?,?,NULL,?,?,?)")
-          .bind(auth.companyCode, barcode, pc.name || null, pc.old_price ?? pc.oldPrice ?? null, newPrice, branchCode, status, createdAt, pc.decided_at || pc.decidedAt || null, pc.decided_by || pc.decidedBy || null).run();
-        const inserted = await env.DB.prepare("SELECT id FROM price_changes WHERE company_code=? AND barcode=? AND branch_code=? AND new_price=? AND status=? AND created_at=? ORDER BY id DESC LIMIT 1")
-          .bind(auth.companyCode, barcode, branchCode, newPrice, status, createdAt).first();
-        if (inserted?.id) {
-          restoredPriceChanges++;
-          const eventId = String(pc.event_id || pc.eventId || "").trim();
-          if (eventId) {
-            const evRow = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
-            if (evRow?.id) await env.DB.prepare("UPDATE price_changes SET event_row=? WHERE id=? AND company_code=?").bind(evRow.id, inserted.id, auth.companyCode).run();
-          }
-        }
+        restoreStmts.push(
+          env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?,?,NULL,?,?,?)")
+            .bind(auth.companyCode, barcode, pc.name || null, pc.old_price ?? pc.oldPrice ?? null, newPrice, branchCode, status, createdAt, pc.decided_at || pc.decidedAt || null, pc.decided_by || pc.decidedBy || null)
+        );
+        priceChangeEntries.push({ eventId: String(pc.event_id || pc.eventId || "").trim() });
+      }
+    }
+
+    const batchResults = await env.DB.batch(restoreStmts);
+    for (let i = eventInsertStartIdx; i < eventInsertEndIdx; i++) {
+      restoredEvents += Number(batchResults[i]?.meta?.changes || 0);
+    }
+
+    for (let i = 0; i < priceChangeEntries.length; i++) {
+      const insertedId = batchResults[priceChangeInsertStartIdx + i]?.meta?.last_row_id;
+      if (!insertedId) continue;
+      restoredPriceChanges++;
+      const eventId = priceChangeEntries[i].eventId;
+      if (eventId) {
+        const evRow = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
+        if (evRow?.id) await env.DB.prepare("UPDATE price_changes SET event_row=? WHERE id=? AND company_code=?").bind(evRow.id, insertedId, auth.companyCode).run();
       }
     }
 
