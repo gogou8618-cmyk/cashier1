@@ -23,13 +23,15 @@ public partial class SalesPage:Page{
   if((s as Button)?.Tag is not ShiftRow r)return;
   using var db=new AppDbContext();
   var currentSales=r.CashSales+r.CardSales;
-  var totalExpenses=r.TraderPayments+r.ShopPurchases;
+  // Matches the Worker's authoritative NetAfterExpenses (index.js): cash+card sales
+  // minus trader payments, shop purchases AND ordinary/general expenses.
+  var totalExpenses=r.TraderPayments+r.ShopPurchases+r.GeneralExpenses;
   var actualCash = currentSales - totalExpenses;
   var day=r.StartedAt.Date;
   var branchId=r.BranchId;
   var previousShift=db.Shifts.AsNoTracking().Where(x=>x.UserId==r.UserId&&x.BranchId==branchId&&x.StartedAt<r.StartedAt).OrderByDescending(x=>x.StartedAt).FirstOrDefault();
   var previousSales=previousShift==null ? 0m : previousShift.CashSales + previousShift.CardSales;
-  var previousActualCash=previousShift==null ? 0m : previousSales - previousShift.TraderPayments - previousShift.ShopPurchases;
+  var previousActualCash=previousShift==null ? 0m : previousSales - previousShift.TraderPayments - previousShift.ShopPurchases - previousShift.GeneralExpenses;
   var change=previousActualCash==0m ? (actualCash>0m?100m:0m) : ((actualCash-previousActualCash)/previousActualCash)*100m;
   bool ar=LanguageManager.IsArabic; string cur=LanguageManager.Currency;
   var gold=new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#EAB949")); gold.Freeze(); var up=change>=0; 
@@ -49,6 +51,7 @@ public partial class SalesPage:Page{
   M("pay_cash","إجمالي المبيعات قبل خصم المصروفات",currentSales);
   M("expenses_log","دفع فاتورة لتاجر",r.TraderPayments);
   M("expenses_log","شراء منتج للمحل",r.ShopPurchases);
+  M("expenses_log","مصروفات عامة",r.GeneralExpenses);
   M("expenses_log","إجمالي المصروفات",totalExpenses);
   M("shift_net","صافي الشفت بعد خصم المصروفات",actualCash,true);
   var cmp=new StackPanel();
@@ -75,6 +78,7 @@ public partial class SalesPage:Page{
     new UiKit.ReportLine(LanguageManager.T("إجمالي المبيعات قبل خصم المصروفات"),$"{currentSales:#,##0.##} {cur}"),
     new UiKit.ReportLine(LanguageManager.T("دفع فاتورة لتاجر"),$"{r.TraderPayments:#,##0.##} {cur}"),
     new UiKit.ReportLine(LanguageManager.T("شراء منتج للمحل"),$"{r.ShopPurchases:#,##0.##} {cur}"),
+    new UiKit.ReportLine(LanguageManager.T("مصروفات عامة"),$"{r.GeneralExpenses:#,##0.##} {cur}"),
     new UiKit.ReportLine(LanguageManager.T("إجمالي المصروفات"),$"{totalExpenses:#,##0.##} {cur}"),
     new UiKit.ReportLine(LanguageManager.T("صافي الشفت بعد خصم المصروفات"),$"{actualCash:#,##0.##} {cur}",true),
     new UiKit.ReportLine(ar?"النقدية في الشفت السابق":"Previous shift cash",$"{previousActualCash:#,##0.##} {cur}"),

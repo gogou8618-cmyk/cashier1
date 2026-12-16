@@ -431,6 +431,11 @@ const mobileInvalidOperation = await worker.fetch(new Request("https://x/api/mob
   method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
   body: JSON.stringify({ branchCode: "BR1", entityType: "Sale", operation: "Delete", payload: { InvoiceNo: "INV-1" } })
 }), env);
+const zeroDeltaAdjustment = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "BR1", entityType: "StockAdjustment", operation: "Create", payload: { Barcode: "1111111111", delta: 0, reason: "test" } })
+}), env);
+ok(zeroDeltaAdjustment.status === 400, "رفض تسوية مخزون بفرق صفر");
 ok((await cashierDeletePush.json()).rejected.length === 1 && (await managerDeletePush.json()).rejected.length === 1 && mobileInvalidOperation.status === 400, "تطبيق نفس قواعد نوع العملية على sync push وmobile operations للمدير والكاشير");
 const br1CashierStatusRes = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}` } }), env);
 const br1CashierStatus = await br1CashierStatusRes.json();

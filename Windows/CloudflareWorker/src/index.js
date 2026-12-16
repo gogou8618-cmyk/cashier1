@@ -1361,7 +1361,10 @@ async function handleMobileOperations(req, url, env, auth) {
     if (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !String(i.Barcode || i.barcode || "").trim() || !(Number(i.Quantity ?? i.quantity) > 0))) return { status: 400, body: { error: "أضف صنفًا وكمية صحيحة للتحويل" } };
     b.payload.ToBranchCode = destination;
   }
-  if (type === "StockAdjustment" && !Number.isFinite(Number(b.payload.delta ?? b.payload.Delta))) return { status: 400, body: { error: "فرق المخزون غير صالح" } };
+  if (type === "StockAdjustment") {
+    const adjDelta = Number(b.payload.delta ?? b.payload.Delta);
+    if (!Number.isFinite(adjDelta) || adjDelta === 0) return { status: 400, body: { error: "فرق المخزون غير صالح" } };
+  }
   if (type === "Shift") {
     const userName = String(b.payload.UserName || b.payload.userName || auth.username).trim();
     const latestShift = await env.DB.prepare("SELECT operation FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 AND COALESCE(json_extract(payload,'$.UserName'),json_extract(payload,'$.userName'),'')=? ORDER BY id DESC LIMIT 1").bind(auth.companyCode, branch, userName).first();

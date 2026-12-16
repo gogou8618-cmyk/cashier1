@@ -31,6 +31,7 @@ interface ParsedShift {
   cardSales: number;
   traderPayments: number;
   shopPurchases: number;
+  generalExpenses: number;
 }
 
 export const SalesView: React.FC<Props> = ({
@@ -122,6 +123,10 @@ export const SalesView: React.FC<Props> = ({
       const cardSales = getNum(sh, 'CardSales', 'cardSales') || existing?.cardSales || 0;
       const traderPayments = getNum(sh, 'TraderPayments', 'traderPayments') || existing?.traderPayments || 0;
       const shopPurchases = getNum(sh, 'ShopPurchases', 'shopPurchases') || existing?.shopPurchases || 0;
+      // "GeneralExpenses" on the Shift entity holds ordinary/general expenses only
+      // (trader payments and shop purchases are tracked separately above), matching
+      // the server's authoritative NetAfterExpenses calculation.
+      const generalExpenses = getNum(sh, 'GeneralExpenses', 'generalExpenses') || existing?.generalExpenses || 0;
 
       map.set(dedupKey, {
         key: dedupKey,
@@ -136,6 +141,7 @@ export const SalesView: React.FC<Props> = ({
         cardSales,
         traderPayments,
         shopPurchases,
+        generalExpenses,
       });
     }
     const q = search.trim().toLowerCase();
@@ -180,11 +186,12 @@ export const SalesView: React.FC<Props> = ({
     return english ? 'Cash' : 'نقدي';
   };
 
-  // Previous shift lookup matching desktop SalesPage.xaml.cs
+  // Matches the server's authoritative NetAfterExpenses (Windows/CloudflareWorker/src/index.js):
+  // cash+card sales minus trader payments, shop purchases AND general/ordinary expenses.
   const shiftComparison = useMemo(() => {
     if (!detailShift) return null;
     const totalSales = detailShift.cashSales + detailShift.cardSales;
-    const totalExpenses = detailShift.traderPayments + detailShift.shopPurchases;
+    const totalExpenses = detailShift.traderPayments + detailShift.shopPurchases + detailShift.generalExpenses;
     const actualCash = totalSales - totalExpenses;
     const prev = parsedShifts
       .filter(
@@ -195,7 +202,7 @@ export const SalesView: React.FC<Props> = ({
       )
       .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0];
     const previousActualCash = prev
-      ? (prev.cashSales + prev.cardSales) - prev.traderPayments - prev.shopPurchases
+      ? (prev.cashSales + prev.cardSales) - prev.traderPayments - prev.shopPurchases - prev.generalExpenses
       : 0;
     const change =
       previousActualCash === 0
@@ -389,7 +396,7 @@ export const SalesView: React.FC<Props> = ({
                 ) : (
                   parsedShifts.map((sh) => {
                     const isOpen = sh.status.toLowerCase() === 'open';
-                    const actualCash = (sh.cashSales + sh.cardSales) - sh.traderPayments - sh.shopPurchases;
+                    const actualCash = (sh.cashSales + sh.cardSales) - sh.traderPayments - sh.shopPurchases - sh.generalExpenses;
                     return (
                       <tr key={sh.key} onClick={() => setDetailShift(sh)} className="cursor-pointer">
                         <td className="py-3 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>{sh.userName}</td>
@@ -579,6 +586,7 @@ export const SalesView: React.FC<Props> = ({
                   { label: tr(english, 'إجمالي المبيعات قبل خصم المصروفات', 'Total Sales Before Expenses'), value: shiftComparison.totalSales, strong: false, icon: 'pay_cash' as DesktopIconName },
                   { label: tr(english, 'دفع فاتورة لتاجر', 'Trader Payments'), value: detailShift.traderPayments, strong: false, icon: 'trader_bill' as DesktopIconName },
                   { label: tr(english, 'شراء منتج للمحل', 'Shop Purchases'), value: detailShift.shopPurchases, strong: false, icon: 'shop_cost' as DesktopIconName },
+                  { label: tr(english, 'مصروفات عامة', 'General Expenses'), value: detailShift.generalExpenses, strong: false, icon: 'expense_log' as DesktopIconName },
                   { label: tr(english, 'إجمالي المصروفات', 'Total Expenses'), value: shiftComparison.totalExpenses, strong: false, icon: 'expense_log' as DesktopIconName },
                   {
                     label: tr(english, 'صافي الشفت بعد خصم المصروفات', 'Net Shift After Expenses'),

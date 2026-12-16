@@ -345,6 +345,11 @@ export const InventoryView: React.FC<Props> = ({
   const saveAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adjBranch) return;
+    const deltaValue = Number(adjDelta) || 0;
+    if (deltaValue === 0) {
+      setError(tr(english, 'فرق الكمية لا يمكن أن يكون صفرًا.', 'Quantity delta cannot be zero.'));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setMessage(null);
@@ -356,7 +361,7 @@ export const InventoryView: React.FC<Props> = ({
         operation: 'Create',
         payload: {
           Barcode: adjBarcode.trim(),
-          delta: Number(adjDelta) || 0,
+          delta: deltaValue,
           reason: adjReason.trim() || 'تسوية جرد',
         },
       });

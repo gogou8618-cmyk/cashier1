@@ -1675,7 +1675,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
 
   const openShiftReport = (r: ShiftRow, idx: number) => {
     const prev = shifts.slice(idx + 1).find((x) => x.userName === r.userName);
-    const prevActualCash = prev ? prev.cashSales + prev.cardSales - prev.traderPayments - prev.shopPurchases : 0;
+    const prevActualCash = prev ? prev.cashSales + prev.cardSales - prev.traderPayments - prev.shopPurchases - prev.generalExpenses : 0;
     setActiveReport({ row: r, prevActualCash });
   };
 
@@ -1734,7 +1734,9 @@ export const DesktopSalesShiftsPanel: React.FC<{
       {activeReport && (() => {
         const r = activeReport.row;
         const totalSalesBeforeExpenses = r.cashSales + r.cardSales;
-        const totalExpenses = r.traderPayments + r.shopPurchases;
+        // Matches the server's authoritative NetAfterExpenses: trader payments + shop
+        // purchases + general/ordinary expenses.
+        const totalExpenses = r.traderPayments + r.shopPurchases + r.generalExpenses;
         const actualCash = totalSalesBeforeExpenses - totalExpenses;
         const prevCash = activeReport.prevActualCash;
         const change = prevCash === 0 ? (actualCash > 0 ? 100 : 0) : ((actualCash - prevCash) / prevCash) * 100;
@@ -1767,6 +1769,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
                   { icon: 'pay_cash', label: tr(english, 'إجمالي المبيعات قبل خصم المصروفات', 'Total sales before expenses'), val: totalSalesBeforeExpenses, strong: false },
                   { icon: 'trader_bill', label: tr(english, 'دفع فاتورة لتاجر', 'Trader payment'), val: r.traderPayments, strong: false },
                   { icon: 'shop_cost', label: tr(english, 'شراء منتج للمحل', 'Shop purchase'), val: r.shopPurchases, strong: false },
+                  { icon: 'expense_log', label: tr(english, 'مصروفات عامة', 'General expenses'), val: r.generalExpenses, strong: false },
                   { icon: 'expense_log', label: tr(english, 'إجمالي المصروفات', 'Total expenses'), val: totalExpenses, strong: false },
                   { icon: 'shift_net', label: tr(english, 'صافي الشفت بعد خصم المصروفات', 'Net shift after expenses'), val: actualCash, strong: true },
                 ].map((m) => (

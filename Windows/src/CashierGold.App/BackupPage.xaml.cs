@@ -168,6 +168,11 @@ public partial class BackupPage : Page
                 File.Move(swap, previous);
             }
             File.Move(tempPath, current, true);
+            // Keep the managed-extras manifest in sync with manual backups too, the same way
+            // AutomaticLocalBackup does after every snapshot — otherwise a manual backup's
+            // "extra files" never get tracked for later stale-file cleanup on restore.
+            try { BackupExtras.RecordManagedFilesFromArchive(current, dataDir); }
+            catch (Exception manifestError) { LogActivity("تحديث سجل ملفات النسخة اليدوية", "تحذير", manifestError.Message); }
             LogActivity("إنشاء نسخة محلية", "نجاح", "تم إنشاء النسخة والتحقق من سلامتها");
             RefreshStatus(); LoadActivity();
             LanguageManager.Box(LanguageManager.T("تم إنشاء النسخة الاحتياطية والتحقق منها بنجاح."), "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Information);

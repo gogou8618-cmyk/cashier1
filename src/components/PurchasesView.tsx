@@ -29,6 +29,7 @@ interface DraftRow {
   name: string;
   quantity: number;
   isWeighed: boolean;
+  unitPrice: number;
 }
 
 function makePurchaseInvoiceNo(): string {
@@ -198,7 +199,9 @@ export const PurchasesView: React.FC<Props> = ({
       if (idx >= 0) {
         return prev.map((r, i) => (i === idx ? { ...r, quantity: r.quantity + qNum } : r));
       }
-      return [...prev, { barcode: prod.barcode, name: prod.name, quantity: qNum, isWeighed: prod.isWeighed }];
+      // Default the unit cost to the product's known purchase price; the user can
+      // still edit it per row before saving the invoice.
+      return [...prev, { barcode: prod.barcode, name: prod.name, quantity: qNum, isWeighed: prod.isWeighed, unitPrice: Number(prod.purchasePrice) || 0 }];
     });
     setBarcodeInput('');
     setQtyInput('');
@@ -228,6 +231,7 @@ export const PurchasesView: React.FC<Props> = ({
       const nowIso = new Date().toISOString();
       const whName = branchNameMap.get(formBranch.toUpperCase()) || formBranch;
       const staff = session.displayName || session.username;
+      const invoiceTotal = draftRows.reduce((sum, r) => sum + r.quantity * (Number(r.unitPrice) || 0), 0);
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),
         branchCode: formBranch,
@@ -236,7 +240,7 @@ export const PurchasesView: React.FC<Props> = ({
         payload: {
           Purchase: {
             InvoiceNo: invNo,
-            Total: 0,
+            Total: invoiceTotal,
             CreatedAt: nowIso,
           },
           BranchCode: formBranch,
@@ -247,8 +251,8 @@ export const PurchasesView: React.FC<Props> = ({
             Barcode: r.barcode,
             Name: r.name,
             Quantity: r.quantity,
-            UnitPrice: 0,
-            Total: 0,
+            UnitPrice: Number(r.unitPrice) || 0,
+            Total: r.quantity * (Number(r.unitPrice) || 0),
           })),
         },
       });
@@ -497,6 +501,7 @@ export const PurchasesView: React.FC<Props> = ({
                     <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الباركود', 'Barcode')}</th>
                     <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المنتج', 'Product')}</th>
                     <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكمية', 'Quantity')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'سعر الوحدة', 'Unit cost')}</th>
                     <th className="py-2.5 px-3 text-center font-bold">{tr(english, 'حذف', 'Remove')}</th>
                   </tr>
                 </thead>
@@ -506,6 +511,19 @@ export const PurchasesView: React.FC<Props> = ({
                       <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--cyan)' }}>{row.barcode}</td>
                       <td className="py-2.5 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>{row.name}</td>
                       <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>{formatQty(row.quantity, row.isWeighed)}</td>
+                      <td className="py-2.5 px-3">
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={row.unitPrice}
+                          onChange={(e) => {
+                            const next = Number(e.target.value);
+                            setDraftRows((prev) => prev.map((x) => (x.barcode === row.barcode ? { ...x, unitPrice: Number.isFinite(next) ? next : 0 } : x)));
+                          }}
+                          className="w-24 rounded-lg px-2 py-1 text-xs outline-none glass-input tabular-nums"
+                        />
+                      </td>
                       <td className="py-2.5 px-3 text-center">
                         <button
                           type="button"

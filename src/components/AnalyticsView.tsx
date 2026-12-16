@@ -555,7 +555,10 @@ export const AnalyticsView: React.FC<Props> = ({
                   const card = getNum(sh, 'CardSales', 'cardSales');
                   const trader = getNum(sh, 'TraderPayments', 'traderPayments');
                   const shop = getNum(sh, 'ShopPurchases', 'shopPurchases');
-                  const actualCash = Math.max(0, (cash + card) - trader - shop);
+                  // Matches the server's authoritative NetAfterExpenses: also deduct
+                  // general/ordinary expenses, not just trader payments and shop purchases.
+                  const general = getNum(sh, 'GeneralExpenses', 'generalExpenses');
+                  const actualCash = Math.max(0, (cash + card) - trader - shop - general);
                   return (
                     <tr key={ev.eventId}>
                       <td className="py-2.5 px-3 font-semibold">{getStr(p, 'UserName', 'userName') || '—'}</td>

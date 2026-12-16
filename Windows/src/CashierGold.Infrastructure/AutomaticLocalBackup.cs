@@ -108,6 +108,18 @@ internal static class AutomaticLocalBackup
                 File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\tإنشاء نسخة محلية تلقائية\tفشل\t{user}\t{details}{Environment.NewLine}", Encoding.UTF8);
             }
             catch { /* backup diagnostics must never block sales */ }
+            // A failed post-write snapshot attempt had already consumed the pending-write flag
+            // (SchedulePendingSnapshot's Task.Run resets it to 0 before calling TryCreateAfterWrite),
+            // so without this it would never be retried until the NEXT database write happened to
+            // request one. Re-arm it here so the existing coalescing timer retries automatically.
+            // Also stamp _lastSnapshotUtc on failure (not just on success) so the retry is still
+            // throttled by the normal MinInterval backoff instead of looping tightly on a
+            // persistent failure (e.g. disk full / permission denied).
+            if (!force)
+            {
+                _lastSnapshotUtc = DateTime.UtcNow;
+                Interlocked.Exchange(ref _pendingWrite, 1);
+            }
             return false;
         }
     }
