@@ -83,6 +83,18 @@ ok(JSON.parse(r.j.events.at(-1).event.payload).SalePrice === 50, "فرع 2 يس�
 // الفرع الذي حاول تغيير السعر يستلم السعر المعتمد (يرجع عنده)
 r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1", b1);
 ok(r.j.events.some(e => e.branchCode === "CENTRAL" && JSON.parse(e.event.payload).SalePrice === 100), "الفرع يستلم تصحيح السعر للمعتمد بعد محاولته");
+// تعارض اعتماد سعر: طلبان معلّقان لنفس الباركود، اعتماد الأول يغيّر السعر الفعلي
+// فيجب رفض اعتماد الثاني (أصبح قديمًا) بدل الكتابة فوق السعر المعتمد حديثًا بصمت.
+await env.DB.prepare("INSERT INTO product_prices_by_company(company_code,barcode,price,updated_at,decided_by) VALUES('MAIN','777',200,?,'seed')").bind(new Date().toISOString()).run();
+const pcA = await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,created_at) VALUES('MAIN','777','طوق',200,150,'BR1','pending',?)").bind(new Date().toISOString()).run();
+const pcB = await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,created_at) VALUES('MAIN','777','طوق',200,175,'BR1','pending',?)").bind(new Date().toISOString()).run();
+const approveA = await call("POST", `/api/admin/prices/${pcA.meta.last_row_id}/approve`, "owner-secret");
+ok(approveA.j.ok === true, "اعتماد أول طلب سعر معلّق لنفس الباركود");
+const approveB = await call("POST", `/api/admin/prices/${pcB.meta.last_row_id}/approve`, "owner-secret");
+ok(approveB.s === 409, "رفض اعتماد طلب سعر معلّق أصبح قديمًا (تعارض) بدل الكتابة فوق السعر المعتمد حديثًا");
+const price777After = await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code='MAIN' AND barcode='777'").first();
+ok(price777After.price === 150, "السعر المعتمد الأول هو الفعلي ولم يُكتب الطلب القديم فوقه");
+
 // منتج جديد من فرع = معلّق ولا يوزع
 await call("POST", "/api/sync/push", b1, [env2("E3", "BR1", "Product", "Upsert", { Barcode: "222", Name: "سلسلة", SalePrice: 30 })]);
 r = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR2", k1);
@@ -316,6 +328,19 @@ const mgrStatus = await mgrStatusResponse.json();
 ok(mgrStatusResponse.status === 200 && mgrStatus.branches.length === 1 && mgrStatus.branches[0].code === "BR1" && !Object.hasOwn(mgrStatus, "usage") && !Object.hasOwn(mgrStatus, "limits"), "قصر حالة المدير وإحصاءاته على فرعه دون كشف استخدام الشركة بالكامل");
 ok(mgrWhoami.role === "manager" && mgrWhoami.userRole === "manager" && mgrWhoami.branchCode === "BR1", "/api/whoami يعيد الدور الفعلي والفرع المعيّن");
 
+// Logout must actually revoke the still-live access token, not just the refresh token.
+// Uses a dedicated throwaway account so it doesn't invalidate other tests' sessions
+// for shared accounts like desktopmgr (invalidation is account-wide by design: logging
+// out should end every live access token for that account, not just the one on this
+// device/session).
+await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "logout-test-user", passwordHash: hash100k, role: "Manager", displayName: "Logout Test", branchCode: "BR1", active: true });
+const logoutSessionLogin = await call("POST", "/api/auth/login", "", { username: "logout-test-user", password });
+const logoutWhoamiBefore = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${logoutSessionLogin.j.accessToken}` } }), env);
+ok(logoutWhoamiBefore.status === 200, "جلسة جديدة صالحة قبل تسجيل الخروج");
+await call("POST", "/api/auth/logout", "", { refreshToken: logoutSessionLogin.j.refreshToken });
+const logoutWhoamiAfter = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${logoutSessionLogin.j.accessToken}` } }), env);
+ok(logoutWhoamiAfter.status === 401, "تسجيل الخروج يُبطل رمز الدخول الحالي فورًا وليس بعد انتهاء صلاحيته فقط");
+
 // Manager/Cashier cannot directly overwrite unified company price in push, and cannot access/push another branch
 const mgrPriceHack = await worker.fetch(new Request("https://x/api/sync/push", {
   method: "POST",
@@ -436,6 +461,19 @@ const zeroDeltaAdjustment = await worker.fetch(new Request("https://x/api/mobile
   body: JSON.stringify({ branchCode: "BR1", entityType: "StockAdjustment", operation: "Create", payload: { Barcode: "1111111111", delta: 0, reason: "test" } })
 }), env);
 ok(zeroDeltaAdjustment.status === 400, "رفض تسوية مخزون بفرق صفر");
+
+// تسوية مخزون صحيحة من الموبايل بنفس الفرع يجب أن تصل لجهاز ويندوز في نفس الفرع عبر /api/sync/pull
+// (قبل هذا الإصلاح كانت هذه الأنواع تُستبعد صراحة من استعلام pull لنفس الفرع).
+const validAdjustment = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "BR1", entityType: "StockAdjustment", operation: "Create", payload: { Barcode: "999999999", delta: 3, reason: "جرد" } })
+}), env);
+ok(validAdjustment.status === 201, "قبول تسوية مخزون صحيحة من الموبايل");
+const windowsPullAfterAdjustment = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1&deviceId=windows-desktop-1", b1);
+ok(
+  windowsPullAfterAdjustment.j.events.some(e => e.event.entityType === "StockAdjustment" && JSON.parse(e.event.payload).Barcode === "999999999"),
+  "جهاز الويندوز بنفس الفرع يستلم تسوية المخزون التي أنشأها الموبايل"
+);
 ok((await cashierDeletePush.json()).rejected.length === 1 && (await managerDeletePush.json()).rejected.length === 1 && mobileInvalidOperation.status === 400, "تطبيق نفس قواعد نوع العملية على sync push وmobile operations للمدير والكاشير");
 const br1CashierStatusRes = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}` } }), env);
 const br1CashierStatus = await br1CashierStatusRes.json();

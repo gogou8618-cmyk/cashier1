@@ -46,6 +46,13 @@ async function ensureWorkerSchema(env) {
   } catch (err) {
     if (!/duplicate column/i.test(String(err?.message || err))) throw err;
   }
+  try {
+    // Backs logout-time access-token revocation: any access token whose `iat` predates
+    // this timestamp is rejected even though its JWT signature/expiry are still valid.
+    await env.DB.prepare("ALTER TABLE owner_users ADD COLUMN token_invalidated_at_ms INTEGER NOT NULL DEFAULT 0").run();
+  } catch (err) {
+    if (!/duplicate column/i.test(String(err?.message || err))) throw err;
+  }
   initializedDbs.add(env.DB);
 }
 
@@ -206,16 +213,16 @@ async function lookupUserForCompany(env, username, companyCode) {
   const cleanUser = String(username || "").trim();
   if (!cleanUser) return null;
   if (cleanUser.toLowerCase() === "gold") {
-    let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
+    let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active,token_invalidated_at_ms FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
     if (!row) {
       // Never resolve a tenant's ordinary "gold" user as the global system administrator.
       // The legacy system account lives in MAIN; newer deployments may use the dedicated SYSTEM row above.
-      row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN' ORDER BY CASE WHEN lower(role)='admin' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").first();
+      row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active,token_invalidated_at_ms FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN' ORDER BY CASE WHEN lower(role)='admin' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").first();
     }
     if (row) return { ...row, role: "Admin" };
     return null;
   }
-  return await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(cleanUser, companyCode).first();
+  return await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active,token_invalidated_at_ms FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(cleanUser, companyCode).first();
 }
 
 function getClientIp(req) {
@@ -324,7 +331,18 @@ async function handleAuthRefresh(req, env) {
 async function handleAuthLogout(req, env) {
   const b = await req.json().catch(() => ({}));
   const refreshToken = String(b.refreshToken || "");
-  if (refreshToken) await env.DB.prepare("UPDATE refresh_tokens SET revoked=1 WHERE token_hash=?").bind(await sha256(refreshToken)).run();
+  if (refreshToken) {
+    const hash = await sha256(refreshToken);
+    const tokenRow = await env.DB.prepare("SELECT username,company_code FROM refresh_tokens WHERE token_hash=?").bind(hash).first();
+    await env.DB.prepare("UPDATE refresh_tokens SET revoked=1 WHERE token_hash=?").bind(hash).run();
+    // Also invalidate any still-live access token for this user/company, so logout
+    // actually ends the session instead of leaving a stateless JWT valid for up to
+    // its remaining ~30-minute lifetime.
+    if (tokenRow?.username) {
+      await env.DB.prepare("UPDATE owner_users SET token_invalidated_at_ms=? WHERE lower(username)=lower(?) AND company_code=?")
+        .bind(Date.now(), tokenRow.username, tokenRow.company_code || "MAIN").run();
+    }
+  }
   return { status: 200, body: { ok: true } };
 }
 
@@ -348,6 +366,11 @@ async function authenticate(req, env) {
     const role = normalizeUserRole(user?.role);
     if (!user || !user.active || !ALLOWED_USER_ROLES.has(role))
       return { error: "الحساب غير نشط أو لم تعد لديه الصلاحية", status: 401 };
+    // Reject access tokens issued before the user's most recent logout: a stateless
+    // 30-minute JWT would otherwise stay valid after logout for its remaining lifetime.
+    const invalidatedAtMs = Number(user.token_invalidated_at_ms) || 0;
+    if (invalidatedAtMs > 0 && Number(payload.iat) * 1000 < invalidatedAtMs)
+      return { error: "جلسة الدخول غير صالحة أو منتهية", status: 401 };
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { error: "الشركة غير نشطة", status: 401 };
     const assignedBranch = user.branch_code ? String(user.branch_code).trim().toUpperCase() : null;
@@ -768,8 +791,14 @@ async function handlePull(url, env, auth) {
     "(UPPER(branch_code)<>UPPER(?) AND (entity_type IN ('Product','Branch') OR (entity_type='Transfer' AND UPPER(COALESCE(json_extract(payload,'$.ToBranchCode'),''))=UPPER(?))))" +
     " OR " +
     "(entity_type='StockDelta' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
+    " OR " +
+    // A StockAdjustment created by a mobile device at this same branch (e.g. inventory
+    // count correction) must also reach this branch's Windows installation, the same way
+    // a StockDelta already does. Without this, mobile-originated stock adjustments were
+    // silently invisible to Windows.
+    "(entity_type='StockAdjustment' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
     ") ORDER BY id LIMIT 200"
-  ).bind(auth.companyCode, after, branch, branch, branch, deviceId).all();
+  ).bind(auth.companyCode, after, branch, branch, branch, deviceId, branch, deviceId).all();
   const events = (rs.results || []).map(r => ({ serverId: r.id, branchCode: r.branch_code, event: { eventId: r.event_id, companyCode: r.company, deviceId: r.device_id, branchCode: r.branch_code, entityType: r.entity_type, operation: r.operation, payload: r.payload, createdAt: r.created_at } }));
   await log(env, branch, "pull", null, events.length, "ok", null, auth.companyCode);
   if (branch) await env.DB.prepare("UPDATE branches SET last_sync_ok=?,last_seen=? WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(now(), now(), branch, auth.companyCode).run();
@@ -1967,6 +1996,15 @@ async function handleAdmin(req, url, env, auth) {
       if (ch.old_price == null && ch.event_row) await env.DB.prepare("UPDATE events SET held=2 WHERE id=? AND company=?").bind(ch.event_row, auth.companyCode).run();
       await log(env, ch.branch_code, "admin", "Price", 1, "ok", `رفض سعر ${ch.barcode}`, auth.companyCode);
       return { status: 200, body: { ok: true } };
+    }
+    // Optimistic-concurrency check: this pending request was queued against a specific
+    // base price (ch.old_price, null meaning "no price existed yet"). If the authoritative
+    // price has since moved — another approval, or a direct owner/master-key push — reject
+    // this stale approval instead of silently overwriting whatever changed it in between.
+    const priceAtApprovalTime = await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code=? AND barcode=?").bind(auth.companyCode, ch.barcode).first();
+    const basePriceStillCurrent = ch.old_price == null ? !priceAtApprovalTime : (priceAtApprovalTime && Number(priceAtApprovalTime.price) === Number(ch.old_price));
+    if (!basePriceStillCurrent) {
+      return { status: 409, body: { error: "السعر الحالي تغيّر منذ إنشاء هذا الطلب (تم اعتماد سعر آخر له في هذه الأثناء). الرجاء مراجعة السعر الحالي قبل اتخاذ قرار جديد.", currentPrice: priceAtApprovalTime?.price ?? null } };
     }
     await env.DB.prepare("INSERT INTO product_prices_by_company(company_code,barcode,price,updated_at,decided_by) VALUES(?,?,?,?,?) ON CONFLICT(company_code,barcode) DO UPDATE SET price=?,updated_at=?,decided_by=?").bind(auth.companyCode, ch.barcode, ch.new_price, now(), auth.username || "owner", ch.new_price, now(), auth.username || "owner").run();
     await env.DB.prepare("UPDATE price_changes SET status='approved',decided_at=?,decided_by=? WHERE id=? AND company_code=? AND status='pending'").bind(now(), auth.username || "owner", id, auth.companyCode).run();

@@ -167,10 +167,11 @@ public sealed class SyncService
                 {
                     // لا نحفظ مؤشر التقدم قبل تطبيق الحدث بنجاح. عند وصول نوع غير مدعوم
                     // نتوقف عنده ونحتفظ بالمؤشر القديم حتى لا نتجاوز حدثًا لم يُطبّق.
-                    // أحداث فرعنا نفسه تُطبَّق فقط لو كانت "StockDelta" (مشاركة رصيد مخزن بين أكثر من كاشير بنفس الفرع)؛
+                    // أحداث فرعنا نفسه تُطبَّق فقط لو كانت "StockDelta" (مشاركة رصيد مخزن بين أكثر من كاشير بنفس الفرع)
+                    // أو "StockAdjustment" (تسوية مخزون من الموبايل بنفس الفرع، تصل الآن للويندوز بنفس الفرع)؛
                     // أي نوع آخر بنفس الفرع (Sale/Return/...) يُتجاهل عمدًا لمنع ازدواج الفواتير/الشفتات محليًا.
                     var sameBranch = evt.BranchCode.Equals(branchCodeForSync, StringComparison.OrdinalIgnoreCase);
-                    if (!sameBranch || evt.Event.EntityType == "StockDelta")
+                    if (!sameBranch || evt.Event.EntityType == "StockDelta" || evt.Event.EntityType == "StockAdjustment")
                     {
                         var applied = await ApplyRemoteAsync(db, evt.Event);
                         if (!applied)
@@ -258,6 +259,39 @@ public sealed class SyncService
             new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "RemoteStockDelta", reference, 1);
             await db.SaveChangesAsync();
             SyncLog.Add(settingsNow.BranchCode, "info", "StockDelta", 1, "ok", $"تحديث رصيد مشترك: {prod.Name} {(qty >= 0 ? "+" : "")}{qty:0.###}");
+            return true;
+        }
+
+        if (evt.EntityType == "StockAdjustment" && evt.Operation == "Create")
+        {
+            // Stock adjustments created from a mobile device (inventory count corrections)
+            // at this same branch. Payload shape matches what RestoreSyncService already
+            // emits when replaying local adjustments: { Barcode, Delta, Reason, ... }.
+            System.Text.Json.Nodes.JsonObject? d;
+            try { d = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject; }
+            catch (JsonException) { return false; }
+            if (d == null) return false;
+            string S(string k) => d[k]?.ToString() ?? "";
+            var reference = "SADJ:" + evt.EventId;
+            if (db.StockMovements.Any(m => m.Reference == reference)) return true; // طُبِّق سابقًا
+            var barcode = S("Barcode"); if (string.IsNullOrWhiteSpace(barcode)) barcode = S("barcode");
+            if (string.IsNullOrWhiteSpace(barcode)) return false;
+            var deltaRaw = S("Delta"); if (string.IsNullOrWhiteSpace(deltaRaw)) deltaRaw = S("delta");
+            if (!decimal.TryParse(deltaRaw, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty) || qty == 0) return false;
+            var settingsNow = AppSettingsStore.Load();
+            var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
+            if (bid == null) return false;
+            var target = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).OrderBy(w => w.Id).FirstOrDefault();
+            if (target == null) return false;
+            var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+            if (prod == null) return true; // منتج غير معروف محليًا بعد — سيُعاد المحاولة لاحقًا عند مزامنة المنتجات، لا نفشل المزامنة كلها
+            var reason = S("Reason"); if (string.IsNullOrWhiteSpace(reason)) reason = S("reason");
+            // FromLabel/ToLabel render as a "from → to" route in StockPage, which doesn't fit a
+            // plain reason string — keep them null here (same as RemoteStockDelta) and surface
+            // the reason only in the sync log instead.
+            new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "RemoteStockAdjustment", reference, 1);
+            await db.SaveChangesAsync();
+            SyncLog.Add(settingsNow.BranchCode, "info", "StockAdjustment", 1, "ok", $"تسوية مخزون من الموبايل: {prod.Name} {(qty >= 0 ? "+" : "")}{qty:0.###}" + (string.IsNullOrWhiteSpace(reason) ? "" : $" ({reason})"));
             return true;
         }
 
