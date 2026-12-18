@@ -14,6 +14,7 @@ const initializedDbs = new WeakSet();
 // field) before it is accepted and synced everywhere as real stock/sales data — not as a
 // real-world ceiling on legitimate business volume.
 const MAX_REASONABLE_QUANTITY = 1_000_000;
+const roundMoney = n => Math.round((n + Number.EPSILON) * 100) / 100;
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 const now = () => new Date().toISOString();
@@ -1206,7 +1207,6 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
       else otherExpenses += amount;
     }
   }
-  const roundMoney = n => Math.round((n + Number.EPSILON) * 100) / 100;
   return {
     cashSales: roundMoney(cashSales),
     cardSales: roundMoney(cardSales),
@@ -1406,6 +1406,35 @@ async function handleMobileOperations(req, url, env, auth) {
     const items = Array.isArray(b.payload.Items) ? b.payload.Items : (Array.isArray(b.payload.items) ? b.payload.items : []);
     if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0) || Number(i.Quantity ?? i.quantity) > MAX_REASONABLE_QUANTITY)) {
       return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة البيع" } };
+    }
+    // Cashiers/managers must have an open shift before a sale is recorded — a sale with no
+    // open shift was previously accepted outright, which meant it couldn't be attributed to
+    // any shift's cash total at all. Owners/admins are exempt, matching the existing
+    // exemption for Expense/ShopPurchase/TraderPayment (they aren't shift-scoped staff).
+    if (isStaffScoped) {
+      const openShift = await getOpenShiftForUser(env, auth, branch);
+      if (!openShift) return { status: 409, body: { error: "ابدأ شفتك أولاً قبل تسجيل عملية بيع" } };
+    }
+    // Never trust the device's own invoice Total as-is: recompute it from the items (and
+    // the invoice's own stated discount/tax) and reject a mismatch. A wrong total sent by a
+    // buggy or tampered client used to be stored verbatim.
+    const sale = b.payload.Sale ?? b.payload.sale;
+    if (sale && typeof sale === "object") {
+      const computedSubtotal = items.reduce((sum, i) => {
+        const qty = Number(i.Quantity ?? i.quantity) || 0;
+        const unitPrice = Number(i.UnitPrice ?? i.unitPrice ?? i.Price ?? i.price);
+        const lineTotal = Number.isFinite(unitPrice) ? qty * unitPrice : (Number(i.Total ?? i.total) || 0);
+        return sum + lineTotal;
+      }, 0);
+      const discount = Number(sale.Discount ?? sale.discount ?? 0) || 0;
+      const tax = Number(sale.Tax ?? sale.tax ?? 0) || 0;
+      const declaredTotal = Number(sale.Total ?? sale.total ?? b.payload.Total ?? 0) || 0;
+      const expectedTotal = roundMoney(computedSubtotal - discount + tax);
+      // Small tolerance for legitimate floating-point/rounding drift across client
+      // implementations, not a loophole wide enough to hide a real discrepancy.
+      if (Math.abs(expectedTotal - roundMoney(declaredTotal)) > 0.5) {
+        return { status: 400, body: { error: `إجمالي الفاتورة (${declaredTotal}) لا يطابق مجموع الأصناف بعد الخصم والضريبة (المتوقع ${expectedTotal})` } };
+      }
     }
   }
   if (type === "Expense") {

@@ -482,6 +482,32 @@ const hugeSaleQuantity = await worker.fetch(new Request("https://x/api/mobile/op
 }), env);
 ok(hugeSaleQuantity.status === 400, "رفض فاتورة بيع بكمية غير معقولة الحجم (999 مليون)");
 
+// A sale with no open shift for the cashier must be rejected server-side, not just left to
+// the client's own UI guard (which only stops honest, up-to-date clients).
+const saleNoOpenShift = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "NO-SHIFT-SALE-1", Total: 10, PaymentMethod: "Cash" }, Items: [{ Barcode: "SKU-BR1", Quantity: 1, UnitPrice: 10, Total: 10 }] } })
+}), env);
+ok(saleNoOpenShift.status === 409, "رفض فاتورة بيع بدون شفت مفتوح للكاشير");
+// The invoice's declared Total must match its own items (after discount/tax) — a wrong
+// total sent by the device must not be stored verbatim. Open and close a throwaway shift
+// around this one check so later tests still find this cashier with no shift open.
+const wrongTotalShiftOpen = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sh-c-wrongtotal-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open" } } })
+}), env);
+ok(wrongTotalShiftOpen.status === 201, "فتح شفت مؤقت لاختبار تحقق إجمالي الفاتورة");
+const saleWrongTotal = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sale-wrong-total-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "WRONG-TOTAL-1", Total: 1, PaymentMethod: "Cash" }, Items: [{ Barcode: "SKU-BR1", Quantity: 10, UnitPrice: 50, Total: 500 }] } })
+}), env);
+ok(saleWrongTotal.status === 400, "رفض فاتورة بيع إجماليها المُعلن لا يطابق مجموع أصنافها");
+const wrongTotalShiftClose = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sh-c-wrongtotal-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed" } } })
+}), env);
+ok(wrongTotalShiftClose.status === 201, "إغلاق الشفت المؤقت بعد اختبار تحقق إجمالي الفاتورة");
+
 // تسوية مخزون صحيحة من الموبايل بنفس الفرع يجب أن تصل لجهاز ويندوز في نفس الفرع عبر /api/sync/pull
 // (قبل هذا الإصلاح كانت هذه الأنواع تُستبعد صراحة من استعلام pull لنفس الفرع).
 const validAdjustment = await worker.fetch(new Request("https://x/api/mobile/operations", {

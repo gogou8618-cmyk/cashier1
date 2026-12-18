@@ -19,9 +19,24 @@ const inFlightRefreshes = new Map<string, Promise<SessionData | null>>();
 
 const STORAGE_KEY = 'cashier_gold_session_v1';
 
+// The session (including the access/refresh tokens) is kept in sessionStorage, not
+// localStorage: localStorage has no expiry at all and is readable by any script that ever
+// runs on this origin for as long as the device exists, while sessionStorage is cleared
+// once this tab/app instance ends. A legacy session saved by an older build (localStorage)
+// is migrated into sessionStorage once, then removed from localStorage, so nobody already
+// logged in gets silently signed out by this change; every session saved from here on only
+// ever goes into sessionStorage.
 export function loadSession(): SessionData | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    let raw = sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const legacy = localStorage.getItem(STORAGE_KEY);
+      if (legacy) {
+        sessionStorage.setItem(STORAGE_KEY, legacy);
+        localStorage.removeItem(STORAGE_KEY);
+        raw = legacy;
+      }
+    }
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SessionData;
     if (!parsed.accessToken || !parsed.refreshToken) return null;
@@ -32,10 +47,11 @@ export function loadSession(): SessionData | null {
 }
 
 export function saveSession(session: SessionData | null): void {
+  localStorage.removeItem(STORAGE_KEY);
   if (!session) {
-    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(STORAGE_KEY);
   } else {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session));
   }
 }
 

@@ -80,6 +80,7 @@ export const DesktopPosPanel: React.FC<{
   const [branches, setBranches] = useState<BranchStatus[]>([]);
   const [branchCode, setBranchCode] = useState(selectedBranch || '');
   const prevBranchRef = useRef<string>(selectedBranch || '');
+  const pendingSaleAttemptRef = useRef<{ cartSignature: string; requestId: string; invoiceNo: string } | null>(null);
   const [products, setProducts] = useState<PosProduct[]>([]);
   const [recentHistory, setRecentHistory] = useState<SaleHistoryRow[]>([]);
   const [shiftActive, setShiftActive] = useState(false);
@@ -570,7 +571,19 @@ export const DesktopPosPanel: React.FC<{
 
       setSubmitting(true);
       try {
-        const invoiceNo = `INV-${Date.now().toString().slice(-5)}`;
+        // If the exact same cart was already attempted and failed/timed out (eg. the
+        // request actually reached the server and recorded the sale, but the response
+        // never made it back — a dropped connection, not a rejection), reuse the SAME
+        // requestId and invoice number instead of minting new ones. The server already
+        // deduplicates by requestId, so retrying with the same id safely returns the
+        // original result instead of creating a second invoice and deducting stock
+        // twice. A genuinely different cart (or a different order tab) naturally gets a
+        // fresh id, since the signature below won't match.
+        const cartSignature = JSON.stringify([activeOrder.id, cart.map((c) => [c.barcode, c.qty, c.unitPrice])]);
+        if (!pendingSaleAttemptRef.current || pendingSaleAttemptRef.current.cartSignature !== cartSignature) {
+          pendingSaleAttemptRef.current = { cartSignature, requestId: crypto.randomUUID(), invoiceNo: `INV-${Date.now().toString().slice(-5)}` };
+        }
+        const { requestId, invoiceNo } = pendingSaleAttemptRef.current;
         const nowIso = new Date().toISOString();
         const itemsSnapshot = cart.map((c) => ({
           barcode: c.barcode,
@@ -582,7 +595,7 @@ export const DesktopPosPanel: React.FC<{
         const paidSnap = hasPaidText ? paidNum : undefined;
 
         await client.createMobileOperation({
-          requestId: crypto.randomUUID(),
+          requestId,
           branchCode,
           entityType: 'Sale',
           operation: 'Create',
@@ -620,6 +633,10 @@ export const DesktopPosPanel: React.FC<{
           cashier: session.displayName || session.username,
           items: itemsSnapshot,
         };
+
+        // The sale was confirmed saved; clear the pending-attempt marker so the next sale
+        // (a genuinely new one) gets its own fresh requestId/invoice number.
+        pendingSaleAttemptRef.current = null;
 
         if (orders.length > 1) {
           const remaining = orders.filter((o) => o.id !== activeOrder.id);
