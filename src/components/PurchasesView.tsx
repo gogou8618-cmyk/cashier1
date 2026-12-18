@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Eye, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { formatDateTime12, formatQty, getNum, getStr, latestPurchaseEvents, parsePurchaseEvent, type ParsedPurchase } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
@@ -113,7 +113,7 @@ export const PurchasesView: React.FC<Props> = ({
       setEvents([...res.events, ...(editRes?.events ?? [])].sort((a, b) => (b.id || 0) - (a.id || 0)));
       setProductEvents(prodRes.events);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل المشتريات', 'Failed to load purchases'));
+      setError(trErrMessage(english, err, 'تعذّر تحميل المشتريات', 'Failed to load purchases'));
     } finally {
       setLoading(false);
     }
@@ -260,7 +260,7 @@ export const PurchasesView: React.FC<Props> = ({
       setDraftRows([]);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ الفاتورة', 'Failed to save purchase'));
+      setError(trErrMessage(english, err, 'تعذّر حفظ الفاتورة', 'Failed to save purchase'));
     } finally {
       setSubmitting(false);
     }
@@ -299,7 +299,7 @@ export const PurchasesView: React.FC<Props> = ({
       setDetailPurchase(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ التعديلات', 'Failed to update quantities'));
+      setError(trErrMessage(english, err, 'تعذّر حفظ التعديلات', 'Failed to update quantities'));
     } finally {
       setSubmitting(false);
     }
@@ -358,7 +358,7 @@ export const PurchasesView: React.FC<Props> = ({
       setNpWeighed(false);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ المنتج.', 'Failed to save product.'));
+      setError(trErrMessage(english, err, 'تعذّر حفظ المنتج.', 'Failed to save product.'));
     } finally {
       setSubmitting(false);
     }

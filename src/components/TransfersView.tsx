@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, Eye, Plus, RefreshCw, X } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { extractItems, formatDateTime12, formatQty, getNum, getStr, type InvoiceItemLine } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
@@ -93,7 +93,7 @@ export const TransfersView: React.FC<Props> = ({
       setEvents(res.events);
       setProductEvents(prodRes.events);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل التحويلات', 'Failed to load transfers'));
+      setError(trErrMessage(english, err, 'تعذّر تحميل التحويلات', 'Failed to load transfers'));
     } finally {
       setLoading(false);
     }
@@ -230,7 +230,7 @@ export const TransfersView: React.FC<Props> = ({
       setQty('1');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تنفيذ التحويل', 'Transfer failed'));
+      setError(trErrMessage(english, err, 'تعذّر تنفيذ التحويل', 'Transfer failed'));
     } finally {
       setSubmitting(false);
     }

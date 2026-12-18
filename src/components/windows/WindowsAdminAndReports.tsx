@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '../../api';
-import { tr } from '../../i18n';
+import { tr, trErrMessage } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData, StatusResponse, SyncLogEntry, UserSummary } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../../utils/mobileOps';
@@ -649,7 +649,7 @@ export const DesktopBranchesPanel: React.FC<{
       }
     } catch (err) {
       setConnState('fail');
-      setConnMessage(err instanceof Error ? err.message : tr(english, 'تعذر الاتصال', 'Connection failed'));
+      setConnMessage(trErrMessage(english, err, 'تعذر الاتصال', 'Connection failed'));
     } finally {
       setBusy(false);
     }
@@ -683,7 +683,7 @@ export const DesktopBranchesPanel: React.FC<{
       await client.decidePrice(id, verb);
       await refreshAll();
     } catch (err) {
-      setBranchNote(err instanceof Error ? err.message : tr(english, 'تعذر تنفيذ القرار', 'Failed to decide price'));
+      setBranchNote(trErrMessage(english, err, 'تعذر تنفيذ القرار', 'Failed to decide price'));
     }
   };
 
@@ -1154,7 +1154,7 @@ export const DesktopBranchesPanel: React.FC<{
                     setKeyDialog({ code: res.code, name: res.name, key: res.key, pairing, note: tr(english, 'تم تسجيل الفرع على الخادم. انسخ كود الربط وضعه في جهاز الفرع:', 'Branch registered! Copy the pairing code:') });
                     await refreshAll();
                   } catch (err) {
-                    setAddModal({ ...addModal, error: err instanceof Error ? err.message : tr(english, 'فشل إنشاء الفرع', 'Failed to create branch') });
+                    setAddModal({ ...addModal, error: trErrMessage(english, err, 'فشل إنشاء الفرع', 'Failed to create branch') });
                   }
                 }}
                 className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
@@ -1196,7 +1196,7 @@ export const DesktopBranchesPanel: React.FC<{
                     setEditModal({ ...editModal, msg: tr(english, 'تم الحفظ على الخادم.', 'Saved on server.') });
                     await refreshAll();
                   } catch (err) {
-                    setEditModal({ ...editModal, msg: err instanceof Error ? err.message : tr(english, 'تعذر الحفظ', 'Failed') });
+                    setEditModal({ ...editModal, msg: trErrMessage(english, err, 'تعذر الحفظ', 'Failed') });
                   }
                 }}
                 className="px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
@@ -1212,7 +1212,7 @@ export const DesktopBranchesPanel: React.FC<{
                     setEditModal(null);
                     setKeyDialog({ code: editModal.code, name: editModal.name, key: res.key, pairing, note: tr(english, 'تم توليد مفتاح جديد. انسخ كود الربط وضعه في جهاز الفرع:', 'New key generated! Copy pairing code:') });
                   } catch (err) {
-                    setEditModal({ ...editModal, msg: err instanceof Error ? err.message : tr(english, 'فشل التغيير', 'Failed') });
+                    setEditModal({ ...editModal, msg: trErrMessage(english, err, 'فشل التغيير', 'Failed') });
                   }
                 }}
                 className="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer btn-glass"
@@ -1311,7 +1311,7 @@ export const DesktopUsersPanel: React.FC<{
       setUsers((uRes.users || []).filter((u) => u.username.toLowerCase() !== 'gold'));
       setBranches(filterRealBranches(sRes.branches));
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : tr(english, 'تعذر تحميل المستخدمين', 'Failed to load users'));
+      setMsg(trErrMessage(english, err, 'تعذر تحميل المستخدمين', 'Failed to load users'));
     } finally {
       setLoading(false);
     }
@@ -1542,7 +1542,7 @@ export const DesktopUsersPanel: React.FC<{
                     setEditor(null);
                     await loadUsers();
                   } catch (err) {
-                    setEditor({ ...editor, error: err instanceof Error ? err.message : tr(english, 'تعذر حفظ المستخدم', 'Failed') });
+                    setEditor({ ...editor, error: trErrMessage(english, err, 'تعذر حفظ المستخدم', 'Failed') });
                   }
                 }}
                 className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss"
@@ -1571,7 +1571,7 @@ export const DesktopUsersPanel: React.FC<{
                     setDeleteConfirm(null);
                     await loadUsers();
                   } catch (err) {
-                    setMsg(err instanceof Error ? err.message : tr(english, 'فشل الحذف', 'Failed'));
+                    setMsg(trErrMessage(english, err, 'فشل الحذف', 'Failed'));
                     setDeleteConfirm(null);
                   }
                 }}
@@ -1657,7 +1657,7 @@ export const DesktopSettingsPanel: React.FC<{
         recordActivity(tr(english, 'اختبار الاتصال', 'Connection test'), tr(english, 'فشل', 'Failed'), 'HTTP non-200');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : tr(english, 'تعذر الاتصال', 'Connection failed');
+      const msg = trErrMessage(english, err, 'تعذر الاتصال', 'Connection failed');
       setStatusText(msg);
       recordActivity(tr(english, 'اختبار الاتصال', 'Connection test'), tr(english, 'فشل', 'Failed'), msg);
     }

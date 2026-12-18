@@ -7,7 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileSummary, SessionData, StatusResponse } from '../types';
 import { formatDateTime12, money } from '../utils/events';
 import { canAccessRoute } from '../utils/permissions';
@@ -60,7 +60,7 @@ export const DashboardView: React.FC<Props> = ({
         const res = await client.mobileSummary(code);
         setSummary(res);
       } catch (err) {
-        setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية'));
+        setError(trErrMessage(english, err, 'تعذّرت العملية'));
       }
     },
     [client, english]
@@ -97,7 +97,7 @@ export const DashboardView: React.FC<Props> = ({
       }
     } catch (err) {
       setServerOnline(false);
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر الاتصال بالخادم'));
+      setError(trErrMessage(english, err, 'تعذّر الاتصال بالخادم'));
     } finally {
       setLoading(false);
     }

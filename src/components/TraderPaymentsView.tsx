@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, Search, X } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { asRec, formatDateTime12, getNum, getStr, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
@@ -59,7 +59,7 @@ export const TraderPaymentsView: React.FC<Props> = ({
       const res = await fetchMobileOperationsCompat(client, validBranches, branchFilter || 'ALL', 'TraderPayment', { limit: 400 });
       setEvents(res.events);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر التحميل', 'Failed to load'));
+      setError(trErrMessage(english, err, 'تعذّر التحميل', 'Failed to load'));
     } finally {
       setLoading(false);
     }
@@ -145,7 +145,7 @@ export const TraderPaymentsView: React.FC<Props> = ({
       setAmount('');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر التسجيل', 'Failed to record'));
+      setError(trErrMessage(english, err, 'تعذّر التسجيل', 'Failed to record'));
     } finally {
       setSubmitting(false);
     }

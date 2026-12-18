@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '../../api';
-import { tr } from '../../i18n';
+import { tr, trErrMessage } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../../utils/mobileOps';
@@ -307,7 +307,7 @@ export const DesktopPosPanel: React.FC<{
             } catch (err) {
               setBoxModal({
                 title: 'Cashier Gold',
-                message: err instanceof Error ? err.message : tr(english, 'تعذر بدء الشفت', 'Failed to start shift'),
+                message: trErrMessage(english, err, 'تعذر بدء الشفت', 'Failed to start shift'),
               });
             } finally {
               setSubmitting(false);
@@ -369,7 +369,7 @@ export const DesktopPosPanel: React.FC<{
           } catch (err) {
             setBoxModal({
               title: 'Cashier Gold',
-              message: err instanceof Error ? err.message : tr(english, 'تعذر تقفيل الشفت', 'Failed to close shift'),
+              message: trErrMessage(english, err, 'تعذر تقفيل الشفت', 'Failed to close shift'),
             });
           } finally {
             setSubmitting(false);
@@ -684,7 +684,7 @@ export const DesktopPosPanel: React.FC<{
       } catch (err) {
         setBoxModal({
           title: tr(english, 'تعذر إتمام البيع', 'Checkout failed'),
-          message: err instanceof Error ? err.message : tr(english, 'تعذر حفظ الفاتورة', 'Failed to save invoice'),
+          message: trErrMessage(english, err, 'تعذر حفظ الفاتورة', 'Failed to save invoice'),
         });
       } finally {
         setSubmitting(false);
@@ -2114,7 +2114,7 @@ export const DesktopReturnsPanel: React.FC<{
       setConfirmOpen(false);
       await loadSales(search);
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : tr(english, 'تعذر تنفيذ المرتجع.', 'Return failed.'));
+      setStatusMsg(trErrMessage(english, err, 'تعذر تنفيذ المرتجع.', 'Return failed.'));
       setConfirmOpen(false);
     }
   };

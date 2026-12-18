@@ -33,7 +33,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { createClient, login } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BackupSnapshotPayload, BranchStatus, CloudBackupMeta, MobileEvent, MobileSummary, SessionData } from '../types';
 import { extractItems, formatDateTime12, getNum, getStr, latestPurchaseEvents, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
@@ -825,7 +825,7 @@ const DesktopExpensePanel: React.FC<{
       setMsg(tr(english, 'تم تسجيل المصروف.', 'Expense recorded.'));
       await loadExpenses();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : tr(english, 'تعذر حفظ المصروف.', 'Failed to save expense.'));
+      setMsg(trErrMessage(english, err, 'تعذر حفظ المصروف.', 'Failed to save expense.'));
     } finally {
       setBusy(false);
     }
@@ -1036,7 +1036,7 @@ const DesktopBackupPanel: React.FC<{
       await loadOverview();
       setStatusMsg(tr(english, `تم إنشاء وتنزيل النسخة الكاملة بنجاح (${snapshot.eventsCount} عملية، ${stamp})`, `Full snapshot exported (${snapshot.eventsCount} events, ${stamp})`));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : tr(english, 'تعذر إنشاء النسخة', 'Backup failed');
+      const msg = trErrMessage(english, err, 'تعذر إنشاء النسخة', 'Backup failed');
       pushActivity(tr(english, 'إنشاء نسخة محلية', 'Create local backup'), tr(english, 'فشل', 'Failed'), msg);
       setStatusMsg(msg);
     } finally {
@@ -1090,7 +1090,7 @@ const DesktopBackupPanel: React.FC<{
         )
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : tr(english, 'فشلت عملية الاستعادة', 'Restore failed');
+      const msg = trErrMessage(english, err, 'فشلت عملية الاستعادة', 'Restore failed');
       pushActivity(current.mode === 'local' ? tr(english, 'استعادة محلية', 'Local restore') : tr(english, 'استعادة سحابية', 'Cloud restore'), tr(english, 'فشل', 'Failed'), msg);
       setStatusMsg(msg);
     } finally {
@@ -1596,7 +1596,7 @@ export const WindowsPreviewShell: React.FC<Props> = ({
       setRoute(getDefaultRoute(next.role));
       onLoggedIn(next);
     } catch (err) {
-      setLoginErr(err instanceof Error ? err.message : tr(english, 'اسم المستخدم أو كلمة المرور غير صحيحة.', 'Invalid username or password.'));
+      setLoginErr(trErrMessage(english, err, 'اسم المستخدم أو كلمة المرور غير صحيحة.', 'Invalid username or password.'));
     } finally {
       setLoginBusy(false);
     }

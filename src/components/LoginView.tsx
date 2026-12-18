@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Eye, EyeOff, Globe, Lock, User, Building2, Loader2, Sun, Moon } from 'lucide-react';
 import { login } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { SessionData } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -57,7 +57,7 @@ export const LoginView: React.FC<Props> = ({
       localStorage.setItem('cg_server_url', session.serverUrl);
       onLoggedIn(session);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تسجيل الدخول', 'Sign in failed'));
+      setError(trErrMessage(english, err, 'تعذّر تسجيل الدخول', 'Sign in failed'));
     } finally {
       setBusy(false);
     }

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Eye, Printer, RefreshCw, Search, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { asRec, formatDateTime12, getNum, getStr, money, parseSaleEvent, type ParsedSale } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
@@ -85,7 +85,7 @@ export const SalesView: React.FC<Props> = ({
       setEvents(saleRes.events);
       setShiftEvents(shRes.events);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل المبيعات', 'Failed to load sales'));
+      setError(trErrMessage(english, err, 'تعذّر تحميل المبيعات', 'Failed to load sales'));
     } finally {
       setLoading(false);
     }

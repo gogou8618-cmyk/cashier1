@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BackupActivityItem, BackupSnapshotPayload, CloudBackupMeta, SessionData } from '../types';
 import { formatDateTime12 } from '../utils/events';
 import { canAccessBackup } from '../utils/permissions';
@@ -173,7 +173,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
           )
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : tr(english, 'تعذر إنشاء النسخة', 'Backup failed');
+        const msg = trErrMessage(english, err, 'تعذر إنشاء النسخة', 'Backup failed');
         pushActivity(tr(english, 'تصدير نسخة محلية', 'Export local snapshot'), tr(english, 'فشل', 'Failed'), msg);
         setStatusMsg(msg);
       } finally {
@@ -251,7 +251,7 @@ export const BackupView: React.FC<Props> = ({ session, english, onSessionUpdate 
         )
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : tr(english, 'فشلت عملية الاستعادة', 'Restore failed');
+      const msg = trErrMessage(english, err, 'فشلت عملية الاستعادة', 'Restore failed');
       pushActivity(
         current.mode === 'local' ? tr(english, 'استعادة محلية', 'Local restore') : tr(english, 'استعادة سحابية', 'Cloud restore'),
         tr(english, 'فشل', 'Failed'),

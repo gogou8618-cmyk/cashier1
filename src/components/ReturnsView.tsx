@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Eye, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { formatDateTime12, formatQty, getStr, money, parseSaleEvent, type ParsedSale } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
@@ -106,7 +106,7 @@ export const ReturnsView: React.FC<Props> = ({
       setSaleEvents(saleRes.events);
       setProductEvents(prodRes.events);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل المرتجعات', 'Failed to load returns'));
+      setError(trErrMessage(english, err, 'تعذّر تحميل المرتجعات', 'Failed to load returns'));
     } finally {
       setLoading(false);
     }
@@ -321,7 +321,7 @@ export const ReturnsView: React.FC<Props> = ({
       setShowForm(false);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تسجيل المرتجع', 'Return failed'));
+      setError(trErrMessage(english, err, 'تعذّر تسجيل المرتجع', 'Return failed'));
     } finally {
       setSubmitting(false);
     }

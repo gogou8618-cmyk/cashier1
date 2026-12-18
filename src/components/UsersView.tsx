@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pencil, Plus, RefreshCw, Shield, Trash2, User, X } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, SessionData, UserSummary } from '../types';
 import { canManageUsers } from '../utils/permissions';
 
@@ -56,7 +56,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
         setBranchCode(stRes.branches[0].code);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+      setError(trErrMessage(english, err, 'تعذّرت العملية', 'Action failed'));
     } finally {
       setLoading(false);
     }
@@ -93,7 +93,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
       setBranchCode(branches[0]?.code || '');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+      setError(trErrMessage(english, err, 'تعذّرت العملية', 'Action failed'));
     } finally {
       setSaving(false);
     }
@@ -105,7 +105,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
       await client.updateUser(u.username, { active: !u.active });
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+      setError(trErrMessage(english, err, 'تعذّرت العملية', 'Action failed'));
     }
   };
 
@@ -127,7 +127,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
       setMessage(tr(english, 'تم تحديث بيانات المستخدم وصلاحياته.', 'User updated.'));
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+      setError(trErrMessage(english, err, 'تعذّرت العملية', 'Action failed'));
     }
   };
 
@@ -140,7 +140,7 @@ export const UsersView: React.FC<Props> = ({ session, english, onSessionUpdate }
       setDeletingUser(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر الحذف', 'Delete failed'));
+      setError(trErrMessage(english, err, 'تعذّر الحذف', 'Delete failed'));
       setDeletingUser(null);
     }
   };

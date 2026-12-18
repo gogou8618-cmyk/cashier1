@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, FileUp, FolderOpen, Moon, RefreshCw, RotateCcw, Sun, Wifi, WifiOff, X } from 'lucide-react';
 import { createClient, logout } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { SessionData, StatusResponse, SyncLogEntry } from '../types';
 import { formatDateTime12 } from '../utils/events';
 import { canAccessSettings } from '../utils/permissions';
@@ -91,7 +91,7 @@ export const SettingsView: React.FC<Props> = ({
       setLogs(logRes.log);
     } catch (err) {
       setOnline(false);
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر فحص الاتصال', 'Connection check failed'));
+      setError(trErrMessage(english, err, 'تعذّر فحص الاتصال', 'Connection check failed'));
     } finally {
       setLoading(false);
     }
@@ -113,7 +113,7 @@ export const SettingsView: React.FC<Props> = ({
       );
     } catch (err) {
       setOnline(false);
-      setError(err instanceof Error ? err.message : tr(english, 'تعذر الاتصال', 'Connection failed'));
+      setError(trErrMessage(english, err, 'تعذر الاتصال', 'Connection failed'));
     }
   };
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, Check, CheckCircle2, Copy, FolderOpen, KeyRound, Pencil, Plus, RefreshCw, Search, ShieldAlert, Wifi, WifiOff, X, XCircle } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, SessionData, StatusResponse, SyncLogEntry } from '../types';
 import { formatDateTime12, money } from '../utils/events';
 import { canManageBranches, canViewBranches, isOwnerOrAdmin } from '../utils/permissions';
@@ -82,7 +82,7 @@ export const BranchesView: React.FC<Props> = ({
         // ignore if unavailable for read-only
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+      setError(trErrMessage(english, err, 'تعذّرت العملية', 'Action failed'));
     } finally {
       setLoading(false);
     }
@@ -118,7 +118,7 @@ export const BranchesView: React.FC<Props> = ({
       });
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+      setError(trErrMessage(english, err, 'تعذّرت العملية', 'Action failed'));
     } finally {
       setSaving(false);
     }
@@ -130,7 +130,7 @@ export const BranchesView: React.FC<Props> = ({
       await client.updateBranch(branch.code, { active: !branch.active });
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+      setError(trErrMessage(english, err, 'تعذّرت العملية', 'Action failed'));
     }
   };
 
@@ -144,7 +144,7 @@ export const BranchesView: React.FC<Props> = ({
       setEditName('');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+      setError(trErrMessage(english, err, 'تعذّرت العملية', 'Action failed'));
     }
   };
 
@@ -161,7 +161,7 @@ export const BranchesView: React.FC<Props> = ({
       });
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّرت العملية', 'Action failed'));
+      setError(trErrMessage(english, err, 'تعذّرت العملية', 'Action failed'));
     }
   };
 
@@ -178,7 +178,7 @@ export const BranchesView: React.FC<Props> = ({
       );
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذر تنفيذ القرار', 'Failed to decide price'));
+      setError(trErrMessage(english, err, 'تعذر تنفيذ القرار', 'Failed to decide price'));
     }
   };
 

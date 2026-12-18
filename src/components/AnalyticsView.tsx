@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Printer, RefreshCw, X } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import {
   asRec,
@@ -86,7 +86,7 @@ export const AnalyticsView: React.FC<Props> = ({
       setAllMovementEvents(fullRes ? fullRes.events : res.events);
       setProductEvents(prodRes.events);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل التقارير', 'Failed to load reports'));
+      setError(trErrMessage(english, err, 'تعذّر تحميل التقارير', 'Failed to load reports'));
     } finally {
       setLoading(false);
     }

@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { createClient } from '../../api';
-import { tr } from '../../i18n';
+import { tr, trErrMessage } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../../utils/mobileOps';
@@ -249,7 +249,7 @@ export const DesktopStockPanel: React.FC<{
       setEditorModal(null);
       await loadStock();
     } catch (err) {
-      setEditorModal({ ...editorModal, error: err instanceof Error ? err.message : tr(english, 'تعذر حفظ المنتج.', 'Failed to save product.') });
+      setEditorModal({ ...editorModal, error: trErrMessage(english, err, 'تعذر حفظ المنتج.', 'Failed to save product.') });
     }
   };
 
@@ -732,7 +732,7 @@ export const DesktopPurchasesPanel: React.FC<{
       setMsg(tr(english, 'تم حفظ الفاتورة وتحديث كميات المخزن.', 'Invoice saved and inventory updated.'));
       await loadData();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : tr(english, 'تعذر حفظ الفاتورة.', 'Failed to save purchase.'));
+      setMsg(trErrMessage(english, err, 'تعذر حفظ الفاتورة.', 'Failed to save purchase.'));
     }
   };
 
@@ -1144,7 +1144,7 @@ export const DesktopTransfersPanel: React.FC<{
       setMsg(tr(english, 'تم التحويل بنجاح.', 'Transfer completed.'));
       await load();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : tr(english, 'تعذر التحويل.', 'Transfer failed.'));
+      setMsg(trErrMessage(english, err, 'تعذر التحويل.', 'Transfer failed.'));
     }
   };
 

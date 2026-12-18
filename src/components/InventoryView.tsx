@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ClipboardList, Edit3, Eye, History, Plus, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { createClient } from '../api';
-import { tr } from '../i18n';
+import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { asRec, extractItems, formatDateTime12, formatQty, getNum, getStr, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
@@ -110,7 +110,7 @@ export const InventoryView: React.FC<Props> = ({
       setProductEvents(prodRes.events);
       setEvents(allOps.events);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر تحميل المخزن', 'Failed to load inventory'));
+      setError(trErrMessage(english, err, 'تعذّر تحميل المخزن', 'Failed to load inventory'));
     } finally {
       setLoading(false);
     }
@@ -336,7 +336,7 @@ export const InventoryView: React.FC<Props> = ({
       setPWeighed(false);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ المنتج', 'Failed to save product'));
+      setError(trErrMessage(english, err, 'تعذّر حفظ المنتج', 'Failed to save product'));
     } finally {
       setSubmitting(false);
     }
@@ -376,7 +376,7 @@ export const InventoryView: React.FC<Props> = ({
       setAdjReason('');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(english, 'تعذّر حفظ التسوية', 'Failed to adjust stock'));
+      setError(trErrMessage(english, err, 'تعذّر حفظ التسوية', 'Failed to adjust stock'));
     } finally {
       setSubmitting(false);
     }
