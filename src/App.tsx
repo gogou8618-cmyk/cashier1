@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Sun, Moon, X, Monitor } from 'lucide-react';
 import { createClient, loadSession, logout, saveSession } from './api';
@@ -7,7 +7,14 @@ import type { SessionData } from './types';
 import { formatDateTime12 } from './utils/events';
 import { DesktopIcon } from './components/DesktopIcon';
 import { LoginView } from './components/LoginView';
-import { WindowsPreviewShell } from './components/WindowsPreviewShell';
+// Lazy-loaded: WindowsPreviewShell (and everything it pulls in, including the large
+// WindowsPosAndSales/WindowsAdminAndReports modules) is only ever rendered in the
+// browser desktop-preview mode below, never on native Android/iOS and never before the
+// person opens it. Splitting it out of the main bundle keeps the code mobile builds
+// never use (and the code nobody has opened yet) out of first load.
+const WindowsPreviewShell = lazy(() =>
+  import('./components/WindowsPreviewShell').then((m) => ({ default: m.WindowsPreviewShell }))
+);
 import { DashboardView } from './components/DashboardView';
 import { SalesView } from './components/SalesView';
 import { ReturnsView } from './components/ReturnsView';
@@ -264,23 +271,25 @@ export function App() {
 
   if (!isNative && previewMode === 'windows') {
     return (
-      <WindowsPreviewShell
-        session={session}
-        english={english}
-        darkTheme={darkTheme}
-        selectedBranch={selectedBranch}
-        onToggleLanguage={() => setEnglish((v) => !v)}
-        onToggleTheme={() => setDarkTheme((v) => !v)}
-        onSelectBranch={handleSelectBranch}
-        onSessionUpdate={handleSessionUpdate}
-        onLoggedIn={(next) => {
-          setSession(next);
-          setSelectedBranch(getInitialBranch(next));
-          setRoute(getDefaultRoute(next.role));
-        }}
-        onSignOut={handleSignOut}
-        onSwitchToMobile={() => setPreviewMode('mobile')}
-      />
+      <Suspense fallback={null}>
+        <WindowsPreviewShell
+          session={session}
+          english={english}
+          darkTheme={darkTheme}
+          selectedBranch={selectedBranch}
+          onToggleLanguage={() => setEnglish((v) => !v)}
+          onToggleTheme={() => setDarkTheme((v) => !v)}
+          onSelectBranch={handleSelectBranch}
+          onSessionUpdate={handleSessionUpdate}
+          onLoggedIn={(next) => {
+            setSession(next);
+            setSelectedBranch(getInitialBranch(next));
+            setRoute(getDefaultRoute(next.role));
+          }}
+          onSignOut={handleSignOut}
+          onSwitchToMobile={() => setPreviewMode('mobile')}
+        />
+      </Suspense>
     );
   }
 

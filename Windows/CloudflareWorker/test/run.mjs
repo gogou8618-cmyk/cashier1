@@ -341,6 +341,16 @@ await call("POST", "/api/auth/logout", "", { refreshToken: logoutSessionLogin.j.
 const logoutWhoamiAfter = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${logoutSessionLogin.j.accessToken}` } }), env);
 ok(logoutWhoamiAfter.status === 401, "تسجيل الخروج يُبطل رمز الدخول الحالي فورًا وليس بعد انتهاء صلاحيته فقط");
 
+// A fresh login immediately after logout (same account, same calendar second) must NOT be
+// treated as invalid. This regressed once: token_invalidated_at_ms was stored with full
+// millisecond precision while the JWT "iat" of the new login only has whole-second
+// resolution, so a same-second re-login could floor to an iat that compared as "before"
+// the logout timestamp.
+const relogin = await call("POST", "/api/auth/login", "", { username: "logout-test-user", password });
+ok(relogin.s === 200 && relogin.j.accessToken, "تسجيل الدخول فورًا بعد الخروج بنفس الثانية ينجح");
+const reloginWhoami = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${relogin.j.accessToken}` } }), env);
+ok(reloginWhoami.status === 200, "الجلسة الجديدة فورًا بعد الخروج بنفس الثانية تُقبل ولا تُعتبر غير صالحة");
+
 // Manager/Cashier cannot directly overwrite unified company price in push, and cannot access/push another branch
 const mgrPriceHack = await worker.fetch(new Request("https://x/api/sync/push", {
   method: "POST",
@@ -461,6 +471,16 @@ const zeroDeltaAdjustment = await worker.fetch(new Request("https://x/api/mobile
   body: JSON.stringify({ branchCode: "BR1", entityType: "StockAdjustment", operation: "Create", payload: { Barcode: "1111111111", delta: 0, reason: "test" } })
 }), env);
 ok(zeroDeltaAdjustment.status === 400, "رفض تسوية مخزون بفرق صفر");
+const hugeDeltaAdjustment = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "BR1", entityType: "StockAdjustment", operation: "Create", payload: { Barcode: "1111111111", delta: 999000000, reason: "test" } })
+}), env);
+ok(hugeDeltaAdjustment.status === 400, "رفض تسوية مخزون بفرق غير معقول الحجم (999 مليون)");
+const hugeSaleQuantity = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "HUGE-QTY-1", Total: 1, PaymentMethod: "Cash" }, Items: [{ Barcode: "SKU-BR1", Quantity: 999000000, UnitPrice: 1, Total: 999000000 }] } })
+}), env);
+ok(hugeSaleQuantity.status === 400, "رفض فاتورة بيع بكمية غير معقولة الحجم (999 مليون)");
 
 // تسوية مخزون صحيحة من الموبايل بنفس الفرع يجب أن تصل لجهاز ويندوز في نفس الفرع عبر /api/sync/pull
 // (قبل هذا الإصلاح كانت هذه الأنواع تُستبعد صراحة من استعلام pull لنفس الفرع).
@@ -881,6 +901,47 @@ ok(noShiftShop.status === 409 && noShiftTrader.status === 409 && noShiftReturn.s
     body: JSON.stringify({ requestId: "sh-c-tz-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: new Date().toISOString() }, UserName: "cashier-br1" } })
   }), env);
   ok(tzShiftClose.status === 201, "إغلاق شفت اختبار التوقيت");
+}
+
+// Regression test: a sale that happens within the SAME whole second as shift-open (but
+// strictly after it, by milliseconds) must still be counted in the shift-close total.
+// Event timestamps are truncated to whole-second precision before comparison, so comparing
+// them against a full-millisecond shift-start could wrongly treat a late-in-the-second sale
+// as "before" an early-in-the-second shift start, even though it truly happened after.
+{
+  // Synchronize to the start of a fresh second so this shift's own events are the only
+  // ones in it (nothing earlier in the suite can land in the same second), then place the
+  // shift-open a little into that second and the sale even later in the SAME second — this
+  // reproduces the real scenario (two fast successive requests landing in the same whole
+  // second) without back-dating created_at by hand.
+  const boundary = (Math.floor(Date.now() / 1000) + 1) * 1000;
+  while (Date.now() < boundary) { /* busy-wait for the next second boundary */ }
+  // Use the real submission instant for the shift's own StartedAt (this is what a real
+  // client does — StartedAt is stamped at the moment the shift opens, essentially the same
+  // instant the server receives it), so it stays consistent with the row's own real
+  // receipt time that the SQL pre-filter below compares against. Only the sale's business
+  // CreatedAt is deliberately placed late in the SAME second, to exercise the truncation
+  // bug in the in-memory eventMs/startMs comparison, not the SQL pre-filter.
+  const shiftStartedAt = new Date().toISOString();
+  const saleCreatedAt = new Date(boundary + 950).toISOString(); // .950s into the SAME second, strictly after shift-open
+  const ssShiftOpen = await worker.fetch(new Request("https://x/api/mobile/operations", {
+    method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ requestId: "sh-c-samesec-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: shiftStartedAt }, UserName: "cashier-br1" } })
+  }), env);
+  ok(ssShiftOpen.status === 201, "فتح شفت باختبار التوقيت في نفس الثانية");
+  const ssSale = await worker.fetch(new Request("https://x/api/mobile/operations", {
+    method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ requestId: "sale-samesec-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SAMESEC-SALE-1", Total: 77, PaymentMethod: "Cash", CashierName: "cashier-br1", CreatedAt: saleCreatedAt }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 1, UnitPrice: 77, Total: 77 }] } })
+  }), env);
+  ok(ssSale.status === 201, "تسجيل بيع بعد فتح الشفت بنفس الثانية بالضبط");
+  const ssShiftClose = await worker.fetch(new Request("https://x/api/mobile/operations", {
+    method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ requestId: "sh-c-samesec-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", ClosedAt: new Date(boundary + 999).toISOString() }, UserName: "cashier-br1" } })
+  }), env);
+  const ssClosedShift = await ssShiftClose.json();
+  const ssRow = await env.DB.prepare("SELECT payload FROM events WHERE event_id=?").bind(ssClosedShift.eventId).first();
+  const ssPayload = JSON.parse(ssRow.payload);
+  ok(ssShiftClose.status === 201 && ssClosedShift.entityType === "Shift" && (ssPayload.Shift?.CashSales ?? ssPayload.shift?.CashSales) === 77, "بيع حصل في نفس الثانية بعد فتح الشفت يُحتسب في صافي الشفت ولا يُستبعد خطأً");
 }
 
 // Owner still sees ALL historical returns & can filter by single user

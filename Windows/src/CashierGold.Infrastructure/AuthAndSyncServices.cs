@@ -284,7 +284,14 @@ public sealed class SyncService
             var target = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).OrderBy(w => w.Id).FirstOrDefault();
             if (target == null) return false;
             var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
-            if (prod == null) return true; // منتج غير معروف محليًا بعد — سيُعاد المحاولة لاحقًا عند مزامنة المنتجات، لا نفشل المزامنة كلها
+            // لازم نرجّع false هنا، مش true: الاستدعاء اللي بينادي الدالة دي (في السطر اللي بيلف
+            // على response.Events) بيحرّك مؤشر آخر حدث متزامن (LastServerEventId) بس لما تطبيق
+            // الحدث ينجح فعلًا؛ رجوع true هنا كان معناه "اعتبره متطبَّق" فيتخطّى الحدث للأبد
+            // ويتقدّم المؤشر، فلما المنتج يوصل لاحقًا من مزامنة المنتجات ما كانش هيتحاول تاني
+            // خالص — التسوية كانت بتضيع فعلًا بدل ما تتأجل. رجوع false بيوقف هذه الدفعة من
+            // المزامنة عند هذا الحدث بالذات ويحتفظ بالمؤشر القديم، فيُعاد جلب نفس الحدث ومحاولة
+            // تطبيقه في كل دورة مزامنة تالية لحد ما المنتج يبقى موجود محليًا وينجح التطبيق.
+            if (prod == null) return false;
             var reason = S("Reason"); if (string.IsNullOrWhiteSpace(reason)) reason = S("reason");
             // FromLabel/ToLabel render as a "from → to" route in StockPage, which doesn't fit a
             // plain reason string — keep them null here (same as RemoteStockDelta) and surface

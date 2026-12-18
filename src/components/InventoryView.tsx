@@ -350,6 +350,10 @@ export const InventoryView: React.FC<Props> = ({
       setError(tr(english, 'فرق الكمية لا يمكن أن يكون صفرًا.', 'Quantity delta cannot be zero.'));
       return;
     }
+    if (Math.abs(deltaValue) > 1_000_000) {
+      setError(tr(english, 'فرق الكمية كبير بشكل غير معقول. تأكد من الرقم المدخل.', 'That quantity delta looks unreasonably large. Please double-check the number.'));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     setMessage(null);

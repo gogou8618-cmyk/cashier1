@@ -64,4 +64,20 @@ export default defineConfig({
     allowedHosts: true,
     hmr: false,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Split the previously single ~850KB bundle so the browser can cache the
+        // rarely-changing vendor code separately from app code that changes on every
+        // release, and so first paint doesn't have to wait on code the app may not even
+        // use on first load (eg. the capacitor native bridge only matters on
+        // Android/iOS, never in the plain web/PWA build).
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom'],
+          'vendor-icons': ['lucide-react'],
+          'vendor-capacitor': ['@capacitor/core'],
+        },
+      },
+    },
+  },
 });

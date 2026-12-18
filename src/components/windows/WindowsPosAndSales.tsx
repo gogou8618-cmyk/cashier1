@@ -2006,7 +2006,7 @@ export const DesktopReturnsPanel: React.FC<{
         for (const ev of ops.events) {
           if (ev.entityType !== 'Sale') continue;
           const s = (ev.payload.Sale ?? ev.payload.sale ?? ev.payload) as Record<string, unknown>;
-          if (Boolean(s.IsReturn ?? s.isReturn)) continue;
+          if (s.IsReturn ?? s.isReturn) continue;
           const invNo = (getStr(s, 'InvoiceNo', 'invoiceNo') || ev.eventId.slice(0, 8)).trim();
           if (q && !invNo.toLowerCase().includes(q)) continue;
           const retMap = returnedByInvoice.get(invNo);

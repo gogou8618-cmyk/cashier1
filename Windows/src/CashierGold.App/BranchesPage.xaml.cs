@@ -137,7 +137,12 @@ public partial class BranchesPage : Page
     {
         url = ServerUrlBox.Text.Trim().TrimEnd('/');
         if (url.Length == 0) return true;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http")) { LanguageManager.Box(T("عنوان الخادم غير صحيح. يجب أن يبدأ بـ https://")); return false; }
+        // Only https is accepted: this URL carries the sync key and, during login, the
+        // account password. The check used to also accept a plain "http" scheme even
+        // though the error message already told the user https was required — meaning a
+        // server address typed or pasted as http:// would be silently accepted and every
+        // login afterward would send the password unencrypted.
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != "https") { LanguageManager.Box(T("عنوان الخادم غير صحيح. يجب أن يبدأ بـ https://")); return false; }
         return true;
     }
 

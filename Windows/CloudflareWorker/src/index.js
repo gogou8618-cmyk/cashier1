@@ -8,6 +8,12 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const ACCOUNT_MAX_FAILURES = 10;
 const IP_MAX_FAILURES = 30;
 const initializedDbs = new WeakSet();
+// No real sale/purchase/transfer/stock-adjustment line should ever need a quantity (or
+// stock-adjustment delta) above this. It exists only to catch an obvious data-entry/typo
+// mistake (eg. an extra zero, or a barcode scanner glitch feeding digits into a quantity
+// field) before it is accepted and synced everywhere as real stock/sales data — not as a
+// real-world ceiling on legitimate business volume.
+const MAX_REASONABLE_QUANTITY = 1_000_000;
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 const now = () => new Date().toISOString();
@@ -47,9 +53,22 @@ async function ensureWorkerSchema(env) {
     if (!/duplicate column/i.test(String(err?.message || err))) throw err;
   }
   try {
-    // Backs logout-time access-token revocation: any access token whose `iat` predates
-    // this timestamp is rejected even though its JWT signature/expiry are still valid.
+    // Legacy column from an earlier time-based logout-revocation design; superseded by
+    // token_epoch below (kept only so any already-deployed database doesn't error on
+    // re-running this migration; no code reads or writes it anymore).
     await env.DB.prepare("ALTER TABLE owner_users ADD COLUMN token_invalidated_at_ms INTEGER NOT NULL DEFAULT 0").run();
+  } catch (err) {
+    if (!/duplicate column/i.test(String(err?.message || err))) throw err;
+  }
+  try {
+    // Backs logout-time access-token revocation via a monotonic counter instead of a
+    // timestamp: every access token embeds the epoch that was current when it was issued;
+    // logout increments the user's epoch, instantly invalidating every token issued before
+    // it. Unlike a millisecond timestamp compared against a whole-second JWT `iat`, this
+    // has no clock-precision edge case — a token issued in the very same instant as a
+    // logout (even the same millisecond) is correctly classified by which side of the
+    // increment it was issued on, not by comparing two differently-rounded clock readings.
+    await env.DB.prepare("ALTER TABLE owner_users ADD COLUMN token_epoch INTEGER NOT NULL DEFAULT 0").run();
   } catch (err) {
     if (!/duplicate column/i.test(String(err?.message || err))) throw err;
   }
@@ -185,9 +204,9 @@ const newRefreshToken = () => [...crypto.getRandomValues(new Uint8Array(32))].ma
 const ACCESS_TOKEN_SECONDS = 30 * 60;
 const REFRESH_TOKEN_DAYS = 30;
 
-async function issueSession(env, username, companyCode = "MAIN") {
+async function issueSession(env, username, companyCode = "MAIN", tokenEpoch = 0) {
   const nowMs = Date.now();
-  const accessToken = await signToken(env, { sub: username, role: "owner", companyCode, iat: Math.floor(nowMs / 1000), exp: Math.floor(nowMs / 1000) + ACCESS_TOKEN_SECONDS });
+  const accessToken = await signToken(env, { sub: username, role: "owner", companyCode, epoch: Number(tokenEpoch) || 0, iat: Math.floor(nowMs / 1000), exp: Math.floor(nowMs / 1000) + ACCESS_TOKEN_SECONDS });
   const refreshToken = newRefreshToken();
   const expiresAt = new Date(nowMs + REFRESH_TOKEN_DAYS * 86400000).toISOString();
   await env.DB.prepare("INSERT INTO refresh_tokens(token_hash,username,company_code,created_at,expires_at,revoked) VALUES(?,?,?,?,?,0)").bind(await sha256(refreshToken), username, companyCode, new Date(nowMs).toISOString(), expiresAt).run();
@@ -213,16 +232,16 @@ async function lookupUserForCompany(env, username, companyCode) {
   const cleanUser = String(username || "").trim();
   if (!cleanUser) return null;
   if (cleanUser.toLowerCase() === "gold") {
-    let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active,token_invalidated_at_ms FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
+    let row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active,token_epoch FROM owner_users WHERE lower(username)='gold' AND company_code='SYSTEM' AND lower(role)='admin'").first();
     if (!row) {
       // Never resolve a tenant's ordinary "gold" user as the global system administrator.
       // The legacy system account lives in MAIN; newer deployments may use the dedicated SYSTEM row above.
-      row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active,token_invalidated_at_ms FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN' ORDER BY CASE WHEN lower(role)='admin' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").first();
+      row = await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active,token_epoch FROM owner_users WHERE lower(username)='gold' AND company_code='MAIN' ORDER BY CASE WHEN lower(role)='admin' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").first();
     }
     if (row) return { ...row, role: "Admin" };
     return null;
   }
-  return await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active,token_invalidated_at_ms FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(cleanUser, companyCode).first();
+  return await env.DB.prepare("SELECT username,company_code,password_hash,role,display_name,branch_code,active,token_epoch FROM owner_users WHERE lower(username)=lower(?) AND company_code=?").bind(cleanUser, companyCode).first();
 }
 
 function getClientIp(req) {
@@ -302,7 +321,7 @@ async function handleAuthLogin(req, env) {
 
   await clearLoginFailures(env, acctKey);
   await clearLoginFailures(env, ipKey);
-  const session = await issueSession(env, row.username, companyCode);
+  const session = await issueSession(env, row.username, companyCode, row.token_epoch);
   await log(env, null, "auth", "Login", 1, "ok", row.username, companyCode);
   return { status: 200, body: { ...session, displayName: row.display_name || row.username, companyCode, companyName: company.name || companyCode, role: row.role, branchCode: row.branch_code || null } };
 }
@@ -324,7 +343,7 @@ async function handleAuthRefresh(req, env) {
   if (!user || !user.active || !ALLOWED_USER_ROLES.has(role)) return { status: 401, body: { error: "الحساب غير نشط" } };
   const comp = await env.DB.prepare("SELECT name,active FROM companies WHERE code=?").bind(targetCompany).first();
   if (!comp || !comp.active) return { status: 401, body: { error: "الشركة غير نشطة" } };
-  const session = await issueSession(env, user.username, targetCompany);
+  const session = await issueSession(env, user.username, targetCompany, user.token_epoch);
   return { status: 200, body: { ...session, displayName: user.display_name || user.username, companyCode: targetCompany, companyName: comp?.name || targetCompany, role: user.role, branchCode: user.branch_code || null } };
 }
 
@@ -339,8 +358,15 @@ async function handleAuthLogout(req, env) {
     // actually ends the session instead of leaving a stateless JWT valid for up to
     // its remaining ~30-minute lifetime.
     if (tokenRow?.username) {
-      await env.DB.prepare("UPDATE owner_users SET token_invalidated_at_ms=? WHERE lower(username)=lower(?) AND company_code=?")
-        .bind(Date.now(), tokenRow.username, tokenRow.company_code || "MAIN").run();
+      // Bump the account's token epoch: every access token embeds the epoch that was
+      // current when it was issued, and authenticate() rejects any token whose embedded
+      // epoch is behind the account's current one. This instantly invalidates every
+      // still-live access token for the account, with no dependency on clock precision
+      // (a prior design compared timestamps and had a same-second false-positive bug: a
+      // brand-new login issued right after this logout, even in the same millisecond,
+      // would still correctly read the already-bumped epoch and stay valid).
+      await env.DB.prepare("UPDATE owner_users SET token_epoch=token_epoch+1 WHERE lower(username)=lower(?) AND company_code=?")
+        .bind(tokenRow.username, tokenRow.company_code || "MAIN").run();
     }
   }
   return { status: 200, body: { ok: true } };
@@ -368,8 +394,11 @@ async function authenticate(req, env) {
       return { error: "الحساب غير نشط أو لم تعد لديه الصلاحية", status: 401 };
     // Reject access tokens issued before the user's most recent logout: a stateless
     // 30-minute JWT would otherwise stay valid after logout for its remaining lifetime.
-    const invalidatedAtMs = Number(user.token_invalidated_at_ms) || 0;
-    if (invalidatedAtMs > 0 && Number(payload.iat) * 1000 < invalidatedAtMs)
+    // Compared as a monotonic epoch counter, not a timestamp, so there is no clock-precision
+    // edge case for a token issued in the same instant as a logout.
+    const tokenEpoch = Number(payload.epoch) || 0;
+    const userEpoch = Number(user.token_epoch) || 0;
+    if (tokenEpoch < userEpoch)
       return { error: "جلسة الدخول غير صالحة أو منتهية", status: 401 };
     const company = await env.DB.prepare("SELECT active FROM companies WHERE code=?").bind(companyCode).first();
     if (!company || !company.active) return { error: "الشركة غير نشطة", status: 401 };
@@ -1132,6 +1161,15 @@ async function getOpenShiftForUser(env, auth, branch) {
 async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
   const startMs = new Date(startedAt || "").getTime();
   if (!Number.isFinite(startMs)) return { cashSales: 0, cardSales: 0, traderPayments: 0, shopPurchases: 0, generalExpenses: 0, otherExpenses: 0, totalExpenses: 0 };
+  // Event timestamps go through normalizeIsoComparable, which truncates to whole-second
+  // precision (no milliseconds). startMs above keeps full millisecond precision from the
+  // shift's raw StartedAt. Comparing them directly would wrongly exclude a legitimate
+  // event that truly happened after shift-open but within the same whole second (eg. shift
+  // opens at 10:00:05.800, a sale posts at 10:00:05.950 — the sale's truncated stamp reads
+  // 10:00:05.000, which is "before" startMs). We cannot recover sub-second ordering from a
+  // truncated stamp, so we floor startMs to the start of its own second for this comparison
+  // only, which means we never drop a real same-second event from the shift total.
+  const startMsFloored = Math.floor(startMs / 1000) * 1000;
   const rs = await env.DB.prepare(
     "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 AND created_at>=? ORDER BY id ASC LIMIT 20000"
   ).bind(auth.companyCode, branch, String(startedAt || "")).all();
@@ -1140,7 +1178,7 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
     const p = eventPayload(row.payload);
     const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
     const eventMs = new Date(stamp || row.created_at || "").getTime();
-    if (!Number.isFinite(eventMs) || eventMs < startMs) continue;
+    if (!Number.isFinite(eventMs) || eventMs < startMsFloored) continue;
     const actor = extractEventActor(row, p);
     if (!actorMatchesUser(actor, auth.username, auth.displayName)) continue;
 
@@ -1366,7 +1404,7 @@ async function handleMobileOperations(req, url, env, auth) {
   }
   if (type === "Sale") {
     const items = Array.isArray(b.payload.Items) ? b.payload.Items : (Array.isArray(b.payload.items) ? b.payload.items : []);
-    if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0))) {
+    if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0) || Number(i.Quantity ?? i.quantity) > MAX_REASONABLE_QUANTITY)) {
       return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة البيع" } };
     }
   }
@@ -1378,7 +1416,7 @@ async function handleMobileOperations(req, url, env, auth) {
   }
   if (type === "ShopPurchase" && (!(Number(b.payload.Total ?? b.payload.Amount ?? b.payload.Price ?? 0) > 0) || !String(b.payload.ProductName || b.payload.Name || "").trim())) return { status: 400, body: { error: "اسم المنتج والمبلغ مطلوبان" } };
   if (type === "TraderPayment" && (!(Number(b.payload.Amount ?? 0) > 0) || !String(b.payload.TraderName || b.payload.SupplierName || "").trim())) return { status: 400, body: { error: "اسم التاجر والمبلغ مطلوبان" } };
-  if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0)))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة الاستلام" } };
+  if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0) || Number(i.Quantity) > MAX_REASONABLE_QUANTITY))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة الاستلام" } };
   if (type === "Transfer") {
     if (!isOwnerOrAdminActor(auth)) {
       return { status: 403, body: { error: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" } };
@@ -1387,12 +1425,12 @@ async function handleMobileOperations(req, url, env, auth) {
     const destRow = destRaw ? await env.DB.prepare("SELECT code FROM branches WHERE UPPER(code)=UPPER(?) AND company_code=? AND active=1").bind(destRaw, auth.companyCode).first() : null;
     const destination = destRow ? destRow.code : (destRaw === "MAIN" && auth.companyCode === "MAIN" ? "MAIN" : null);
     if (!destination || destination === branch) return { status: 403, body: { error: "فرع التحويل غير صالح أو خارج الشركة" } };
-    if (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !String(i.Barcode || i.barcode || "").trim() || !(Number(i.Quantity ?? i.quantity) > 0))) return { status: 400, body: { error: "أضف صنفًا وكمية صحيحة للتحويل" } };
+    if (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !String(i.Barcode || i.barcode || "").trim() || !(Number(i.Quantity ?? i.quantity) > 0) || Number(i.Quantity ?? i.quantity) > MAX_REASONABLE_QUANTITY)) return { status: 400, body: { error: "أضف صنفًا وكمية صحيحة للتحويل" } };
     b.payload.ToBranchCode = destination;
   }
   if (type === "StockAdjustment") {
     const adjDelta = Number(b.payload.delta ?? b.payload.Delta);
-    if (!Number.isFinite(adjDelta) || adjDelta === 0) return { status: 400, body: { error: "فرق المخزون غير صالح" } };
+    if (!Number.isFinite(adjDelta) || adjDelta === 0 || Math.abs(adjDelta) > MAX_REASONABLE_QUANTITY) return { status: 400, body: { error: "فرق المخزون غير صالح" } };
   }
   if (type === "Shift") {
     const userName = String(b.payload.UserName || b.payload.userName || auth.username).trim();

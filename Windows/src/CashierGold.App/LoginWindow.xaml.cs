@@ -172,11 +172,33 @@ public partial class LoginWindow : Window
                     };
 
                     var branches = db.Branches.ToList();
-                    var branch = (!string.IsNullOrWhiteSpace(remote.BranchCode)
+                    var matchedAssignedBranch = !string.IsNullOrWhiteSpace(remote.BranchCode)
                         ? branches.FirstOrDefault(b => string.Equals(b.Code, remote.BranchCode, StringComparison.OrdinalIgnoreCase))
-                        : null)
+                        : null;
+                    // The server told us which branch this user is assigned to, but no local
+                    // branch with that code exists yet (eg. this branch hasn't synced down to
+                    // this device). Falling back silently to the device's own configured branch,
+                    // or to whichever branch happens to be first, used to attach the user to the
+                    // wrong branch with no indication to anyone that it happened — every sale,
+                    // shift and report they create afterward would silently land on the wrong
+                    // branch. Warn visibly instead, so the mismatch gets noticed and fixed
+                    // (branch sync, or correcting the server-side assignment) rather than
+                    // silently corrupting which branch this user's data belongs to.
+                    var assignedBranchMissingLocally = !string.IsNullOrWhiteSpace(remote.BranchCode) && matchedAssignedBranch == null;
+                    var branch = matchedAssignedBranch
                         ?? branches.FirstOrDefault(b => string.Equals(b.Code, settings.BranchCode, StringComparison.OrdinalIgnoreCase))
                         ?? branches.FirstOrDefault();
+                    if (assignedBranchMissingLocally)
+                    {
+                        var fallbackCode = branch?.Code ?? "-";
+                        SyncLog.Add(settings.BranchCode, "info", "Login", 0, "ok",
+                            $"تحذير: فرع المستخدم '{name}' المحدد من الخادم ('{remote.BranchCode}') غير موجود محليًا على هذا الجهاز بعد؛ تم ربطه مؤقتًا بالفرع '{fallbackCode}' حتى تتم مزامنة الفروع.");
+                        MessageBox.Show(
+                            LanguageManager.IsArabic
+                                ? $"تنبيه: فرع هذا المستخدم ('{remote.BranchCode}') غير موجود على هذا الجهاز بعد. تم تسجيل الدخول مؤقتًا على فرع '{fallbackCode}' بدلًا منه. يُرجى مزامنة الفروع أو مراجعة فرع المستخدم من إعدادات صاحب الشركة."
+                                : $"Warning: this user's assigned branch ('{remote.BranchCode}') does not exist on this device yet. You have been signed in to branch '{fallbackCode}' instead, for now. Please sync branches or review this user's branch assignment from the owner settings.",
+                            "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
 
                     var newHash = PasswordSecurity.HashPassword(password);
                     if (localMatch != null)

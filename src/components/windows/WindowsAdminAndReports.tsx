@@ -137,7 +137,7 @@ export const DesktopReportsPanel: React.FC<{
         if (ev.entityType === 'Sale') {
           const s = (ev.payload.Sale ?? ev.payload.sale ?? ev.payload) as Record<string, unknown>;
           const tot = getNum(s, 'Total', 'total');
-          if (Boolean(s.IsReturn ?? s.isReturn)) returned += tot;
+          if (s.IsReturn ?? s.isReturn) returned += tot;
           else {
             gross += tot;
             count += 1;
