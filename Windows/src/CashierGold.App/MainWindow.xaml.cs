@@ -270,8 +270,11 @@ public partial class MainWindow : Window
                 // FIX84: أول مزامنة ناجحة في الجلسة تدفع كل حسابات (Owner/Admin) المحلية — بما فيها
                 // حساب "gold" — للسيرفر المركزي، عشان تسجيل الدخول من تطبيق الموبايل يشتغل من غير
                 // ما يحتاج المستخدم يعمل أي خطوة يدوية (فتح صفحة المستخدمين وحفظ الحساب مثلًا).
-                ownerUsersPushedThisSession = true;
-                _ = CentralClient.PushAllOwnerUsersAsync();
+                // الراية دي ما بقتش تتحط true إلا لو الدفعة نجحت فعلًا لكل الحسابات — فلو فشلت
+                // (مثلاً انقطاع شبكة مؤقت وقت إنشاء حساب جديد)، هتتعاد المحاولة في كل دورة
+                // مزامنة لاحقة لحد ما تنجح، بدل ما حساب يفضل عالق محليًا بس للأبد.
+                var pushedOk = await CentralClient.PushAllOwnerUsersAsync();
+                ownerUsersPushedThisSession = pushedOk;
             }
             var stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
             if (!cfg0.NotifySyncStatus) return;

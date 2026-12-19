@@ -139,6 +139,9 @@ public partial class LoginWindow : Window
                 .ToList()
                 .FirstOrDefault(x => string.Equals((x.UserName ?? "").Trim(), name, StringComparison.OrdinalIgnoreCase));
 
+            var settings = AppSettingsStore.Load();
+            var serverConfigured = !string.IsNullOrWhiteSpace(settings.ServerUrl) && !name.Equals("gold", StringComparison.OrdinalIgnoreCase);
+
             if (localMatch != null && localMatch.IsActive && PasswordSecurity.Verify(password, localMatch.PasswordHash))
             {
                 if (!localMatch.PasswordHash.StartsWith("PBKDF2$", StringComparison.OrdinalIgnoreCase))
@@ -147,83 +150,42 @@ public partial class LoginWindow : Window
                     db.SaveChanges();
                 }
 
+                // الحساب موجود محليًا وكلمة المرور صح، لكن ده وحده كان كافي يسمح بالدخول حتى لو
+                // الحساب اتعطّل أو اتغيّرت صلاحيته من لوحة الإدارة بعدين — طول ما كلمة المرور
+                // المحفوظة محليًا لسه هي نفسها، الجهاز كان أبدًا ما يرجع يسأل السيرفر تاني. ده
+                // معناه تعطيل مستخدم مركزيًا كان ممكن ما ينفّذش فورًا على جهاز متصل بالإنترنت.
+                // لو السيرفر متاح، نتأكد منه كمان قبل ما نكمّل الدخول؛ لو مش متاح (أوفلاين)
+                // نكمّل بالنسخة المحلية زي ما كان معمول، عشان الشغل يفضل شغال من غير إنترنت.
+                if (serverConfigured)
+                {
+                    var recheck = await CentralClient.TryRemoteLoginAsync(name, password, settings);
+                    if (recheck.Reachable)
+                    {
+                        if (!recheck.Ok)
+                        {
+                            // السيرفر اتصل بنجاح ورفض الحساب صراحة (معطّل، أو كلمة مرور اتغيّرت
+                            // هناك ولسه ما توصلش للجهاز ده). نعكس التعطيل محليًا كمان بدل ما
+                            // نسيب الحساب شغّال محليًا وهو ملغي مركزيًا.
+                            localMatch.IsActive = false;
+                            db.SaveChanges();
+                            ErrorText.Text = LanguageManager.IsArabic ? "اسم المستخدم أو كلمة المرور غير صحيحة." : "Invalid username or password.";
+                            return;
+                        }
+                        ApplyRemoteUserToLocal(db, localMatch, name, password, recheck, settings);
+                    }
+                }
+
                 Session.CurrentUser = localMatch;
                 DialogResult = true;
                 return;
             }
 
-            var settings = AppSettingsStore.Load();
-            if (!string.IsNullOrWhiteSpace(settings.ServerUrl) && !name.Equals("gold", StringComparison.OrdinalIgnoreCase))
+            if (serverConfigured)
             {
                 var remote = await CentralClient.TryRemoteLoginAsync(name, password, settings);
                 if (remote.Ok)
                 {
-                    // Map every real server role explicitly, and fail CLOSED to the least-privileged
-                    // local role (Cashier) for anything unrecognized (null, a typo, a future role the
-                    // desktop client doesn't know about yet) — never fail open to Owner, which would
-                    // silently grant full local access on an unexpected/garbled server response.
-                    var normalizedRole = (remote.Role ?? "").Trim().ToLowerInvariant() switch
-                    {
-                        "admin" => "Admin",
-                        "owner" => "Owner",
-                        "manager" => "Manager",
-                        "cashier" => "Cashier",
-                        _ => "Cashier"
-                    };
-
-                    var branches = db.Branches.ToList();
-                    var matchedAssignedBranch = !string.IsNullOrWhiteSpace(remote.BranchCode)
-                        ? branches.FirstOrDefault(b => string.Equals(b.Code, remote.BranchCode, StringComparison.OrdinalIgnoreCase))
-                        : null;
-                    // The server told us which branch this user is assigned to, but no local
-                    // branch with that code exists yet (eg. this branch hasn't synced down to
-                    // this device). Falling back silently to the device's own configured branch,
-                    // or to whichever branch happens to be first, used to attach the user to the
-                    // wrong branch with no indication to anyone that it happened — every sale,
-                    // shift and report they create afterward would silently land on the wrong
-                    // branch. Warn visibly instead, so the mismatch gets noticed and fixed
-                    // (branch sync, or correcting the server-side assignment) rather than
-                    // silently corrupting which branch this user's data belongs to.
-                    var assignedBranchMissingLocally = !string.IsNullOrWhiteSpace(remote.BranchCode) && matchedAssignedBranch == null;
-                    var branch = matchedAssignedBranch
-                        ?? branches.FirstOrDefault(b => string.Equals(b.Code, settings.BranchCode, StringComparison.OrdinalIgnoreCase))
-                        ?? branches.FirstOrDefault();
-                    if (assignedBranchMissingLocally)
-                    {
-                        var fallbackCode = branch?.Code ?? "-";
-                        SyncLog.Add(settings.BranchCode, "info", "Login", 0, "ok",
-                            $"تحذير: فرع المستخدم '{name}' المحدد من الخادم ('{remote.BranchCode}') غير موجود محليًا على هذا الجهاز بعد؛ تم ربطه مؤقتًا بالفرع '{fallbackCode}' حتى تتم مزامنة الفروع.");
-                        MessageBox.Show(
-                            LanguageManager.IsArabic
-                                ? $"تنبيه: فرع هذا المستخدم ('{remote.BranchCode}') غير موجود على هذا الجهاز بعد. تم تسجيل الدخول مؤقتًا على فرع '{fallbackCode}' بدلًا منه. يُرجى مزامنة الفروع أو مراجعة فرع المستخدم من إعدادات صاحب الشركة."
-                                : $"Warning: this user's assigned branch ('{remote.BranchCode}') does not exist on this device yet. You have been signed in to branch '{fallbackCode}' instead, for now. Please sync branches or review this user's branch assignment from the owner settings.",
-                            "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }
-
-                    var newHash = PasswordSecurity.HashPassword(password);
-                    if (localMatch != null)
-                    {
-                        localMatch.PasswordHash = newHash;
-                        localMatch.Role = normalizedRole;
-                        localMatch.DisplayName = string.IsNullOrWhiteSpace(remote.DisplayName) ? localMatch.UserName : remote.DisplayName!;
-                        localMatch.BranchId = branch?.Id ?? localMatch.BranchId ?? 1;
-                        localMatch.IsActive = true;
-                    }
-                    else
-                    {
-                        localMatch = new AppUser
-                        {
-                            UserName = name,
-                            PasswordHash = newHash,
-                            DisplayName = string.IsNullOrWhiteSpace(remote.DisplayName) ? name : remote.DisplayName!,
-                            Role = normalizedRole,
-                            BranchId = branch?.Id ?? 1,
-                            IsActive = true
-                        };
-                        db.Users.Add(localMatch);
-                    }
-                    db.SaveChanges();
-
+                    localMatch = ApplyRemoteUserToLocal(db, localMatch, name, password, remote, settings);
                     Session.CurrentUser = localMatch;
                     DialogResult = true;
                     return;
@@ -241,5 +203,78 @@ public partial class LoginWindow : Window
             _loggingIn = false;
             LoginButton.IsEnabled = true;
         }
+    }
+
+    // يطبّق أحدث حالة معروفة من السيرفر (الصلاحية، الاسم الظاهر، الفرع) على نسخة المستخدم
+    // المحلية — سواء كان login جديد بالكامل أو مجرد تأكيد لحساب نجح محليًا بالفعل. مُستخرجة في
+    // دالة واحدة عشان تتستخدم في الحالتين من غير ما يتكرر نفس منطق تعيين الفرع والتحذير.
+    static AppUser ApplyRemoteUserToLocal(AppDbContext db, AppUser? localMatch, string name, string password, CentralClient.RemoteLoginResult remote, SyncSettings settings)
+    {
+        // Map every real server role explicitly, and fail CLOSED to the least-privileged
+        // local role (Cashier) for anything unrecognized (null, a typo, a future role the
+        // desktop client doesn't know about yet) — never fail open to Owner, which would
+        // silently grant full local access on an unexpected/garbled server response.
+        var normalizedRole = (remote.Role ?? "").Trim().ToLowerInvariant() switch
+        {
+            "admin" => "Admin",
+            "owner" => "Owner",
+            "manager" => "Manager",
+            "cashier" => "Cashier",
+            _ => "Cashier"
+        };
+
+        var branches = db.Branches.ToList();
+        var matchedAssignedBranch = !string.IsNullOrWhiteSpace(remote.BranchCode)
+            ? branches.FirstOrDefault(b => string.Equals(b.Code, remote.BranchCode, StringComparison.OrdinalIgnoreCase))
+            : null;
+        // The server told us which branch this user is assigned to, but no local
+        // branch with that code exists yet (eg. this branch hasn't synced down to
+        // this device). Falling back silently to the device's own configured branch,
+        // or to whichever branch happens to be first, used to attach the user to the
+        // wrong branch with no indication to anyone that it happened — every sale,
+        // shift and report they create afterward would silently land on the wrong
+        // branch. Warn visibly instead, so the mismatch gets noticed and fixed
+        // (branch sync, or correcting the server-side assignment) rather than
+        // silently corrupting which branch this user's data belongs to.
+        var assignedBranchMissingLocally = !string.IsNullOrWhiteSpace(remote.BranchCode) && matchedAssignedBranch == null;
+        var branch = matchedAssignedBranch
+            ?? branches.FirstOrDefault(b => string.Equals(b.Code, settings.BranchCode, StringComparison.OrdinalIgnoreCase))
+            ?? branches.FirstOrDefault();
+        if (assignedBranchMissingLocally)
+        {
+            var fallbackCode = branch?.Code ?? "-";
+            SyncLog.Add(settings.BranchCode, "info", "Login", 0, "ok",
+                $"تحذير: فرع المستخدم '{name}' المحدد من الخادم ('{remote.BranchCode}') غير موجود محليًا على هذا الجهاز بعد؛ تم ربطه مؤقتًا بالفرع '{fallbackCode}' حتى تتم مزامنة الفروع.");
+            MessageBox.Show(
+                LanguageManager.IsArabic
+                    ? $"تنبيه: فرع هذا المستخدم ('{remote.BranchCode}') غير موجود على هذا الجهاز بعد. تم تسجيل الدخول مؤقتًا على فرع '{fallbackCode}' بدلًا منه. يُرجى مزامنة الفروع أو مراجعة فرع المستخدم من إعدادات صاحب الشركة."
+                    : $"Warning: this user's assigned branch ('{remote.BranchCode}') does not exist on this device yet. You have been signed in to branch '{fallbackCode}' instead, for now. Please sync branches or review this user's branch assignment from the owner settings.",
+                "Cashier Gold", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        var newHash = PasswordSecurity.HashPassword(password);
+        if (localMatch != null)
+        {
+            localMatch.PasswordHash = newHash;
+            localMatch.Role = normalizedRole;
+            localMatch.DisplayName = string.IsNullOrWhiteSpace(remote.DisplayName) ? localMatch.UserName : remote.DisplayName!;
+            localMatch.BranchId = branch?.Id ?? localMatch.BranchId ?? 1;
+            localMatch.IsActive = true;
+        }
+        else
+        {
+            localMatch = new AppUser
+            {
+                UserName = name,
+                PasswordHash = newHash,
+                DisplayName = string.IsNullOrWhiteSpace(remote.DisplayName) ? name : remote.DisplayName!,
+                Role = normalizedRole,
+                BranchId = branch?.Id ?? 1,
+                IsActive = true
+            };
+            db.Users.Add(localMatch);
+        }
+        db.SaveChanges();
+        return localMatch;
     }
 }

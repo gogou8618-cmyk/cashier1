@@ -151,13 +151,20 @@ public static class CentralClient
         }
     }
 
-    public sealed record RemoteLoginResult(bool Ok, string? DisplayName, string? Role, string? BranchCode, string? Error);
+    // Reachable=false means the server could not be contacted at all (offline/timeout/DNS/etc.) —
+    // callers should fall back to trusting the local cached account in that case, to keep the
+    // app usable offline. Reachable=true with Ok=false means the server WAS contacted and
+    // explicitly rejected the login (wrong password, deactivated account, …) — callers should
+    // honor that rejection even if a locally cached password still matches, so a deactivation
+    // or role change made centrally takes effect immediately on a connected device instead of
+    // only the next time the user's password happens to change.
+    public sealed record RemoteLoginResult(bool Ok, string? DisplayName, string? Role, string? BranchCode, string? Error, bool Reachable = true);
 
     public static async Task<RemoteLoginResult> TryRemoteLoginAsync(string username, string password, SyncSettings? s = null)
     {
         s ??= AppSettingsStore.Load();
         if (string.IsNullOrWhiteSpace(s.ServerUrl))
-            return new RemoteLoginResult(false, null, null, null, null);
+            return new RemoteLoginResult(false, null, null, null, null, Reachable: false);
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Clamp(s.TimeoutSeconds, 4, 15)));
@@ -175,7 +182,7 @@ public static class CentralClient
                     if (doc.RootElement.TryGetProperty("error", out var ep)) err = ep.GetString();
                 }
                 catch { }
-                return new RemoteLoginResult(false, null, null, null, err);
+                return new RemoteLoginResult(false, null, null, null, err, Reachable: true);
             }
             using var okDoc = JsonDocument.Parse(body);
             var root = okDoc.RootElement;
@@ -185,36 +192,43 @@ public static class CentralClient
             // a malformed/incomplete login response to the most-privileged role.
             var role = root.TryGetProperty("role", out var rp) ? rp.GetString() : "Cashier";
             var br = root.TryGetProperty("branchCode", out var bp) && bp.ValueKind == JsonValueKind.String ? bp.GetString() : null;
-            return new RemoteLoginResult(true, disp, role, br, null);
+            return new RemoteLoginResult(true, disp, role, br, null, Reachable: true);
         }
         catch (Exception ex)
         {
-            return new RemoteLoginResult(false, null, null, null, ex.Message);
+            return new RemoteLoginResult(false, null, null, null, ex.Message, Reachable: false);
         }
     }
 
-    public static async Task PushAllOwnerUsersAsync(SyncSettings? s = null)
+    // يرجع true فقط لو كل الحسابات اتبعتت للسيرفر بنجاح. أي فشل (ولو لحساب واحد بس، غالبًا بسبب
+    // انقطاع الشبكة مؤقتًا) يرجّع false عشان الاستدعاء يُعاد لاحقًا بدل ما يتعامل معاه كأنه "خلص"
+    // لمجرد إنه اتحاول مرة واحدة — ده كان بالضبط سبب إن حساب جديد اتعمل والشبكة مقطوعة وقتها
+    // يفضل أبدًا ما يوصل للسيرفر لبقية الجلسة.
+    public static async Task<bool> PushAllOwnerUsersAsync(SyncSettings? s = null)
     {
         try
         {
             s ??= AppSettingsStore.Load();
-            if (string.IsNullOrWhiteSpace(s.ServerUrl) || string.IsNullOrWhiteSpace(s.SyncKey)) return;
+            if (string.IsNullOrWhiteSpace(s.ServerUrl) || string.IsNullOrWhiteSpace(s.SyncKey)) return false;
             using var db = new AppDbContext();
             var branches = db.Branches.AsNoTracking().ToDictionary(b => b.Id, b => b.Code);
             var syncableUsers = db.Users.AsNoTracking()
                 .ToList()
                 .Where(u => !u.Role.Trim().Equals("Admin", StringComparison.OrdinalIgnoreCase) && !u.UserName.Trim().Equals("gold", StringComparison.OrdinalIgnoreCase))
                 .ToList();
+            var allOk = true;
             foreach (var u in syncableUsers)
             {
                 var isStaff = u.Role.Trim().Equals("Manager", StringComparison.OrdinalIgnoreCase) || u.Role.Trim().Equals("Cashier", StringComparison.OrdinalIgnoreCase);
                 var bc = u.BranchId.HasValue && branches.TryGetValue(u.BranchId.Value, out var code)
                     ? code
                     : (isStaff ? s.BranchCode : null);
-                await PushOwnerUserAsync(u.UserName, u.PasswordHash, u.Role, u.DisplayName, u.IsActive, bc, s);
+                var push = await PushOwnerUserAsync(u.UserName, u.PasswordHash, u.Role, u.DisplayName, u.IsActive, bc, s);
+                if (!push.ok) allOk = false;
             }
+            return allOk;
         }
-        catch (Exception ex) { SyncLog.Add((s ?? AppSettingsStore.Load()).BranchCode, "push", "تحديث كل حسابات دخول الموبايل", 0, "fail", ex.Message); }
+        catch (Exception ex) { SyncLog.Add((s ?? AppSettingsStore.Load()).BranchCode, "push", "تحديث كل حسابات دخول الموبايل", 0, "fail", ex.Message); return false; }
     }
 
     /// يرجع (ok, رسالة، role) — role: owner | branch | "" .
