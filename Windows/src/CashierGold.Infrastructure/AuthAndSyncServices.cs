@@ -169,16 +169,19 @@ public sealed class SyncService
                     // نتوقف عنده ونحتفظ بالمؤشر القديم حتى لا نتجاوز حدثًا لم يُطبّق.
                     // أحداث فرعنا نفسه تُطبَّق فقط لو كانت من الأنواع اللي بتأثر على المخزون المشترك بين
                     // أكتر من جهاز/كاشير بنفس الفرع: "StockDelta" (مشاركة رصيد مخزن)، "StockAdjustment"
-                    // (تسوية مخزون من الموبايل)، أو "Purchase"/"PurchaseEdit" (فاتورة استلام بضاعة أو
-                    // تعديل عليها من جهاز/واجهة تانية بنفس الفرع). أي نوع آخر بنفس الفرع (Sale/Return/...)
-                    // يُتجاهل عمدًا لمنع ازدواج الفواتير/الشفتات محليًا.
+                    // (تسوية مخزون من الموبايل)، "Purchase"/"PurchaseEdit" (فاتورة استلام بضاعة أو
+                    // تعديل عليها من جهاز/واجهة تانية بنفس الفرع)، أو "Return" (مرتجع من الموبايل بيرجّع
+                    // المخزون زي فاتورة الاستلام). أي نوع آخر بنفس الفرع (Sale/...) يُتجاهل عمدًا لمنع
+                    // ازدواج الفواتير/الشفتات محليًا.
                     // ملحوظة: لما بند "Purchase"/"PurchaseEdit" اتضاف لمرشّح السيرفر في handlePull، كان
                     // المفروض يتضاف هنا كمان في نفس اللحظة — نسيان ده خلّى الإصلاح وقتها كود ميت فعليًا:
                     // الحدث كان يوصل من السيرفر لكن يتم تجاهله هنا قبل ما يوصل لمعالج Purchase/PurchaseEdit،
                     // وكمان كان المؤشر (LastServerEventId) بيتقدم بعده فيضيع الحدث نهائيًا بدل ما يُعاد لاحقًا.
+                    // نفس الدرس اتطبّق هنا من البداية مع "Return" عشان ما يتكررش.
                     var sameBranch = evt.BranchCode.Equals(branchCodeForSync, StringComparison.OrdinalIgnoreCase);
                     if (!sameBranch || evt.Event.EntityType == "StockDelta" || evt.Event.EntityType == "StockAdjustment"
-                        || evt.Event.EntityType == "Purchase" || evt.Event.EntityType == "PurchaseEdit")
+                        || evt.Event.EntityType == "Purchase" || evt.Event.EntityType == "PurchaseEdit"
+                        || evt.Event.EntityType == "Return")
                     {
                         var applied = await ApplyRemoteAsync(db, evt.Event);
                         if (!applied)
@@ -262,7 +265,11 @@ public sealed class SyncService
             var target = whList.FirstOrDefault(w => w.Name == wantedWh) ?? whList.FirstOrDefault();
             if (target == null) return false;
             var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
-            if (prod == null) return true; // منتج غير معروف محليًا بعد — سيُعاد المحاولة لاحقًا عند مزامنة المنتجات، لا نفشل المزامنة كلها
+            // لازم نرجّع false هنا، مش true: نفس الخطأ اللي اتصلّح في StockAdjustment (بند 6 من
+            // القائمة الأصلية) وكان لسه موجود هنا — رجوع true كان معناه "اعتبره متطبَّق" فيتقدّم
+            // المؤشر (LastServerEventId) ويضيع الحدث للأبد بدل ما يُعاد تطبيقه لاحقًا لما المنتج
+            // يوصل من مزامنة المنتجات.
+            if (prod == null) return false;
             new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "RemoteStockDelta", reference, 1);
             await db.SaveChangesAsync();
             SyncLog.Add(settingsNow.BranchCode, "info", "StockDelta", 1, "ok", $"تحديث رصيد مشترك: {prod.Name} {(qty >= 0 ? "+" : "")}{qty:0.###}");
@@ -377,6 +384,21 @@ public sealed class SyncService
             var target = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).OrderBy(w => w.Id).FirstOrDefault();
             if (target == null) return false;
             var invoiceNo = p["Purchase"]?["InvoiceNo"]?.ToString() ?? evt.EventId;
+            // لازم صف Purchase محلي كمان (مش بس حركة المخزون) عشان الفاتورة نفسها تظهر في شاشة
+            // سجل المشتريات على هذا الجهاز، مش بس تحديث الكمية بصمت بدون أي أثر للفاتورة.
+            // المطابقة بين الأجهزة بـ(InvoiceNo, BranchId) وليس بالـId المحلي المتسلسل، لأن الـId
+            // يختلف بطبيعته من جهاز لآخر.
+            var localPurchase = db.Purchases.FirstOrDefault(x => x.BranchId == bid.Value && x.InvoiceNo == invoiceNo);
+            if (localPurchase == null)
+            {
+                var purchaseUserId = Session.CurrentUser?.Id ?? db.Users.Select(u => u.Id).FirstOrDefault();
+                if (purchaseUserId == 0) return false; // لا يوجد مستخدم محلي بعد؛ أعِد المحاولة لاحقًا
+                decimal.TryParse(p["Purchase"]?["Total"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var declaredTotal);
+                var createdAt = DateTime.TryParse(p["Purchase"]?["CreatedAt"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsedCreatedAt) ? parsedCreatedAt.ToLocalTime() : DateTime.Now;
+                localPurchase = new Purchase { InvoiceNo = invoiceNo, BranchId = bid.Value, WarehouseId = target.Id, UserId = purchaseUserId, Total = declaredTotal, CreatedAt = createdAt };
+                db.Purchases.Add(localPurchase);
+                await db.SaveChangesAsync();
+            }
             var appliedAny = false;
             // مرجع مستقل لكل صنف (مش لكل الفاتورة) عشان لو فشل تطبيق صنف في النص (مثلاً منتج
             // جديد ومفيش فئة/وحدة محليًا بعد)، الأصناف اللي قبله تفضل متطبّقة ومحاولة إعادة
@@ -390,18 +412,24 @@ public sealed class SyncService
                 var reference = "PUR:" + evt.EventId + ":" + i;
                 if (db.StockMovements.Any(m => m.Reference == reference)) continue; // هذا الصنف طُبِّق سابقًا
                 var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+                decimal.TryParse(item["UnitPrice"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var unitPrice);
                 if (prod == null)
                 {
                     var categoryId = db.Categories.Select(x => (int?)x.Id).FirstOrDefault();
                     var unitId = db.Units.Select(x => (int?)x.Id).FirstOrDefault();
                     if (categoryId == null || unitId == null) return false; // لا فئة/وحدة محليًا بعد؛ أعِد محاولة هذا الحدث لاحقًا
-                    decimal.TryParse(item["UnitPrice"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var purchasePrice);
                     var name = item["Name"]?.ToString();
-                    prod = new Product { Barcode = barcode, Name = string.IsNullOrWhiteSpace(name) ? barcode : name, Sku = barcode, PurchasePrice = purchasePrice, CategoryId = categoryId.Value, UnitId = unitId.Value, IsActive = true };
+                    prod = new Product { Barcode = barcode, Name = string.IsNullOrWhiteSpace(name) ? barcode : name, Sku = barcode, PurchasePrice = unitPrice, CategoryId = categoryId.Value, UnitId = unitId.Value, IsActive = true };
                     db.Products.Add(prod);
                     await db.SaveChangesAsync();
                 }
                 new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "RemotePurchase", reference, 1);
+                if (!db.PurchaseItems.Any(x => x.PurchaseId == localPurchase.Id && x.ProductId == prod.Id))
+                {
+                    decimal.TryParse(item["Total"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var lineTotal);
+                    if (lineTotal <= 0) lineTotal = decimal.Round(qty * unitPrice, 2, MidpointRounding.AwayFromZero);
+                    db.PurchaseItems.Add(new PurchaseItem { PurchaseId = localPurchase.Id, ProductId = prod.Id, Quantity = qty, UnitPrice = unitPrice, Total = lineTotal });
+                }
                 await db.SaveChangesAsync();
                 appliedAny = true;
             }
@@ -426,6 +454,13 @@ public sealed class SyncService
             var target = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).OrderBy(w => w.Id).FirstOrDefault();
             if (target == null) return false;
             var invoiceNo = p["Purchase"]?["InvoiceNo"]?.ToString() ?? evt.EventId;
+            // نفس مبدأ معالج Purchase: نطابق الفاتورة المحلية بـ(InvoiceNo, BranchId) لأن الـId
+            // المتسلسل يختلف بين الأجهزة. لو الفاتورة نفسها لسه ما وصلتش لهذا الجهاز (مثلاً حدث
+            // Purchase الأصلي معلّق على نفس المزامنة ولسه ما اتطبّقش)، نكتفي بتحديث المخزون فقط
+            // (زي ما كان بيحصل قبل هذا التحسين) ونأجّل تحديث سطر الفاتورة المحلي لمرة لاحقة —
+            // الـEventId بتاع Purchase نفسه هيوصل قبل أو مع نفس الدفعة لأنه بيتسجّل واتُبِّق أولاً
+            // على السيرفر، لكن لسنا نفشل كل العملية لو حصل تأخير.
+            var localPurchase = db.Purchases.FirstOrDefault(x => x.BranchId == bid.Value && x.InvoiceNo == invoiceNo);
             var appliedAny = false;
             for (int i = 0; i < adjustments.Count; i++)
             {
@@ -440,10 +475,73 @@ public sealed class SyncService
                 // بدل ما التعديل يضيع نهائيًا.
                 if (prod == null) return false;
                 new InventoryService().ApplyMovement(db, target.Id, prod.Id, delta, "RemotePurchaseEdit", reference, 1);
+                if (localPurchase != null)
+                {
+                    var localItem = db.PurchaseItems.FirstOrDefault(x => x.PurchaseId == localPurchase.Id && x.ProductId == prod.Id);
+                    if (localItem == null)
+                    {
+                        // الصنف ده أُضيف للفاتورة لأول مرة عبر التعديل (مش موجود في الفاتورة الأصلية محليًا).
+                        db.PurchaseItems.Add(new PurchaseItem { PurchaseId = localPurchase.Id, ProductId = prod.Id, Quantity = Math.Max(0, delta), UnitPrice = prod.PurchasePrice, Total = decimal.Round(Math.Max(0, delta) * prod.PurchasePrice, 2, MidpointRounding.AwayFromZero) });
+                    }
+                    else
+                    {
+                        var newQty = localItem.Quantity + delta;
+                        if (newQty <= 0) db.PurchaseItems.Remove(localItem);
+                        else { localItem.Quantity = newQty; localItem.Total = decimal.Round(newQty * localItem.UnitPrice, 2, MidpointRounding.AwayFromZero); }
+                    }
+                }
                 await db.SaveChangesAsync();
                 appliedAny = true;
             }
+            if (localPurchase != null && appliedAny)
+            {
+                localPurchase.Total = db.PurchaseItems.Where(x => x.PurchaseId == localPurchase.Id).ToList().Sum(x => x.Total);
+                await db.SaveChangesAsync();
+            }
             if (appliedAny) SyncLog.Add(settingsNow.BranchCode, "info", "PurchaseEdit", adjustments.Count, "ok", $"تعديل فاتورة مشتريات من جهاز آخر: {invoiceNo}");
+            return true;
+        }
+
+        if (evt.EntityType == "Return" && evt.Operation == "Create")
+        {
+            // مرتجع بيع أُنشئ من تطبيق الموبايل (Android) لنفس الفرع. المرتجع بيرجّع المخزون
+            // زي فاتورة استلام بضاعة (Purchase)، فبنطبّقه بنفس أسلوب معالج Purchase أعلاه —
+            // مرجع مستقل لكل صنف عشان لو فشل تطبيق صنف في النص يفضل اللي قبله متطبّق ولا
+            // يتكرر عند إعادة المحاولة. الحمولة بالشكل: { Sale: {InvoiceNo,...}, OriginalInvoiceNo,
+            // EmployeeName, BranchCode, WarehouseName, Items: [{Barcode,Name,Quantity,UnitPrice,Total}] }
+            // (نفس الشكل اللي بينشئه handleMobileReturn على السيرفر). قبل هذا الإصلاح، استعلام
+            // pull على السيرفر ما كانش بيسحب نوع "Return" أصلًا بنفس الفرع، فمرتجع الموبايل كان
+            // لا يصل لمخزون ويندوز المحلي نهائيًا.
+            System.Text.Json.Nodes.JsonObject? p;
+            try { p = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject; }
+            catch (JsonException) { return false; }
+            if (p == null) return false;
+            var items = p["Items"] as System.Text.Json.Nodes.JsonArray;
+            if (items == null || items.Count == 0) return true; // لا أصناف فعلية في المرتجع
+            var settingsNow = AppSettingsStore.Load();
+            var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
+            if (bid == null) return false;
+            var target = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).OrderBy(w => w.Id).FirstOrDefault();
+            if (target == null) return false;
+            var originalInvoiceNo = p["OriginalInvoiceNo"]?.ToString() ?? evt.EventId;
+            var appliedAny = false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] is not System.Text.Json.Nodes.JsonObject item) continue;
+                var barcode = item["Barcode"]?.ToString() ?? "";
+                if (string.IsNullOrWhiteSpace(barcode)) continue;
+                if (!decimal.TryParse(item["Quantity"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty) || qty <= 0) continue;
+                var reference = "RET:" + evt.EventId + ":" + i;
+                if (db.StockMovements.Any(m => m.Reference == reference)) continue; // هذا الصنف طُبِّق سابقًا
+                var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+                // نفس منطق بند 6: منتج غير معروف محليًا بعد → false عشان يتعاد تطبيقه لاحقًا بدل
+                // ما المرتجع يضيع نهائيًا (بدل ما نرجّع true ونعتبره مطبّقًا بالخطأ).
+                if (prod == null) return false;
+                new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "RemoteReturn", reference, 1);
+                await db.SaveChangesAsync();
+                appliedAny = true;
+            }
+            if (appliedAny) SyncLog.Add(settingsNow.BranchCode, "info", "Return", items.Count, "ok", $"استلام مرتجع من تطبيق الموبايل: {originalInvoiceNo}");
             return true;
         }
 

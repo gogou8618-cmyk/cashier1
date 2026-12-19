@@ -521,6 +521,23 @@ ok(
   "جهاز الويندوز بنفس الفرع يستلم تسوية المخزون التي أنشأها الموبايل"
 );
 
+// منتج أنشأه حساب موبايل بصلاحية مدير/كاشير (وليس صاحب شركة) يُخزَّن بـ branch_code الخاص
+// بفرعه هو وليس "CENTRAL"، فيجب أن يصل لجهاز ويندوز في نفس هذا الفرع رغم تطابق كود الفرع
+// (بند من تقرير المراجعة الخارجية: شرط استعلام pull السابق كان يسحب Product/Branch فقط لو
+// اختلف branch_code عن الفرع الطالب، فكان هذا المنتج يختفي تمامًا عن أجهزة ويندوز في نفس فرعه).
+// الباركود "111" له سعر موحّد معتمد بالفعل (50)، فإرسال نفس السعر من مدير غير صاحب الشركة
+// لا يدخل قائمة انتظار اعتماد الأسعار (held=1) ويبقى held=0 فيصلح لاختبار استعلام pull.
+const mgrMobileProduct = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "mgr-product-1", branchCode: "BR1", entityType: "Product", operation: "Upsert", payload: { Barcode: "111", Name: "خاتم معدّل الاسم", SalePrice: 50 } })
+}), env);
+ok(mgrMobileProduct.status === 201, "قبول منتج أنشأه مدير الفرع من الموبايل");
+const windowsPullAfterMgrProduct = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1&deviceId=windows-desktop-1", b1);
+ok(
+  windowsPullAfterMgrProduct.j.events.some(e => e.event.entityType === "Product" && JSON.parse(e.event.payload).Barcode === "111" && JSON.parse(e.event.payload).Name === "خاتم معدّل الاسم"),
+  "جهاز الويندوز بنفس فرع المدير يستلم المنتج الذي أنشأه عبر الموبايل رغم تطابق كود الفرع"
+);
+
 // فاتورة مشتريات (وتعديل عليها) من الموبايل بنفس الفرع يجب أن تصل لجهاز ويندوز في نفس
 // الفرع عبر /api/sync/pull، بنفس منطق StockAdjustment أعلاه (بند 5 من القائمة: المشتريات
 // والمشتريات المعدّلة كانت مستبعدة تمامًا من استعلام pull لنفس الفرع).
@@ -862,6 +879,15 @@ const cashierReturnRes = await worker.fetch(new Request("https://x/api/mobile/re
 }), env);
 const cashierReturnJson = await cashierReturnRes.json();
 ok(cashierReturnRes.status === 201 && cashierReturnJson.total === 50, "المرتجع الجزئي يعيد نصف صافي الفاتورة بعد خصم الخصم الأصلي");
+// مرتجع أنشأه حساب الموبايل (الكاشير) بنفس الفرع يجب أن يصل لجهاز ويندوز في نفس الفرع عبر
+// /api/sync/pull، بنفس منطق StockAdjustment/Purchase أعلاه (بند من تقرير المراجعة الخارجية:
+// استعلام pull كان بلا أي شرط لنوع 'Return' إطلاقًا، فمرتجع الموبايل كان لا يصل لمخزون
+// ويندوز المحلي نهائيًا، حتى لو كان جهاز ويندوز في نفس الفرع).
+const windowsPullAfterReturn = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1&deviceId=windows-desktop-1", b1);
+ok(
+  windowsPullAfterReturn.j.events.some(e => e.event.entityType === "Return" && e.event.eventId === cashierReturnJson.eventId),
+  "جهاز الويندوز بنفس الفرع يستلم مرتجع الموبايل عبر sync pull"
+);
 // Relative to actual run time (not a hardcoded wall-clock literal) so the manager's
 // return just below is never wrongly excluded as "before shift start" depending on
 // what time of day the suite happens to run.

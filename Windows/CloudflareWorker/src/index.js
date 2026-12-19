@@ -818,7 +818,16 @@ async function handlePull(url, env, auth) {
   }
   const rs = await env.DB.prepare(
     "SELECT id,event_id,company,branch_code,device_id,entity_type,operation,payload,created_at FROM events WHERE company=? AND id>? AND held=0 AND (" +
-    "(UPPER(branch_code)<>UPPER(?) AND (entity_type IN ('Product','Branch') OR (entity_type='Transfer' AND UPPER(COALESCE(json_extract(payload,'$.ToBranchCode'),''))=UPPER(?))))" +
+    // Product/Branch are shared, company-wide catalog data, not branch-scoped business
+    // events — every branch needs every Product regardless of which branch created it.
+    // Previously this only pulled them when branch_code DIFFERED from the requesting
+    // branch, so a Product created by a Manager/Cashier mobile account (whose events are
+    // stored under their own specific branch_code, not "CENTRAL") was silently invisible
+    // to every Windows device AT THAT SAME BRANCH. Now it pulls Product/Branch regardless
+    // of branch, excluding only the originating device itself.
+    "(entity_type IN ('Product','Branch') AND COALESCE(device_id,'')<>?)" +
+    " OR " +
+    "(UPPER(branch_code)<>UPPER(?) AND entity_type='Transfer' AND UPPER(COALESCE(json_extract(payload,'$.ToBranchCode'),''))=UPPER(?))" +
     " OR " +
     "(entity_type='StockDelta' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
     " OR " +
@@ -834,8 +843,13 @@ async function handlePull(url, env, auth) {
     // same way StockAdjustment/StockDelta already do. Without this, a purchase entered on
     // one register was silently invisible to every other register at the same branch.
     "(entity_type IN ('Purchase','PurchaseEdit') AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
+    " OR " +
+    // A Return (refund) recorded from a mobile device at this same branch restores stock
+    // just like a Purchase does, and was entirely absent from this filter — a mobile
+    // return never reached Windows's local stock count at all.
+    "(entity_type='Return' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
     ") ORDER BY id LIMIT 200"
-  ).bind(auth.companyCode, after, branch, branch, branch, deviceId, branch, deviceId, branch, deviceId).all();
+  ).bind(auth.companyCode, after, deviceId, branch, branch, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId).all();
   const events = (rs.results || []).map(r => ({ serverId: r.id, branchCode: r.branch_code, event: { eventId: r.event_id, companyCode: r.company, deviceId: r.device_id, branchCode: r.branch_code, entityType: r.entity_type, operation: r.operation, payload: r.payload, createdAt: r.created_at } }));
   await log(env, branch, "pull", null, events.length, "ok", null, auth.companyCode);
   if (branch) await env.DB.prepare("UPDATE branches SET last_sync_ok=?,last_seen=? WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(now(), now(), branch, auth.companyCode).run();

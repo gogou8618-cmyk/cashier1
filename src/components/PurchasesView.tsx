@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr, trErrMessage } from '../i18n';
@@ -59,6 +59,13 @@ export const PurchasesView: React.FC<Props> = ({
   const [purchaseEditSyncWarning, setPurchaseEditSyncWarning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [detailPurchase, setDetailPurchase] = useState<(ParsedPurchase & { user: string }) | null>(null);
+  // Stable per-line requestId across retry attempts of the SAME edit (same invoice, barcode and
+  // delta), keyed so a retry after a partial failure re-sends the same requestId instead of a
+  // fresh crypto.randomUUID() each time. Without this, retrying a partially-failed batch could
+  // bypass the server's requestId-based dedup and double-apply an already-succeeded stock
+  // adjustment. A genuinely different edit (a different delta for the same line) still gets its
+  // own fresh id, since the key includes the delta value.
+  const purchaseEditRequestIdsRef = useRef<Map<string, string>>(new Map());
   const [editQtys, setEditQtys] = useState<number[]>([]);
 
   // Desktop PurchasesPage multi-line invoice builder
@@ -276,14 +283,27 @@ export const PurchasesView: React.FC<Props> = ({
     setSubmitting(true);
     setError(null);
     try {
+      const skippedBarcodes: string[] = [];
       for (let i = 0; i < detailPurchase.items.length; i++) {
         const orig = detailPurchase.items[i];
         const nextQty = Number(editQtys[i] ?? orig.quantity);
-        if (!Number.isFinite(nextQty) || nextQty < 0) continue;
+        if (!Number.isFinite(nextQty) || nextQty < 0) {
+          skippedBarcodes.push(orig.barcode);
+          continue;
+        }
         const delta = nextQty - orig.quantity;
         if (Math.abs(delta) > 0.0001) {
+          // Stable requestId per (invoice, barcode, delta): a retry of this exact edit after a
+          // partial failure resends the same id, so the server's dedup prevents double-applying
+          // an already-succeeded line; a later, genuinely different delta gets a fresh id.
+          const key = `${detailPurchase.invoiceNo}:${orig.barcode}:${delta}`;
+          let requestId = purchaseEditRequestIdsRef.current.get(key);
+          if (!requestId) {
+            requestId = crypto.randomUUID();
+            purchaseEditRequestIdsRef.current.set(key, requestId);
+          }
           await client.createMobileOperation({
-            requestId: crypto.randomUUID(),
+            requestId,
             branchCode: detailPurchase.branchCode,
             entityType: 'StockAdjustment',
             operation: 'Create',
@@ -295,7 +315,17 @@ export const PurchasesView: React.FC<Props> = ({
           });
         }
       }
-      setMessage(tr(english, 'تم حفظ تعديلات كميات فاتورة المشتريات وتحديث المخزن.', 'Purchase quantities updated and synced to stock.'));
+      if (skippedBarcodes.length > 0) {
+        setMessage(
+          tr(
+            english,
+            `تم حفظ التعديلات الصحيحة. تم تجاهل أصناف بكميات غير صالحة: ${skippedBarcodes.join('، ')}`,
+            `Valid changes saved. Ignored invalid quantities for: ${skippedBarcodes.join(', ')}`,
+          ),
+        );
+      } else {
+        setMessage(tr(english, 'تم حفظ تعديلات كميات فاتورة المشتريات وتحديث المخزن.', 'Purchase quantities updated and synced to stock.'));
+      }
       setDetailPurchase(null);
       await load();
     } catch (err) {
