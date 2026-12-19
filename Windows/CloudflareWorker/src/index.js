@@ -827,8 +827,15 @@ async function handlePull(url, env, auth) {
     // a StockDelta already does. Without this, mobile-originated stock adjustments were
     // silently invisible to Windows.
     "(entity_type='StockAdjustment' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
+    " OR " +
+    // A Purchase (receiving invoice) or a PurchaseEdit created from a different device at
+    // the same branch (another Windows register, or the mobile/web admin tool) changes
+    // local stock and must reach every other Windows installation at that branch, the
+    // same way StockAdjustment/StockDelta already do. Without this, a purchase entered on
+    // one register was silently invisible to every other register at the same branch.
+    "(entity_type IN ('Purchase','PurchaseEdit') AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
     ") ORDER BY id LIMIT 200"
-  ).bind(auth.companyCode, after, branch, branch, branch, deviceId, branch, deviceId).all();
+  ).bind(auth.companyCode, after, branch, branch, branch, deviceId, branch, deviceId, branch, deviceId).all();
   const events = (rs.results || []).map(r => ({ serverId: r.id, branchCode: r.branch_code, event: { eventId: r.event_id, companyCode: r.company, deviceId: r.device_id, branchCode: r.branch_code, entityType: r.entity_type, operation: r.operation, payload: r.payload, createdAt: r.created_at } }));
   await log(env, branch, "pull", null, events.length, "ok", null, auth.companyCode);
   if (branch) await env.DB.prepare("UPDATE branches SET last_sync_ok=?,last_seen=? WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(now(), now(), branch, auth.companyCode).run();

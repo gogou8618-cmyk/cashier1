@@ -520,6 +520,42 @@ ok(
   windowsPullAfterAdjustment.j.events.some(e => e.event.entityType === "StockAdjustment" && JSON.parse(e.event.payload).Barcode === "999999999"),
   "جهاز الويندوز بنفس الفرع يستلم تسوية المخزون التي أنشأها الموبايل"
 );
+
+// فاتورة مشتريات (وتعديل عليها) من الموبايل بنفس الفرع يجب أن تصل لجهاز ويندوز في نفس
+// الفرع عبر /api/sync/pull، بنفس منطق StockAdjustment أعلاه (بند 5 من القائمة: المشتريات
+// والمشتريات المعدّلة كانت مستبعدة تمامًا من استعلام pull لنفس الفرع).
+const mobilePurchase = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({
+    requestId: "mobile-purchase-1", branchCode: "BR1", entityType: "Purchase", operation: "Create",
+    payload: {
+      Purchase: { InvoiceNo: "MOB-PUR-1", Total: 500 },
+      BranchCode: "BR1",
+      Items: [{ Barcode: "999999999", Name: "صنف تجربة", Quantity: 10, UnitPrice: 50, Total: 500 }]
+    }
+  })
+}), env);
+ok(mobilePurchase.status === 201, "قبول فاتورة مشتريات من الموبايل");
+// PurchaseEdit ليس من ضمن MOBILE_WRITE_TYPES (بنفس التصميم، التعديل من الموبايل/الويب يُرسَل
+// كـ StockAdjustment مباشرة) — الـ"PurchaseEdit" الحقيقي بينشأ فقط من برنامج ويندوز نفسه ويوصل
+// للسيرفر عبر /api/sync/push، فبنحاكي هنا جهاز ويندوز تاني بنفس الفرع بيعمل بوش بنفس الطريقة.
+const mobilePurchaseEdit = await call("POST", "/api/sync/push", b1, [
+  env2("PURCHASE-EDIT-OTHER-DEVICE-1", "BR1", "PurchaseEdit", "Create", {
+    Purchase: { InvoiceNo: "MOB-PUR-1" },
+    BranchCode: "BR1",
+    Adjustments: [{ Barcode: "999999999", Name: "صنف تجربة", Delta: -2 }]
+  })
+]);
+ok(mobilePurchaseEdit.j.acceptedEventIds?.length === 1, "قبول تعديل فاتورة مشتريات أنشأه جهاز ويندوز آخر بنفس الفرع");
+const windowsPullAfterPurchase = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1&deviceId=windows-desktop-1", b1);
+ok(
+  windowsPullAfterPurchase.j.events.some(e => e.event.entityType === "Purchase" && JSON.parse(e.event.payload).Purchase?.InvoiceNo === "MOB-PUR-1"),
+  "جهاز الويندوز بنفس الفرع يستلم فاتورة المشتريات التي أنشأها الموبايل"
+);
+ok(
+  windowsPullAfterPurchase.j.events.some(e => e.event.entityType === "PurchaseEdit" && JSON.parse(e.event.payload).Purchase?.InvoiceNo === "MOB-PUR-1"),
+  "جهاز الويندوز بنفس الفرع يستلم تعديل فاتورة المشتريات التي أنشأها الموبايل"
+);
 ok((await cashierDeletePush.json()).rejected.length === 1 && (await managerDeletePush.json()).rejected.length === 1 && mobileInvalidOperation.status === 400, "تطبيق نفس قواعد نوع العملية على sync push وmobile operations للمدير والكاشير");
 const br1CashierStatusRes = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}` } }), env);
 const br1CashierStatus = await br1CashierStatusRes.json();

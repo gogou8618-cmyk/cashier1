@@ -352,6 +352,94 @@ public sealed class SyncService
             return true;
         }
 
+        if (evt.EntityType == "Purchase" && evt.Operation == "Create")
+        {
+            // فاتورة مشتريات أُنشئت من جهاز ويندوز آخر لنفس الفرع (أكتر من كاشير/جهاز) أو من
+            // واجهة الموبايل/الويب. لازم تنعكس هنا كمان عشان رصيد المخزون يفضل متطابق بين
+            // كل الأجهزة على نفس الفرع. الحمولة بالشكل: { Purchase: {InvoiceNo,...}, BranchCode,
+            // Items: [{Barcode,Name,Quantity,UnitPrice,Total}] }.
+            System.Text.Json.Nodes.JsonObject? p;
+            try { p = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject; }
+            catch (JsonException) { return false; }
+            if (p == null) return false;
+            var items = p["Items"] as System.Text.Json.Nodes.JsonArray;
+            if (items == null || items.Count == 0) return false;
+            var settingsNow = AppSettingsStore.Load();
+            var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
+            if (bid == null) return false;
+            var target = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).OrderBy(w => w.Id).FirstOrDefault();
+            if (target == null) return false;
+            var invoiceNo = p["Purchase"]?["InvoiceNo"]?.ToString() ?? evt.EventId;
+            var appliedAny = false;
+            // مرجع مستقل لكل صنف (مش لكل الفاتورة) عشان لو فشل تطبيق صنف في النص (مثلاً منتج
+            // جديد ومفيش فئة/وحدة محليًا بعد)، الأصناف اللي قبله تفضل متطبّقة ومحاولة إعادة
+            // المزامنة بعد كده تكمل من الصنف اللي فشل بس، مش تكرر تطبيق اللي خلص.
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] is not System.Text.Json.Nodes.JsonObject item) continue;
+                var barcode = item["Barcode"]?.ToString() ?? "";
+                if (string.IsNullOrWhiteSpace(barcode)) continue;
+                if (!decimal.TryParse(item["Quantity"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty) || qty <= 0) continue;
+                var reference = "PUR:" + evt.EventId + ":" + i;
+                if (db.StockMovements.Any(m => m.Reference == reference)) continue; // هذا الصنف طُبِّق سابقًا
+                var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+                if (prod == null)
+                {
+                    var categoryId = db.Categories.Select(x => (int?)x.Id).FirstOrDefault();
+                    var unitId = db.Units.Select(x => (int?)x.Id).FirstOrDefault();
+                    if (categoryId == null || unitId == null) return false; // لا فئة/وحدة محليًا بعد؛ أعِد محاولة هذا الحدث لاحقًا
+                    decimal.TryParse(item["UnitPrice"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var purchasePrice);
+                    var name = item["Name"]?.ToString();
+                    prod = new Product { Barcode = barcode, Name = string.IsNullOrWhiteSpace(name) ? barcode : name, Sku = barcode, PurchasePrice = purchasePrice, CategoryId = categoryId.Value, UnitId = unitId.Value, IsActive = true };
+                    db.Products.Add(prod);
+                    await db.SaveChangesAsync();
+                }
+                new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "RemotePurchase", reference, 1);
+                await db.SaveChangesAsync();
+                appliedAny = true;
+            }
+            if (appliedAny) SyncLog.Add(settingsNow.BranchCode, "info", "Purchase", items.Count, "ok", $"استلام فاتورة مشتريات من جهاز آخر: {invoiceNo}");
+            return true;
+        }
+
+        if (evt.EntityType == "PurchaseEdit" && evt.Operation == "Create")
+        {
+            // تعديل فاتورة مشتريات موجودة، من جهاز آخر لنفس الفرع. الحمولة تحمل Adjustments
+            // (فروق الكمية فقط لكل صنف اتغيّر)، فبنطبّقها كحركة مخزون مباشرة بدل إعادة حساب
+            // الفاتورة كلها، بنفس أسلوب StockAdjustment.
+            System.Text.Json.Nodes.JsonObject? p;
+            try { p = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject; }
+            catch (JsonException) { return false; }
+            if (p == null) return false;
+            var adjustments = p["Adjustments"] as System.Text.Json.Nodes.JsonArray;
+            if (adjustments == null || adjustments.Count == 0) return true; // لا تغييرات فعلية في الكمية
+            var settingsNow = AppSettingsStore.Load();
+            var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
+            if (bid == null) return false;
+            var target = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).OrderBy(w => w.Id).FirstOrDefault();
+            if (target == null) return false;
+            var invoiceNo = p["Purchase"]?["InvoiceNo"]?.ToString() ?? evt.EventId;
+            var appliedAny = false;
+            for (int i = 0; i < adjustments.Count; i++)
+            {
+                if (adjustments[i] is not System.Text.Json.Nodes.JsonObject adj) continue;
+                var barcode = adj["Barcode"]?.ToString() ?? "";
+                if (string.IsNullOrWhiteSpace(barcode)) continue;
+                if (!decimal.TryParse(adj["Delta"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var delta) || delta == 0) continue;
+                var reference = "PUE:" + evt.EventId + ":" + i;
+                if (db.StockMovements.Any(m => m.Reference == reference)) continue; // هذا الصنف طُبِّق سابقًا
+                var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+                // نفس منطق بند 6: منتج غير معروف محليًا بعد → false عشان يتعاد تطبيقه لاحقًا
+                // بدل ما التعديل يضيع نهائيًا.
+                if (prod == null) return false;
+                new InventoryService().ApplyMovement(db, target.Id, prod.Id, delta, "RemotePurchaseEdit", reference, 1);
+                await db.SaveChangesAsync();
+                appliedAny = true;
+            }
+            if (appliedAny) SyncLog.Add(settingsNow.BranchCode, "info", "PurchaseEdit", adjustments.Count, "ok", $"تعديل فاتورة مشتريات من جهاز آخر: {invoiceNo}");
+            return true;
+        }
+
         if (evt.EntityType == "Product" && evt.Operation == "Upsert")
         {
             Product? incoming;
