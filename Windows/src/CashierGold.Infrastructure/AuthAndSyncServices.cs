@@ -167,11 +167,18 @@ public sealed class SyncService
                 {
                     // لا نحفظ مؤشر التقدم قبل تطبيق الحدث بنجاح. عند وصول نوع غير مدعوم
                     // نتوقف عنده ونحتفظ بالمؤشر القديم حتى لا نتجاوز حدثًا لم يُطبّق.
-                    // أحداث فرعنا نفسه تُطبَّق فقط لو كانت "StockDelta" (مشاركة رصيد مخزن بين أكثر من كاشير بنفس الفرع)
-                    // أو "StockAdjustment" (تسوية مخزون من الموبايل بنفس الفرع، تصل الآن للويندوز بنفس الفرع)؛
-                    // أي نوع آخر بنفس الفرع (Sale/Return/...) يُتجاهل عمدًا لمنع ازدواج الفواتير/الشفتات محليًا.
+                    // أحداث فرعنا نفسه تُطبَّق فقط لو كانت من الأنواع اللي بتأثر على المخزون المشترك بين
+                    // أكتر من جهاز/كاشير بنفس الفرع: "StockDelta" (مشاركة رصيد مخزن)، "StockAdjustment"
+                    // (تسوية مخزون من الموبايل)، أو "Purchase"/"PurchaseEdit" (فاتورة استلام بضاعة أو
+                    // تعديل عليها من جهاز/واجهة تانية بنفس الفرع). أي نوع آخر بنفس الفرع (Sale/Return/...)
+                    // يُتجاهل عمدًا لمنع ازدواج الفواتير/الشفتات محليًا.
+                    // ملحوظة: لما بند "Purchase"/"PurchaseEdit" اتضاف لمرشّح السيرفر في handlePull، كان
+                    // المفروض يتضاف هنا كمان في نفس اللحظة — نسيان ده خلّى الإصلاح وقتها كود ميت فعليًا:
+                    // الحدث كان يوصل من السيرفر لكن يتم تجاهله هنا قبل ما يوصل لمعالج Purchase/PurchaseEdit،
+                    // وكمان كان المؤشر (LastServerEventId) بيتقدم بعده فيضيع الحدث نهائيًا بدل ما يُعاد لاحقًا.
                     var sameBranch = evt.BranchCode.Equals(branchCodeForSync, StringComparison.OrdinalIgnoreCase);
-                    if (!sameBranch || evt.Event.EntityType == "StockDelta" || evt.Event.EntityType == "StockAdjustment")
+                    if (!sameBranch || evt.Event.EntityType == "StockDelta" || evt.Event.EntityType == "StockAdjustment"
+                        || evt.Event.EntityType == "Purchase" || evt.Event.EntityType == "PurchaseEdit")
                     {
                         var applied = await ApplyRemoteAsync(db, evt.Event);
                         if (!applied)
