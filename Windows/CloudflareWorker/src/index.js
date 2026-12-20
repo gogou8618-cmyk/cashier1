@@ -217,7 +217,11 @@ async function issueSession(env, username, companyCode = "MAIN", tokenEpoch = 0)
 const ALLOWED_USER_ROLES = new Set(["owner", "admin", "manager", "cashier"]);
 const MANAGER_AND_ABOVE_ROLES = new Set(["owner", "admin", "manager"]);
 const CASHIER_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "PurchaseEdit", "Shift", "ShopPurchase", "TraderPayment"]);
-const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
+// ملحوظة: إضافة "PurchaseEdit" هنا تحافظ فقط على نفس صلاحية الوصول الحالية (كان الكاشير يقدر
+// يعدّل كمية فاتورة مشتريات عبر حدث "StockAdjustment" العام، اللي هو ضمن هذه القائمة أصلاً).
+// تطبيق الويندوز الأصلي يمنع هذا الإجراء لغير المدير (Session.IsManager)، وهذا تضارب صلاحيات
+// موجود من قبل بين الواجهتين لم يكن جزءًا من هذا الإصلاح، ويحتاج قرارًا منفصلًا لاحقًا.
+const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "PurchaseEdit", "Shift", "ShopPurchase", "TraderPayment"]);
 
 function isAllowedMobileWriteOperation(type, operation) {
   if (type === "Shift") return operation === "Start" || operation === "Close";
@@ -1096,7 +1100,7 @@ async function handleMobileSummary(url, env, auth) {
 }
 
 const MOBILE_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "PurchaseEdit", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
-const MOBILE_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
+const MOBILE_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "PurchaseEdit", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment"]);
 function eventPayload(value) { try { return typeof value === "string" ? JSON.parse(value) : value; } catch { return {}; } }
 
 function normalizeIsoComparable(raw) {
@@ -1486,6 +1490,25 @@ async function handleMobileOperations(req, url, env, auth) {
   // الباركود كان ممكن يتخزّن على السيرفر ويوصل لمعالج Purchase على ويندوز اللي كان (قبل هذا
   // الإصلاح) بيتجاوزه بصمت بـ"continue" من غير إعادة محاولة ولا أي أثر له نهائيًا.
   if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0) || Number(i.Quantity) > MAX_REASONABLE_QUANTITY || !String(i.Barcode ?? i.barcode ?? "").trim()))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة (بباركود) إلى فاتورة الاستلام" } };
+  if (type === "PurchaseEdit") {
+    // مراجعة خارجية لاحظت إن تعديل كمية فاتورة مشتريات من الموبايل/الويب كان بيتسجل كحدث
+    // "StockAdjustment" عام لكل صنف على حدة، فالمخزون بيتصحّح لكن صف الفاتورة نفسه (الكمية/
+    // الإجمالي) على باقي الأجهزة ما كانش بيتحدّث. دلوقتي بيترسل حدث "PurchaseEdit" واحد شامل
+    // لكل التعديلات، بنفس شكل الحدث اللي بيبعته تطبيق الويندوز الأصلي (Purchase = لقطة الفاتورة
+    // بعد التعديل، Items = كل أصناف الفاتورة بالكميات الجديدة لعرضها، Adjustments = فروق الكمية
+    // فقط للأصناف اللي اتغيّرت عشان معالج الويندوز يطبّقها كحركة مخزون). لازم نتحقق من شكل
+    // Adjustments هنا لنفس السبب اللي خلّانا نتحقق من Items في Sale/Purchase: عنصر بلا باركود
+    // أو بفرق كمية غير منطقي كان هيتخزن ويوصل لمعالج الويندوز اللي بيتجاهله بصمت (continue) بلا
+    // أي تنبيه للمستخدم ولا فرصة لإعادة المحاولة.
+    const adjustments = Array.isArray(b.payload.Adjustments) ? b.payload.Adjustments : [];
+    if (adjustments.length === 0 || adjustments.some(a => !String(a.Barcode ?? a.barcode ?? "").trim() || !Number.isFinite(Number(a.Delta ?? a.delta)) || Number(a.Delta ?? a.delta) === 0 || Math.abs(Number(a.Delta ?? a.delta)) > MAX_REASONABLE_QUANTITY)) {
+      return { status: 400, body: { error: "أضف فروق كميات صحيحة (بباركود) لتعديل فاتورة المشتريات" } };
+    }
+    const purchaseForEditCheck = b.payload.Purchase ?? b.payload.purchase;
+    if (!String(purchaseForEditCheck?.InvoiceNo ?? purchaseForEditCheck?.invoiceNo ?? "").trim()) {
+      return { status: 400, body: { error: "رقم فاتورة المشتريات مطلوب" } };
+    }
+  }
   if (type === "Transfer") {
     if (!isOwnerOrAdminActor(auth)) {
       return { status: 403, body: { error: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" } };

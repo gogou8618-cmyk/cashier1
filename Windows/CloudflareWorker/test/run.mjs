@@ -553,17 +553,33 @@ const mobilePurchase = await worker.fetch(new Request("https://x/api/mobile/oper
   })
 }), env);
 ok(mobilePurchase.status === 201, "قبول فاتورة مشتريات من الموبايل");
-// PurchaseEdit ليس من ضمن MOBILE_WRITE_TYPES (بنفس التصميم، التعديل من الموبايل/الويب يُرسَل
-// كـ StockAdjustment مباشرة) — الـ"PurchaseEdit" الحقيقي بينشأ فقط من برنامج ويندوز نفسه ويوصل
-// للسيرفر عبر /api/sync/push، فبنحاكي هنا جهاز ويندوز تاني بنفس الفرع بيعمل بوش بنفس الطريقة.
-const mobilePurchaseEdit = await call("POST", "/api/sync/push", b1, [
-  env2("PURCHASE-EDIT-OTHER-DEVICE-1", "BR1", "PurchaseEdit", "Create", {
-    Purchase: { InvoiceNo: "MOB-PUR-1" },
-    BranchCode: "BR1",
-    Adjustments: [{ Barcode: "999999999", Name: "صنف تجربة", Delta: -2 }]
+// بند 6 من المراجعة الخارجية الثانية: شاشة تعديل كمية فاتورة المشتريات من الموبايل/الويب كانت
+// بتبعت "StockAdjustment" عام بدل حدث "PurchaseEdit" مخصص، فصف الفاتورة على باقي الأجهزة ما
+// كانش بيتحدّث رغم تصحيح المخزون. دلوقتي "PurchaseEdit" بقى مدعوم من /api/mobile/operations
+// بنفس شكل حدث الويندوز الأصلي (Purchase + Items + Adjustments)، فبنتحقق هنا إن المدير يقدر
+// يبعته من الموبايل مباشرة (مش بس عبر /api/sync/push اللي بيستخدمه جهاز الويندوز نفسه).
+const mobilePurchaseEdit = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({
+    requestId: "mobile-purchase-edit-1", branchCode: "BR1", entityType: "PurchaseEdit", operation: "Create",
+    payload: {
+      Purchase: { InvoiceNo: "MOB-PUR-1", Total: 400 },
+      BranchCode: "BR1",
+      Items: [{ Barcode: "999999999", Name: "صنف تجربة", Quantity: 8, UnitPrice: 50, Total: 400 }],
+      Adjustments: [{ Barcode: "999999999", Name: "صنف تجربة", Delta: -2 }]
+    }
   })
-]);
-ok(mobilePurchaseEdit.j.acceptedEventIds?.length === 1, "قبول تعديل فاتورة مشتريات أنشأه جهاز ويندوز آخر بنفس الفرع");
+}), env);
+ok(mobilePurchaseEdit.status === 201, "قبول تعديل فاتورة مشتريات مُرسَل من الموبايل مباشرة كحدث PurchaseEdit");
+// نفس التشديد اللي اتعمل على Sale/Purchase: فرق كمية بلا باركود يُرفض.
+const mobilePurchaseEditNoBarcode = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${mgrLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({
+    requestId: "mobile-purchase-edit-bad-1", branchCode: "BR1", entityType: "PurchaseEdit", operation: "Create",
+    payload: { Purchase: { InvoiceNo: "MOB-PUR-1" }, BranchCode: "BR1", Items: [], Adjustments: [{ Delta: -1 }] }
+  })
+}), env);
+ok(mobilePurchaseEditNoBarcode.status === 400, "رفض تعديل فاتورة مشتريات بفرق كمية بلا باركود");
 const windowsPullAfterPurchase = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1&deviceId=windows-desktop-1", b1);
 ok(
   windowsPullAfterPurchase.j.events.some(e => e.event.entityType === "Purchase" && JSON.parse(e.event.payload).Purchase?.InvoiceNo === "MOB-PUR-1"),

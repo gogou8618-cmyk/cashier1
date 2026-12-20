@@ -284,37 +284,60 @@ export const PurchasesView: React.FC<Props> = ({
     setError(null);
     try {
       const skippedBarcodes: string[] = [];
-      for (let i = 0; i < detailPurchase.items.length; i++) {
-        const orig = detailPurchase.items[i];
+      // كان هذا بيبعث حدث "StockAdjustment" عام منفصل لكل صنف اتغيّر، فالمخزون يتصحّح لكن صف
+      // الفاتورة (الكمية/الإجمالي) في جدول المشتريات المحلي على باقي الأجهزة ما كانش بيتحدّث —
+      // لأن معالج الويندوز لتسوية المخزون بيحرّك الرصيد فقط من غير أي معرفة بأي فاتورة. دلوقتي
+      // بنبني حدث "PurchaseEdit" واحد شامل لكل التعديلات، بنفس شكل اللي بيبعته تطبيق الويندوز
+      // الأصلي (PurchasesHistory.cs): Purchase = بيانات الفاتورة، Items = كل أصناف الفاتورة
+      // بالكميات الجديدة (لعرضها فورًا على أي جهاز بيقرأ الأحداث)، Adjustments = فروق الكمية فقط
+      // للأصناف اللي اتغيّرت (عشان معالج الويندوز يطبّقها كحركة مخزون ويحدّث سطر الفاتورة محليًا).
+      const newItems = detailPurchase.items.map((orig, i) => {
         const nextQty = Number(editQtys[i] ?? orig.quantity);
         if (!Number.isFinite(nextQty) || nextQty < 0) {
           skippedBarcodes.push(orig.barcode);
-          continue;
+          return orig;
         }
-        const delta = nextQty - orig.quantity;
-        if (Math.abs(delta) > 0.0001) {
-          // Stable requestId per (invoice, barcode, delta): a retry of this exact edit after a
-          // partial failure resends the same id, so the server's dedup prevents double-applying
-          // an already-succeeded line; a later, genuinely different delta gets a fresh id.
-          const key = `${detailPurchase.invoiceNo}:${orig.barcode}:${delta}`;
-          let requestId = purchaseEditRequestIdsRef.current.get(key);
-          if (!requestId) {
-            requestId = crypto.randomUUID();
-            purchaseEditRequestIdsRef.current.set(key, requestId);
-          }
-          await client.createMobileOperation({
-            requestId,
-            branchCode: detailPurchase.branchCode,
-            entityType: 'StockAdjustment',
-            operation: 'Create',
-            payload: {
-              Barcode: orig.barcode,
-              delta,
-              reason: `تعديل فاتورة مشتريات ${detailPurchase.invoiceNo}`,
-            },
-          });
-        }
+        return { ...orig, quantity: nextQty, total: nextQty * orig.unitPrice };
+      });
+      const adjustments = detailPurchase.items
+        .map((orig, i) => ({ barcode: orig.barcode, name: orig.name, delta: newItems[i].quantity - orig.quantity }))
+        .filter((a) => Math.abs(a.delta) > 0.0001);
+      if (adjustments.length === 0) {
+        setMessage(tr(english, 'لا توجد تغييرات في الكميات لحفظها.', 'No quantity changes to save.'));
+        setDetailPurchase(null);
+        return;
       }
+      const newTotal = newItems.reduce((sum, it) => sum + it.quantity * it.unitPrice, 0);
+      const staff = session.displayName || session.username;
+      // Stable requestId per (invoice, full set of deltas): a retry of this exact batch after a
+      // partial failure resends the same id, so the server's dedup prevents double-applying an
+      // already-succeeded edit; a later, genuinely different edit gets a fresh id.
+      const key = `${detailPurchase.invoiceNo}:${adjustments.map((a) => `${a.barcode}=${a.delta}`).join(',')}`;
+      let requestId = purchaseEditRequestIdsRef.current.get(key);
+      if (!requestId) {
+        requestId = crypto.randomUUID();
+        purchaseEditRequestIdsRef.current.set(key, requestId);
+      }
+      await client.createMobileOperation({
+        requestId,
+        branchCode: detailPurchase.branchCode,
+        entityType: 'PurchaseEdit',
+        operation: 'Create',
+        payload: {
+          Purchase: {
+            InvoiceNo: detailPurchase.invoiceNo,
+            Total: newTotal,
+            CreatedAt: detailPurchase.createdAt,
+          },
+          BranchCode: detailPurchase.branchCode,
+          Items: newItems.map((it) => ({ Barcode: it.barcode, Name: it.name, Quantity: it.quantity, UnitPrice: it.unitPrice, Total: it.total })),
+          Adjustments: adjustments.map((a) => ({ Barcode: a.barcode, Name: a.name, Delta: a.delta })),
+          EditedAt: new Date().toISOString(),
+          UserName: staff,
+          DisplayName: staff,
+          EmployeeName: staff,
+        },
+      });
       if (skippedBarcodes.length > 0) {
         setMessage(
           tr(
