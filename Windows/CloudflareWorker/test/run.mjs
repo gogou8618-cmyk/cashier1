@@ -853,6 +853,16 @@ const cashierSaleRes = await worker.fetch(new Request("https://x/api/mobile/oper
   body: JSON.stringify({ requestId: "sale-shift-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SHIFT-SALE-1", Subtotal: 120, Discount: 20, Total: 100, PaymentMethod: "Cash", CashierName: "cashier-br1", CreatedAt: afterShiftStart(5) }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 2, UnitPrice: 60, Total: 120 }] } })
 }), env);
 ok(cashierSaleRes.status === 201, "تسجيل مبيعات الكاش ضمن شفت الكاشير");
+const cashierSaleJson = await cashierSaleRes.json();
+// فاتورة بيع أنشأها الكاشير من الموبايل بنفس الفرع لازم تصل لجهاز ويندوز بنفس الفرع عبر
+// sync pull، لأن كل الأجهزة بتشتغل على نفس المخزن المشترك (تأكيد صاحب المحل: الكمية المتاحة
+// المفروض تبقى واحدة على كل الأجهزة). قبل هذا الإصلاح، استعلام pull ما كانش بيسحب نوع
+// 'Sale' إطلاقًا لا بنفس الفرع ولا بفرع مختلف.
+const windowsPullAfterSale = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1&deviceId=windows-desktop-1", b1);
+ok(
+  windowsPullAfterSale.j.events.some(e => e.event.entityType === "Sale" && e.event.eventId === cashierSaleJson.eventId),
+  "جهاز الويندوز بنفس الفرع يستلم فاتورة البيع التي أنشأها الكاشير من الموبايل عبر sync pull"
+);
 const cashierCardSaleRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sale-shift-card-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SHIFT-CARD-1", Total: 200, PaymentMethod: "Card", CashierName: "cashier-br1", CreatedAt: afterShiftStart(10) }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 2, UnitPrice: 100, Total: 200 }] } })

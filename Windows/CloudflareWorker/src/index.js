@@ -848,8 +848,15 @@ async function handlePull(url, env, auth) {
     // just like a Purchase does, and was entirely absent from this filter — a mobile
     // return never reached Windows's local stock count at all.
     "(entity_type='Return' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
+    " OR " +
+    // A Sale recorded on another Windows register (or the mobile/web POS) at this same
+    // branch deducts from the same shared warehouse, so every other device at this branch
+    // must receive it too, or its local stock count drifts out of sync with reality. The
+    // owner explicitly confirmed this: when several registers share one physical warehouse,
+    // the available quantity must be identical on every device.
+    "(entity_type='Sale' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
     ") ORDER BY id LIMIT 200"
-  ).bind(auth.companyCode, after, deviceId, branch, branch, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId).all();
+  ).bind(auth.companyCode, after, deviceId, branch, branch, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId).all();
   const events = (rs.results || []).map(r => ({ serverId: r.id, branchCode: r.branch_code, event: { eventId: r.event_id, companyCode: r.company, deviceId: r.device_id, branchCode: r.branch_code, entityType: r.entity_type, operation: r.operation, payload: r.payload, createdAt: r.created_at } }));
   await log(env, branch, "pull", null, events.length, "ok", null, auth.companyCode);
   if (branch) await env.DB.prepare("UPDATE branches SET last_sync_ok=?,last_seen=? WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(now(), now(), branch, auth.companyCode).run();

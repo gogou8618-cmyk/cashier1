@@ -170,18 +170,20 @@ public sealed class SyncService
                     // أحداث فرعنا نفسه تُطبَّق فقط لو كانت من الأنواع اللي بتأثر على المخزون المشترك بين
                     // أكتر من جهاز/كاشير بنفس الفرع: "StockDelta" (مشاركة رصيد مخزن)، "StockAdjustment"
                     // (تسوية مخزون من الموبايل)، "Purchase"/"PurchaseEdit" (فاتورة استلام بضاعة أو
-                    // تعديل عليها من جهاز/واجهة تانية بنفس الفرع)، أو "Return" (مرتجع من الموبايل بيرجّع
-                    // المخزون زي فاتورة الاستلام). أي نوع آخر بنفس الفرع (Sale/...) يُتجاهل عمدًا لمنع
+                    // تعديل عليها من جهاز/واجهة تانية بنفس الفرع)، "Return" (مرتجع بيرجّع المخزون)،
+                    // أو "Sale" (فاتورة بيع من جهاز/كاشير تاني بنفس الفرع بتخصم من نفس المخزن
+                    // المشترك — المالك أكّد إن المخزن واحد لكل الأجهزة بنفس الفرع، فالكمية المتاحة
+                    // لازم تبقى متطابقة على كل الأجهزة). أي نوع آخر بنفس الفرع يُتجاهل عمدًا لمنع
                     // ازدواج الفواتير/الشفتات محليًا.
                     // ملحوظة: لما بند "Purchase"/"PurchaseEdit" اتضاف لمرشّح السيرفر في handlePull، كان
                     // المفروض يتضاف هنا كمان في نفس اللحظة — نسيان ده خلّى الإصلاح وقتها كود ميت فعليًا:
                     // الحدث كان يوصل من السيرفر لكن يتم تجاهله هنا قبل ما يوصل لمعالج Purchase/PurchaseEdit،
                     // وكمان كان المؤشر (LastServerEventId) بيتقدم بعده فيضيع الحدث نهائيًا بدل ما يُعاد لاحقًا.
-                    // نفس الدرس اتطبّق هنا من البداية مع "Return" عشان ما يتكررش.
+                    // نفس الدرس اتطبّق هنا من البداية مع "Return"/"Sale" عشان ما يتكررش.
                     var sameBranch = evt.BranchCode.Equals(branchCodeForSync, StringComparison.OrdinalIgnoreCase);
                     if (!sameBranch || evt.Event.EntityType == "StockDelta" || evt.Event.EntityType == "StockAdjustment"
                         || evt.Event.EntityType == "Purchase" || evt.Event.EntityType == "PurchaseEdit"
-                        || evt.Event.EntityType == "Return")
+                        || evt.Event.EntityType == "Return" || evt.Event.EntityType == "Sale")
                     {
                         var applied = await ApplyRemoteAsync(db, evt.Event);
                         if (!applied)
@@ -502,48 +504,10 @@ public sealed class SyncService
             return true;
         }
 
-        if (evt.EntityType == "Return" && evt.Operation == "Create")
-        {
-            // مرتجع بيع أُنشئ من تطبيق الموبايل (Android) لنفس الفرع. المرتجع بيرجّع المخزون
-            // زي فاتورة استلام بضاعة (Purchase)، فبنطبّقه بنفس أسلوب معالج Purchase أعلاه —
-            // مرجع مستقل لكل صنف عشان لو فشل تطبيق صنف في النص يفضل اللي قبله متطبّق ولا
-            // يتكرر عند إعادة المحاولة. الحمولة بالشكل: { Sale: {InvoiceNo,...}, OriginalInvoiceNo,
-            // EmployeeName, BranchCode, WarehouseName, Items: [{Barcode,Name,Quantity,UnitPrice,Total}] }
-            // (نفس الشكل اللي بينشئه handleMobileReturn على السيرفر). قبل هذا الإصلاح، استعلام
-            // pull على السيرفر ما كانش بيسحب نوع "Return" أصلًا بنفس الفرع، فمرتجع الموبايل كان
-            // لا يصل لمخزون ويندوز المحلي نهائيًا.
-            System.Text.Json.Nodes.JsonObject? p;
-            try { p = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject; }
-            catch (JsonException) { return false; }
-            if (p == null) return false;
-            var items = p["Items"] as System.Text.Json.Nodes.JsonArray;
-            if (items == null || items.Count == 0) return true; // لا أصناف فعلية في المرتجع
-            var settingsNow = AppSettingsStore.Load();
-            var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
-            if (bid == null) return false;
-            var target = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).OrderBy(w => w.Id).FirstOrDefault();
-            if (target == null) return false;
-            var originalInvoiceNo = p["OriginalInvoiceNo"]?.ToString() ?? evt.EventId;
-            var appliedAny = false;
-            for (int i = 0; i < items.Count; i++)
-            {
-                if (items[i] is not System.Text.Json.Nodes.JsonObject item) continue;
-                var barcode = item["Barcode"]?.ToString() ?? "";
-                if (string.IsNullOrWhiteSpace(barcode)) continue;
-                if (!decimal.TryParse(item["Quantity"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty) || qty <= 0) continue;
-                var reference = "RET:" + evt.EventId + ":" + i;
-                if (db.StockMovements.Any(m => m.Reference == reference)) continue; // هذا الصنف طُبِّق سابقًا
-                var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
-                // نفس منطق بند 6: منتج غير معروف محليًا بعد → false عشان يتعاد تطبيقه لاحقًا بدل
-                // ما المرتجع يضيع نهائيًا (بدل ما نرجّع true ونعتبره مطبّقًا بالخطأ).
-                if (prod == null) return false;
-                new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "RemoteReturn", reference, 1);
-                await db.SaveChangesAsync();
-                appliedAny = true;
-            }
-            if (appliedAny) SyncLog.Add(settingsNow.BranchCode, "info", "Return", items.Count, "ok", $"استلام مرتجع من تطبيق الموبايل: {originalInvoiceNo}");
-            return true;
-        }
+        // ملحوظة: نوع "Return" له معالج جاهز وأشمل بالأسفل (RemoteReturnPayload) بيستخدمه مرتجع
+        // الموبايل (handleMobileReturn) ومرتجع الويندوز نفسه (ReturnService.CreateReturn) على حد
+        // سواء — بينشئ صف Sale/SaleItem محلي كامل (يظهر في سجل المبيعات/المرتجعات) مش بس يحرّك
+        // المخزون بصمت. لا تضيف معالج "Return" تاني هنا فوق، هيحجب الوصول للمعالج الصحيح بالأسفل.
 
         if (evt.EntityType == "Product" && evt.Operation == "Upsert")
         {
