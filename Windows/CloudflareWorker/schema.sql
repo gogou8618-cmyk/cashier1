@@ -12,7 +12,13 @@ CREATE TABLE IF NOT EXISTS events (
   company TEXT NOT NULL DEFAULT 'MAIN', branch_code TEXT NOT NULL, device_id TEXT,
   entity_type TEXT NOT NULL, operation TEXT NOT NULL, payload TEXT NOT NULL,
   created_at TEXT, received_at TEXT NOT NULL,
-  held INTEGER NOT NULL DEFAULT 0);  -- 0 = يُوزَّع, 1 = بانتظار اعتماد المالك, 2 = مرفوض
+  held INTEGER NOT NULL DEFAULT 0,  -- 0 = يُوزَّع, 1 = بانتظار اعتماد المالك, 2 = مرفوض
+  -- هذا القيد موجود أصلاً في migrations/0005_company_scoped_event_ids.sql وأي قاعدة قديمة
+  -- طبّقت الترحيلات بترتيبها هتاخده صح. لكن لو بيئة جديدة اتبنت من ملف المخطط ده لوحده (schema.sql)
+  -- بدون تشغيل الترحيلات، كانت هتفتقد هذا القيد، فيختلف ضمان منع تكرار الأحداث (event_id) بين
+  -- الشركات حسب طريقة إنشاء القاعدة. اتأكد الخطأ ده بمراجعة خارجية، فاتضاف هنا كمان لضمان تطابق
+  -- كل بيئة جديدة مع النتيجة النهائية للترحيلات بغض النظر عن طريقة الإنشاء.
+  UNIQUE(company, event_id));
 CREATE INDEX IF NOT EXISTS ix_events_pull ON events(id, held, entity_type);
 CREATE INDEX IF NOT EXISTS ix_events_company_branch_type ON events(company, branch_code, entity_type, operation, held, id);
 CREATE TABLE IF NOT EXISTS mobile_return_balances (

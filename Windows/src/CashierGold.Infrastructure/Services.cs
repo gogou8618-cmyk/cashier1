@@ -5,8 +5,19 @@ using System.Text.Json;
 namespace CashierGold.Infrastructure;
 public class InventoryService
 {
- // الأنواع اللي مصدرها الجهاز ده نفسه (مش حدث مستلم من مزامنة أصلاً) — دي اللي تتبث لمشاركتها مع كاشير تاني بنفس الفرع.
- static readonly HashSet<string> LocalOriginTypes = new(StringComparer.Ordinal){"Sale","Return","Purchase","PurchaseEdit"};
+ // تنبيه مهم (من مراجعة فنية خارجية لاحقة، تأكدت صحتها): هذه المجموعة كانت فاضية عمدًا الآن.
+ // كانت قديمًا تحتوي على {"Sale","Return","Purchase","PurchaseEdit"} عشان ميزة "الكاشير المتعدد"
+ // (EnableMultiCashier) تبث تحديث مخزون خفيف (StockDelta) لباقي أجهزة نفس الفرع فور أي حركة من
+ // هذه الأنواع على هذا الجهاز — كانت وقتها الطريقة الوحيدة لمشاركة المخزون بين أكتر من جهاز.
+ // لكن دلوقتي كل الأربعة أنواع دي بقى ليها مزامنة أصلية كاملة بين أجهزة نفس الفرع (حدث Sale/Return/
+ // Purchase/PurchaseEdit نفسه بيوصل لباقي الأجهزة عبر نفس آلية المزامنة، بغض النظر عن تفعيل
+ // الكاشير المتعدد من عدمه). فلو سيبنا الأربعة في هذه القائمة، كل حركة كانت هتتطبق مرتين على أي
+ // جهاز مستقبل عنده "الكاشير المتعدد" مفعّل كمان: مرة عبر حدث Sale/Return/Purchase/PurchaseEdit
+ // نفسه (RemoteSale/RemoteReturn/...)، ومرة تانية عبر StockDelta (RemoteStockDelta) — تخصيم/إضافة
+ // مضاعفة بالظبط لنفس الكمية، وهو عيب حرج ظهر بالمراجعة الخارجية وتأكدنا منه هنا بقراءة الكود.
+ // إبقاء المجموعة فاضية (بدل حذف كل الميكانيزم) يخلي الإعداد القديم وملف الإعدادات والواجهة شغالين
+ // بدون أي أثر ضار، لحد ما يُحتاج استخدامهم لحاجة تانية مستقبلًا.
+ static readonly HashSet<string> LocalOriginTypes = new(StringComparer.Ordinal){};
  public void ApplyMovement(AppDbContext db,int warehouseId,int productId,decimal qty,string type,string reference,int userId,string? fromLabel=null,string? toLabel=null)
  {
   var b=db.StockBalances.SingleOrDefault(x=>x.WarehouseId==warehouseId&&x.ProductId==productId); if(b==null){b=new StockBalance{WarehouseId=warehouseId,ProductId=productId,Quantity=0};db.StockBalances.Add(b);} b.Quantity+=qty;

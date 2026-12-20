@@ -709,7 +709,13 @@ export const DesktopPurchasesPanel: React.FC<{
       return;
     }
     const total = rows.reduce((a, r) => a + r.quantity * r.unitPrice, 0);
-    const invNo = `P-${Date.now().toString().slice(-6)}`;
+    // استخدمنا سابقًا آخر 6 أرقام فقط من Date.now() (تتكرر كل ~16.7 دقيقة)، فلو جهازين/فرعين
+    // أنشآ فاتورة استلام بضاعة في نفس النافذة الزمنية يتولّد نفس رقم الفاتورة. مراجعة خارجية
+    // لاحظت ده (نفس مشكلة رقم فاتورة البيع المُصلَحة بنفس الأسلوب)، وهنا الأثر أخطر شوية: جهاز
+    // الاستقبال بيطابق صف Purchase محليًا بـ(BranchId, InvoiceNo) فلو حصل تصادم هيدمج فاتورتين
+    // مختلفتين تمامًا تحت رقم واحد في عرض سجل المشتريات (مش فقدان كمية مخزون، لأن حركة المخزون
+    // نفسها بتتطابق بمرجع مشتق من EventId لكل صنف، مش برقم الفاتورة).
+    const invNo = `P-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
     try {
       await client.createMobileOperation({
         requestId: crypto.randomUUID(),

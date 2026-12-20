@@ -171,19 +171,24 @@ public sealed class SyncService
                     // أكتر من جهاز/كاشير بنفس الفرع: "StockDelta" (مشاركة رصيد مخزن)، "StockAdjustment"
                     // (تسوية مخزون من الموبايل)، "Purchase"/"PurchaseEdit" (فاتورة استلام بضاعة أو
                     // تعديل عليها من جهاز/واجهة تانية بنفس الفرع)، "Return" (مرتجع بيرجّع المخزون)،
-                    // أو "Sale" (فاتورة بيع من جهاز/كاشير تاني بنفس الفرع بتخصم من نفس المخزن
-                    // المشترك — المالك أكّد إن المخزن واحد لكل الأجهزة بنفس الفرع، فالكمية المتاحة
-                    // لازم تبقى متطابقة على كل الأجهزة). أي نوع آخر بنفس الفرع يُتجاهل عمدًا لمنع
-                    // ازدواج الفواتير/الشفتات محليًا.
-                    // ملحوظة: لما بند "Purchase"/"PurchaseEdit" اتضاف لمرشّح السيرفر في handlePull، كان
-                    // المفروض يتضاف هنا كمان في نفس اللحظة — نسيان ده خلّى الإصلاح وقتها كود ميت فعليًا:
-                    // الحدث كان يوصل من السيرفر لكن يتم تجاهله هنا قبل ما يوصل لمعالج Purchase/PurchaseEdit،
-                    // وكمان كان المؤشر (LastServerEventId) بيتقدم بعده فيضيع الحدث نهائيًا بدل ما يُعاد لاحقًا.
-                    // نفس الدرس اتطبّق هنا من البداية مع "Return"/"Sale" عشان ما يتكررش.
+                    // "Sale" (فاتورة بيع من جهاز/كاشير تاني بنفس الفرع بتخصم من نفس المخزن المشترك —
+                    // المالك أكّد إن المخزن واحد لكل الأجهزة بنفس الفرع، فالكمية المتاحة لازم تبقى
+                    // متطابقة على كل الأجهزة)، أو "Product" (منتج أنشأه مدير/كاشير بنفس الفرع — السيرفر
+                    // بيخزّنه بكود فرعه هو، فهو "نفس الفرع" من منظور هذا الشرط، مش حالة عابرة للفروع).
+                    // أي نوع آخر بنفس الفرع يُتجاهل عمدًا لمنع ازدواج الفواتير/الشفتات محليًا.
+                    // ملحوظة مهمة اتكررت أكتر من مرة ولازم الانتباه ليها مستقبلًا: كل ما بند جديد بيتضاف
+                    // لمرشّح نفس الفرع في handlePull على السيرفر، لازم يتضاف هنا في نفس اللحظة — نسيان ده
+                    // هو السبب اللي خلّى إصلاح Purchase/PurchaseEdit قبل كده كود ميت فعليًا، وهو بالظبط
+                    // نفس الغلطة اللي حصلت تانيًا مع "Product": اتصلح مرشّح السيرفر عشان يوصّل منتج
+                    // بنفس الفرع لكل الأجهزة، لكن "Product" اتنسي من القائمة هنا، فالحدث كان يوصل من
+                    // السيرفر ويتجاهل هنا قبل ما يوصل لمعالج Product، وكمان المؤشر (LastServerEventId)
+                    // بيتقدم بعده فيضيع الحدث نهائيًا بدل ما يُعاد لاحقًا. اتأكد الخطأ ده بمراجعة خارجية
+                    // وتم تصحيحه هنا.
                     var sameBranch = evt.BranchCode.Equals(branchCodeForSync, StringComparison.OrdinalIgnoreCase);
                     if (!sameBranch || evt.Event.EntityType == "StockDelta" || evt.Event.EntityType == "StockAdjustment"
                         || evt.Event.EntityType == "Purchase" || evt.Event.EntityType == "PurchaseEdit"
-                        || evt.Event.EntityType == "Return" || evt.Event.EntityType == "Sale")
+                        || evt.Event.EntityType == "Return" || evt.Event.EntityType == "Sale"
+                        || evt.Event.EntityType == "Product")
                     {
                         var applied = await ApplyRemoteAsync(db, evt.Event);
                         if (!applied)
@@ -218,6 +223,27 @@ public sealed class SyncService
         request.Headers.TryAddWithoutValidation("X-CashierGold-Device", settings.DeviceId ?? "");
     }
 
+    // محاولة ربط حدث مستلم من جهاز/فرع آخر بالمستخدم المحلي الصحيح بدل افتراض "أول مستخدم محلي"
+    // أو "المستخدم المسجل دخوله على جهاز الاستقبال" (وهو خطأ شائع لأن كل جهاز له Id مستقل
+    // تمامًا لجدول Users الخاص به، فلا معنى لمقارنة الأرقام بين الأجهزة). بدلاً من ذلك نحاول
+    // المطابقة بالاسم: اسم المستخدم (UserName) أولاً ثم الاسم الظاهر (DisplayName)، باستخدام أي
+    // اسم وصلنا مع الحدث (من حقل علوي مثل UserName، أو حقل متداخل مثل Sale.CashierName). هذا لا
+    // يضمن نجاح المطابقة دائمًا (قد لا يوجد مستخدم بهذا الاسم على الجهاز المستقبل بعد)، فتبقى
+    // المناداة الحالية بالراجع الاحتياطي (fallback) كما هي عند الفشل.
+    private static int? ResolveRemoteUserId(AppDbContext db, params string?[] candidateNames)
+    {
+        foreach (var raw in candidateNames)
+        {
+            var name = raw?.Trim();
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            var byUserName = db.Users.FirstOrDefault(u => u.UserName == name);
+            if (byUserName != null) return byUserName.Id;
+            var byDisplayName = db.Users.FirstOrDefault(u => u.DisplayName == name);
+            if (byDisplayName != null) return byDisplayName.Id;
+        }
+        return null;
+    }
+
     private static async Task<bool> ApplyRemoteAsync(AppDbContext db, SyncEnvelope evt)
     {
         if (evt.EntityType == "Branch" && evt.Operation == "Upsert")
@@ -249,6 +275,11 @@ public sealed class SyncService
 
         if (evt.EntityType == "StockDelta" && evt.Operation == "Create")
         {
+            // ملحوظة: الجهة المُرسِلة (Services.cs/InventoryService.LocalOriginTypes) بقت ما
+            // بتولّدش أحداث StockDelta تانية لحركات Sale/Return/Purchase/PurchaseEdit (كانت
+            // بتسبب تطبيق الحركة مرتين على أي جهاز مستقبل عنده EnableMultiCashier مفعّل، لأن هذه
+            // الأنواع الأربعة بقى ليها مزامنة أصلية خاصة بيها). هذا المعالج فاضل هنا احتياطيًا لأي
+            // حدث StockDelta قديم لسه في طابور المزامنة، أو لو الميكانيزم اتفعّل تاني لنوع جديد.
             var settingsNow = AppSettingsStore.Load();
             if (!settingsNow.EnableMultiCashier) return true; // الميزة مش مفعّلة على هذا الجهاز، نتجاهل الحدث بأمان
             System.Text.Json.Nodes.JsonObject? d;
@@ -393,7 +424,12 @@ public sealed class SyncService
             var localPurchase = db.Purchases.FirstOrDefault(x => x.BranchId == bid.Value && x.InvoiceNo == invoiceNo);
             if (localPurchase == null)
             {
-                var purchaseUserId = Session.CurrentUser?.Id ?? db.Users.Select(u => u.Id).FirstOrDefault();
+                // الخادم (Worker) يضمن أن حقل Purchase.UserName يحمل اسم المستخدم الحقيقي المصادَق
+                // عليه (auth.username) لأي فاتورة من الموبايل/الويب (انظر handleMobileOperations في
+                // index.js)، فنحاول أولاً إيجاد مستخدم محلي بنفس الاسم على هذا الجهاز بدل افتراض
+                // "المستخدم الحالي على جهاز الاستقبال" أو "أول مستخدم محلي" بلا أي علاقة بمن أنشأ الفاتورة فعليًا.
+                var purchaseUserId = ResolveRemoteUserId(db, p["Purchase"]?["UserName"]?.ToString(), p["UserName"]?.ToString())
+                    ?? Session.CurrentUser?.Id ?? db.Users.Select(u => u.Id).FirstOrDefault();
                 if (purchaseUserId == 0) return false; // لا يوجد مستخدم محلي بعد؛ أعِد المحاولة لاحقًا
                 decimal.TryParse(p["Purchase"]?["Total"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var declaredTotal);
                 var createdAt = DateTime.TryParse(p["Purchase"]?["CreatedAt"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsedCreatedAt) ? parsedCreatedAt.ToLocalTime() : DateTime.Now;
@@ -559,7 +595,24 @@ public sealed class SyncService
             if (db.Sales.Any(x => x.BranchId == branch.Id && x.InvoiceNo == payload.Sale.InvoiceNo)) return true;
             var wh = db.Warehouses.FirstOrDefault(x => x.BranchId == branch.Id && x.Name == payload.WarehouseName)
                      ?? db.Warehouses.FirstOrDefault(x => x.BranchId == branch.Id);
-            var user = db.Users.FirstOrDefault(x => x.Id == payload.Sale.UserId) ?? db.Users.FirstOrDefault();
+            // UserId داخل payload.Sale هو رقم محلي من جهاز الإرسال (مُسلسل تلقائيًا لكل جهاز على حدة)
+            // ولا علاقة له بترقيم جدول Users على جهاز الاستقبال، فمطابقته برقم الـId كانت تُسند
+            // الفاتورة لمستخدم عشوائي (غالبًا نفس رقم الإنشاء بالصدفة). بدلاً من ذلك نحاول المطابقة
+            // بالاسم أولاً عبر الحقول التي يضمن Worker تعبئتها باسم المستخدم المصادق عليه فعليًا
+            // لعمليات الموبايل/الويب (انظر handleMobileOperations: Sale.CashierName / Sale.EmployeeName /
+            // UserName على المستوى الأعلى)، مع إبقاء رقم الـId كخيار أخير فقط لتوافق الإصدارات القديمة.
+            string? remoteSaleUserName = null, remoteSaleUserName2 = null, remoteSaleUserName3 = null;
+            try
+            {
+                var raw = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject;
+                remoteSaleUserName = raw?["Sale"]?["CashierName"]?.ToString();
+                remoteSaleUserName2 = raw?["Sale"]?["EmployeeName"]?.ToString();
+                remoteSaleUserName3 = raw?["UserName"]?.ToString() ?? raw?["EmployeeName"]?.ToString();
+            }
+            catch (JsonException) { /* تحليل إضافي اختياري لتحديد المستخدم فقط؛ لا نوقف التطبيق إن فشل */ }
+            var user = (ResolveRemoteUserId(db, remoteSaleUserName, remoteSaleUserName2, remoteSaleUserName3) is int resolvedSaleUserId
+                    ? db.Users.FirstOrDefault(x => x.Id == resolvedSaleUserId) : null)
+                ?? db.Users.FirstOrDefault(x => x.Id == payload.Sale.UserId) ?? db.Users.FirstOrDefault();
             if (wh == null || user == null) return false;
 
             var products = new Dictionary<string, Product>(StringComparer.OrdinalIgnoreCase);
@@ -603,7 +656,22 @@ public sealed class SyncService
             if (db.Sales.Any(x => x.BranchId == branch.Id && x.InvoiceNo == payload.Sale.InvoiceNo)) return true;
             var wh = db.Warehouses.FirstOrDefault(x => x.BranchId == branch.Id && x.Name == payload.WarehouseName)
                      ?? db.Warehouses.FirstOrDefault(x => x.BranchId == branch.Id);
-            var user = db.Users.FirstOrDefault(x => x.Id == payload.Sale.UserId) ?? db.Users.FirstOrDefault();
+            // نفس ملاحظة حالة "Sale" أعلاه: payload.Sale.UserId رقم محلي من جهاز الإرسال ولا يصلح
+            // للمطابقة المباشرة على جهاز الاستقبال. مرتجع الموبايل تحديدًا لا يملأ هذا الحقل أصلاً
+            // (يرسل بدلاً منه EmployeeName/CashierName على مستويات متعددة)، فالمطابقة بالاسم هنا
+            // أهم من حالة البيع العادي، وليست مجرد تحسين بديل.
+            string? remoteRetUserName = null, remoteRetUserName2 = null, remoteRetUserName3 = null;
+            try
+            {
+                var raw = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject;
+                remoteRetUserName = raw?["Sale"]?["CashierName"]?.ToString();
+                remoteRetUserName2 = raw?["Sale"]?["EmployeeName"]?.ToString();
+                remoteRetUserName3 = raw?["UserName"]?.ToString() ?? raw?["EmployeeName"]?.ToString();
+            }
+            catch (JsonException) { /* تحليل إضافي اختياري لتحديد المستخدم فقط؛ لا نوقف التطبيق إن فشل */ }
+            var user = (ResolveRemoteUserId(db, remoteRetUserName, remoteRetUserName2, remoteRetUserName3) is int resolvedRetUserId
+                    ? db.Users.FirstOrDefault(x => x.Id == resolvedRetUserId) : null)
+                ?? db.Users.FirstOrDefault(x => x.Id == payload.Sale.UserId) ?? db.Users.FirstOrDefault();
             if (wh == null || user == null) return false;
 
             var products = new Dictionary<string, Product>(StringComparer.OrdinalIgnoreCase);

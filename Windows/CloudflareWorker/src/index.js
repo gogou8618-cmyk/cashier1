@@ -1432,8 +1432,17 @@ async function handleMobileOperations(req, url, env, auth) {
   }
   if (type === "Sale") {
     const items = Array.isArray(b.payload.Items) ? b.payload.Items : (Array.isArray(b.payload.items) ? b.payload.items : []);
-    if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0) || Number(i.Quantity ?? i.quantity) > MAX_REASONABLE_QUANTITY)) {
-      return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة البيع" } };
+    // مراجعة خارجية أكّدت إن التحقق هنا كان بيتأكد من الكمية بس، من غير ما يفرض وجود باركود
+    // لكل صنف ولا رقم فاتورة (Sale.InvoiceNo) على مستوى الفاتورة. حدث ناقص زي ده كان ممكن
+    // يتخزّن على السيرفر، وبعدين يوصل لجهاز ويندوز ويوقف معالج "Sale" هناك (بيرفض الفاتورة
+    // لو رقمها فارغ أو بيانات الأصناف ناقصة) بدون أي تعليل واضح للمستخدم، ومن غير ما يتقدم
+    // مؤشر المزامنة أصلًا لأن الحدث يفضل متخزن.
+    if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0) || Number(i.Quantity ?? i.quantity) > MAX_REASONABLE_QUANTITY || !String(i.Barcode ?? i.barcode ?? "").trim())) {
+      return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة (بباركود) إلى فاتورة البيع" } };
+    }
+    const saleForInvoiceCheck = b.payload.Sale ?? b.payload.sale;
+    if (!String(saleForInvoiceCheck?.InvoiceNo ?? saleForInvoiceCheck?.invoiceNo ?? "").trim()) {
+      return { status: 400, body: { error: "رقم فاتورة البيع مطلوب" } };
     }
     // Cashiers/managers must have an open shift before a sale is recorded — a sale with no
     // open shift was previously accepted outright, which meant it couldn't be attributed to
@@ -1473,7 +1482,10 @@ async function handleMobileOperations(req, url, env, auth) {
   }
   if (type === "ShopPurchase" && (!(Number(b.payload.Total ?? b.payload.Amount ?? b.payload.Price ?? 0) > 0) || !String(b.payload.ProductName || b.payload.Name || "").trim())) return { status: 400, body: { error: "اسم المنتج والمبلغ مطلوبان" } };
   if (type === "TraderPayment" && (!(Number(b.payload.Amount ?? 0) > 0) || !String(b.payload.TraderName || b.payload.SupplierName || "").trim())) return { status: 400, body: { error: "اسم التاجر والمبلغ مطلوبان" } };
-  if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0) || Number(i.Quantity) > MAX_REASONABLE_QUANTITY))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة إلى فاتورة الاستلام" } };
+  // نفس ملاحظة Sale أعلاه: كان التحقق هنا بيتأكد من الكمية بس من غير باركود لكل صنف، فعنصر ناقص
+  // الباركود كان ممكن يتخزّن على السيرفر ويوصل لمعالج Purchase على ويندوز اللي كان (قبل هذا
+  // الإصلاح) بيتجاوزه بصمت بـ"continue" من غير إعادة محاولة ولا أي أثر له نهائيًا.
+  if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0) || Number(i.Quantity) > MAX_REASONABLE_QUANTITY || !String(i.Barcode ?? i.barcode ?? "").trim()))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة (بباركود) إلى فاتورة الاستلام" } };
   if (type === "Transfer") {
     if (!isOwnerOrAdminActor(auth)) {
       return { status: 403, body: { error: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" } };
@@ -1488,6 +1500,10 @@ async function handleMobileOperations(req, url, env, auth) {
   if (type === "StockAdjustment") {
     const adjDelta = Number(b.payload.delta ?? b.payload.Delta);
     if (!Number.isFinite(adjDelta) || adjDelta === 0 || Math.abs(adjDelta) > MAX_REASONABLE_QUANTITY) return { status: 400, body: { error: "فرق المخزون غير صالح" } };
+    // نفس ملاحظة Sale/Purchase أعلاه: بدون التأكد من وجود الباركود هنا، كان ممكن يتخزّن حدث
+    // تسوية مخزون بلا باركود على السيرفر، ثم يوصل لجهاز ويندوز الذي يتجاهله بصمت (الحقل مطلوب
+    // لتحديد المنتج محليًا) بلا أي أثر أو رسالة خطأ للمستخدم.
+    if (!String(b.payload.Barcode ?? b.payload.barcode ?? "").trim()) return { status: 400, body: { error: "باركود الصنف مطلوب لتسوية المخزون" } };
   }
   if (type === "Shift") {
     const userName = String(b.payload.UserName || b.payload.userName || auth.username).trim();

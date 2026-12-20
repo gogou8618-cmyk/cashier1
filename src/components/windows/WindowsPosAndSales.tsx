@@ -581,7 +581,15 @@ export const DesktopPosPanel: React.FC<{
         // fresh id, since the signature below won't match.
         const cartSignature = JSON.stringify([activeOrder.id, cart.map((c) => [c.barcode, c.qty, c.unitPrice])]);
         if (!pendingSaleAttemptRef.current || pendingSaleAttemptRef.current.cartSignature !== cartSignature) {
-          pendingSaleAttemptRef.current = { cartSignature, requestId: crypto.randomUUID(), invoiceNo: `INV-${Date.now().toString().slice(-5)}` };
+          // Use the full millisecond timestamp plus a short random suffix, not just the last 5
+          // digits of Date.now(). The last-5-digits form repeats every 100 seconds and can
+          // collide between two different devices/cashiers at the same branch selling within
+          // that window. A collision here is worse than it looks: the Windows "Sale" apply-case
+          // dedupes a remote sale by InvoiceNo (per branch), so a second sale that happens to
+          // land on the same invoice number would be silently treated as "already applied" and
+          // dropped on every other device at that branch - its stock deduction would never
+          // reach them, exactly the kind of cross-device drift the owner said must never happen.
+          pendingSaleAttemptRef.current = { cartSignature, requestId: crypto.randomUUID(), invoiceNo: `INV-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}` };
         }
         const { requestId, invoiceNo } = pendingSaleAttemptRef.current;
         const nowIso = new Date().toISOString();
