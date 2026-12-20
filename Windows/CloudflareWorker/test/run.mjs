@@ -580,6 +580,21 @@ const mobilePurchaseEditNoBarcode = await worker.fetch(new Request("https://x/ap
   })
 }), env);
 ok(mobilePurchaseEditNoBarcode.status === 400, "رفض تعديل فاتورة مشتريات بفرق كمية بلا باركود");
+// صاحب المشروع أكّد إن تعديل كمية فاتورة مشتريات موجودة لازم يكون للمدير فما فوق فقط، زي
+// تطبيق الويندوز بالظبط (Session.IsManager) — الكاشير ممنوع، ولو حاول يوصل خطأ 403 واضح.
+const cashierPurchaseEditAttempt = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({
+    requestId: "cashier-purchase-edit-1", branchCode: "BR1", entityType: "PurchaseEdit", operation: "Create",
+    payload: {
+      Purchase: { InvoiceNo: "MOB-PUR-1", Total: 400 },
+      BranchCode: "BR1",
+      Items: [{ Barcode: "999999999", Name: "صنف تجربة", Quantity: 8, UnitPrice: 50, Total: 400 }],
+      Adjustments: [{ Barcode: "999999999", Name: "صنف تجربة", Delta: -2 }]
+    }
+  })
+}), env);
+ok(cashierPurchaseEditAttempt.status === 403, "منع الكاشير من تعديل كمية فاتورة مشتريات موجودة");
 const windowsPullAfterPurchase = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1&deviceId=windows-desktop-1", b1);
 ok(
   windowsPullAfterPurchase.j.events.some(e => e.event.entityType === "Purchase" && JSON.parse(e.event.payload).Purchase?.InvoiceNo === "MOB-PUR-1"),

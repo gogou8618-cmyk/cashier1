@@ -217,11 +217,11 @@ async function issueSession(env, username, companyCode = "MAIN", tokenEpoch = 0)
 const ALLOWED_USER_ROLES = new Set(["owner", "admin", "manager", "cashier"]);
 const MANAGER_AND_ABOVE_ROLES = new Set(["owner", "admin", "manager"]);
 const CASHIER_READ_TYPES = new Set(["Product", "Sale", "Return", "Purchase", "PurchaseEdit", "Shift", "ShopPurchase", "TraderPayment"]);
-// ملحوظة: إضافة "PurchaseEdit" هنا تحافظ فقط على نفس صلاحية الوصول الحالية (كان الكاشير يقدر
-// يعدّل كمية فاتورة مشتريات عبر حدث "StockAdjustment" العام، اللي هو ضمن هذه القائمة أصلاً).
-// تطبيق الويندوز الأصلي يمنع هذا الإجراء لغير المدير (Session.IsManager)، وهذا تضارب صلاحيات
-// موجود من قبل بين الواجهتين لم يكن جزءًا من هذا الإصلاح، ويحتاج قرارًا منفصلًا لاحقًا.
-const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "PurchaseEdit", "Shift", "ShopPurchase", "TraderPayment"]);
+// "PurchaseEdit" مقصودًا غير موجود هنا: صاحب المشروع أكّد إن تعديل كمية فاتورة مشتريات موجودة
+// لازم يكون للمدير فما فوق بس، زي تطبيق الويندوز بالظبط (Session.IsManager)، مش للكاشير. غيابه
+// عن هذه القائمة كافٍ: الفحص العام "isCashier && !CASHIER_WRITE_TYPES.has(type)" بالأسفل بيرفض
+// أي محاولة من الكاشير برسالة واضحة ("هذه العملية غير متاحة لصلاحية الكاشير").
+const CASHIER_WRITE_TYPES = new Set(["Product", "Sale", "Purchase", "Shift", "ShopPurchase", "TraderPayment"]);
 
 function isAllowedMobileWriteOperation(type, operation) {
   if (type === "Shift") return operation === "Start" || operation === "Close";

@@ -5,7 +5,7 @@ import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { formatDateTime12, formatQty, getNum, getStr, latestPurchaseEvents, parsePurchaseEvent, type ParsedPurchase } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
-import { isOwnerOrAdmin } from '../utils/permissions';
+import { isManagerOrAbove, isOwnerOrAdmin } from '../utils/permissions';
 
 interface Props {
   session: SessionData;
@@ -86,6 +86,9 @@ export const PurchasesView: React.FC<Props> = ({
   const [npWeighed, setNpWeighed] = useState(false);
 
   const canOwnerEdit = isOwnerOrAdmin(session.role);
+  // تعديل كمية فاتورة مشتريات موجودة مقصور على المدير فما فوق، بنفس قيد تطبيق الويندوز
+  // (Session.IsManager في PurchasesHistory.cs) — الكاشير يقدر يشوف الفاتورة بس مش يعدّلها.
+  const canEditPurchaseQty = isManagerOrAbove(session.role);
 
   useEffect(() => {
     if (selectedBranch) {
@@ -280,6 +283,12 @@ export const PurchasesView: React.FC<Props> = ({
 
   const savePurchaseQtyEdits = async () => {
     if (!detailPurchase) return;
+    if (!canEditPurchaseQty) {
+      // حماية إضافية هنا بخلاف إخفاء الزر: السيرفر برضه بيرفض هذا النوع من الكاشير
+      // (PurchaseEdit مش ضمن CASHIER_WRITE_TYPES)، فهذا مجرد تحقق سريع لرسالة أوضح.
+      setError(tr(english, 'تعديل كمية فاتورة المشتريات متاح للمدير فما فوق فقط.', 'Editing purchase invoice quantities is available to managers and above only.'));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -743,7 +752,9 @@ export const PurchasesView: React.FC<Props> = ({
                   <tr style={{ color: 'var(--text-muted)' }}>
                     <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الباركود', 'Barcode')}</th>
                     <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'المنتج', 'Product')}</th>
-                    <th className="py-2.5 px-3 text-start font-bold">{tr(english, 'الكمية (قابلة للتعديل)', 'Quantity (editable)')}</th>
+                    <th className="py-2.5 px-3 text-start font-bold">
+                      {canEditPurchaseQty ? tr(english, 'الكمية (قابلة للتعديل)', 'Quantity (editable)') : tr(english, 'الكمية', 'Quantity')}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -752,29 +763,39 @@ export const PurchasesView: React.FC<Props> = ({
                       <td className="py-2.5 px-3 font-mono">{item.barcode}</td>
                       <td className="py-2.5 px-3 font-medium">{item.name}</td>
                       <td className="py-2.5 px-3">
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={editQtys[idx] ?? item.quantity}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            setEditQtys((prev) => prev.map((q, j) => (j === idx ? (Number.isFinite(val) ? val : 0) : q)));
-                          }}
-                          className="w-24 rounded-lg px-2.5 py-1 text-xs font-extrabold tabular-nums glass-input outline-none"
-                          style={{ color: 'var(--gold)' }}
-                        />
+                        {canEditPurchaseQty ? (
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={editQtys[idx] ?? item.quantity}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              setEditQtys((prev) => prev.map((q, j) => (j === idx ? (Number.isFinite(val) ? val : 0) : q)));
+                            }}
+                            className="w-24 rounded-lg px-2.5 py-1 text-xs font-extrabold tabular-nums glass-input outline-none"
+                            style={{ color: 'var(--gold)' }}
+                          />
+                        ) : (
+                          <span className="font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>{formatQty(item.quantity)}</span>
+                        )}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <button type="button" disabled={submitting} onClick={savePurchaseQtyEdits} className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss disabled:opacity-50">
-                {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ تعديل الكميات', 'Save qty edits')}
-              </button>
-            </div>
+            {canEditPurchaseQty ? (
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" disabled={submitting} onClick={savePurchaseQtyEdits} className="px-5 py-2 rounded-xl text-xs font-extrabold cursor-pointer btn-gold-gloss disabled:opacity-50">
+                  {submitting ? tr(english, 'جاري الحفظ...', 'Saving...') : tr(english, 'حفظ تعديل الكميات', 'Save qty edits')}
+                </button>
+              </div>
+            ) : (
+              <p className="text-xs pt-1 text-end" style={{ color: 'var(--text-muted)' }}>
+                {tr(english, 'تعديل الكميات متاح للمدير فما فوق فقط.', 'Editing quantities is available to managers and above only.')}
+              </p>
+            )}
           </div>
         </div>
       )}
