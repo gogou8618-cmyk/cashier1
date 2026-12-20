@@ -24,10 +24,22 @@ jobs:
         uses: oven-sh/setup-bun@v2
 
       - name: Verify web and Worker code
+        # windows-latest runs this with pwsh by default. Unlike bash (which this repo's other
+        # workflows use, with "set -eo pipefail" behavior), pwsh does NOT stop a multi-line
+        # script after a failing external command - only the LAST command's exit code decides
+        # whether the step fails. Without the explicit $LASTEXITCODE checks below, a failed
+        # "bun install --frozen-lockfile" (e.g. a stale bun.lock, as actually happened once in
+        # this repo) would silently be masked: the script would keep going into "bun run lint"
+        # and "bun run test" against whatever half-installed/stale node_modules happened to be
+        # on disk, and only THEIR exit code would be checked.
         run: |
+          $ErrorActionPreference = "Stop"
           bun install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun run lint
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun run test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Setup .NET 8 SDK
         uses: actions/setup-dotnet@v4
