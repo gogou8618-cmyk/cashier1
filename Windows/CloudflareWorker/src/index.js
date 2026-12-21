@@ -1338,7 +1338,19 @@ async function handleMobileOperations(req, url, env, auth) {
       `SELECT id,event_id,branch_code,device_id,entity_type,operation,payload,created_at FROM events WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`
     ).bind(...args).all();
 
-    const rawRows = rs.results || [];
+    // بند 12 من المراجعة الخارجية الثانية: لما فيه فلترة بعد الاستعلام (hasPostFilter - توقيت
+    // جزء من اليوم، تصفية باسم مستخدم، أو تحديد شفت) كنا بنجيب نافذة محدودة فقط (fetchLimit+1
+    // صف) من قاعدة البيانات، وبعدين hasMore/nextBeforeId كانوا بيتحسبوا من عدد الصفوف اللي
+    // نجت من الفلترة، مش من حجم النافذة اللي فعليًا استُعلمت. لو الفلترة رفضت معظم هذه النافذة
+    // (مثلاً تصفية بتاريخ/وقت ضيق، أو مستخدم قليل النشاط وسط فرع مزدحم)، كان ممكن hasMore يطلع
+    // false رغم وجود صفوف أقدم مطابقة فعليًا لم تُستعلم بعد أصلاً — فتختفي بصمت من السجل بدل ما
+    // تظهر في صفحة تالية. الإصلاح: نفصل أولاً صف "الاستكشاف الزائد" (+1) عن النافذة الحقيقية
+    // اللي فحصناها، ونعتبر فيه صفحة تالية لو إما (أ) عدد الناجين من الفلترة فاق الحد المطلوب، أو
+    // (ب) النافذة المستعلمة نفسها استنفدت الحد الأقصى (يعني فيه صفوف أقدم لسه ما اتفحصتش). في
+    // الحالة (ب) من غير (أ)، نكمّل الصفحة التالية من آخر صف فعليًا فحصناه (مش آخر صف نجا من
+    // الفلترة) عشان ما نفوّتش أي صف أقدم لسه ما اتفحصش.
+    const dbWindowExhausted = (rs.results || []).length > fetchLimit;
+    const rawRows = dbWindowExhausted ? (rs.results || []).slice(0, fetchLimit) : (rs.results || []);
     const fromBound = /^\d{4}-\d{2}-\d{2}$/.test(fromDate) && /^\d{2}:\d{2}(:\d{2})?$/.test(fromTime)
       ? `${fromDate} ${fromTime.length === 5 ? fromTime + ":00" : fromTime}`
       : "";
@@ -1381,9 +1393,19 @@ async function handleMobileOperations(req, url, env, auth) {
       });
     }
 
-    const hasMore = mapped.length > limit;
-    const sliced = (hasMore ? mapped.slice(0, limit) : mapped).map(({ _ts, ...rest }) => rest);
-    const nextBeforeId = hasMore && sliced.length ? Number(sliced[sliced.length - 1].id) : null;
+    const filteredHasMoreOnThisPage = mapped.length > limit;
+    const sliced = (filteredHasMoreOnThisPage ? mapped.slice(0, limit) : mapped).map(({ _ts, ...rest }) => rest);
+    // hasMore الحقيقي: إما إن الفلترة نفسها خلّت أكتر من limit صف ناجي (الحالة العادية)، أو إن
+    // النافذة المستعلمة من القاعدة استنفدت حدها الأقصى (فيه صفوف أقدم لسه ما اتفحصتش، حتى لو كل
+    // النافذة الحالية اتفلترت ومفضلش منها حاجة كفاية). لاحظ إن استنفاد النافذة ممكن يحصل بس لو
+    // كان فيه بالأساس استعلام محدود (hasPostFilter)، وإلا rawRows.length بيساوي mapped.length
+    // دايمًا فمفيش فرق عملي.
+    const hasMore = filteredHasMoreOnThisPage || dbWindowExhausted;
+    const nextBeforeId = !hasMore
+      ? null
+      : filteredHasMoreOnThisPage
+        ? Number(sliced[sliced.length - 1].id)
+        : Number(rawRows[rawRows.length - 1].id);
     return { status: 200, body: { branchCode: branch, events: sliced, hasMore, nextBeforeId } };
   }
 

@@ -7,7 +7,7 @@
     "dev": "tsx server.ts",
     "build": "vite build",
     "start": "tsx server.ts --prod",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && eslint .",
     "lint:eslint": "eslint .",
     "test": "node Windows/CloudflareWorker/test/run.mjs",
     "android:sync": "vite build && npx cap sync android",

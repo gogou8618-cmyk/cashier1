@@ -604,6 +604,46 @@ ok(
   windowsPullAfterPurchase.j.events.some(e => e.event.entityType === "PurchaseEdit" && JSON.parse(e.event.payload).Purchase?.InvoiceNo === "MOB-PUR-1"),
   "جهاز الويندوز بنفس الفرع يستلم تعديل فاتورة المشتريات التي أنشأها الموبايل"
 );
+// بند 12 من المراجعة الخارجية الثانية: hasMore/nextBeforeId في /api/mobile/operations كانا
+// يُحسَبان من عدد الصفوف الناجية من الفلترة بعد الاستعلام (مثل تصفية باسم مستخدم)، مش من حجم
+// النافذة الفعلية اللي استُعلمت من القاعدة. فرع معزول تمامًا لإثبات المشكلة: مستخدم مستهدف له
+// صف "Expense" واحد قديم جدًا (أقل Id)، وبعده 501 صف "ضجيج" لمستخدم آخر (أحدث، أعلى Id) — أكتر
+// من حد الاستعلام (fetchLimit=500 لما limit=1 مع فلترة). الصف القديم المطابق هيضيع بصمت لو
+// الإصلاح مش موجود.
+await call("POST", "/api/admin/branches", "owner-secret", { code: "PAGTEST", name: "فرع اختبار الصفحات" });
+await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "pagination-owner", passwordHash, role: "Owner", displayName: "Pagination Owner Test", active: true });
+const paginationOwnerLogin = await call("POST", "/api/auth/login", "", { username: "pagination-owner", password });
+const paginationTargetEventId = "PAGINATION-TARGET-1";
+await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)")
+  .bind(
+    paginationTargetEventId, "MAIN", "PAGTEST", "pagination-device", "Expense", "Create",
+    JSON.stringify({ Expense: { Description: "مصروف قديم مستهدف", Amount: 10, CreatedAt: "2020-01-01T00:00:00.000Z" }, UserName: "pagination-target-user" }),
+    "2020-01-01T00:00:00.000Z", "2020-01-01T00:00:00.000Z"
+  ).run();
+for (let i = 0; i < 501; i++) {
+  await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)")
+    .bind(
+      `PAGINATION-NOISE-${i}`, "MAIN", "PAGTEST", "pagination-device", "Expense", "Create",
+      JSON.stringify({ Expense: { Description: "مصروف عادي", Amount: 1, CreatedAt: "2024-01-01T00:00:00.000Z" }, UserName: "someone-else" }),
+      "2024-01-01T00:00:00.000Z", "2024-01-01T00:00:00.000Z"
+    ).run();
+}
+const paginationPage1Res = await worker.fetch(new Request("https://x/api/mobile/operations?branchCode=PAGTEST&type=Expense&userName=pagination-target-user&limit=1", {
+  headers: { Authorization: `Bearer ${paginationOwnerLogin.j.accessToken}` }
+}), env);
+const paginationPage1 = await paginationPage1Res.json();
+ok(
+  paginationPage1Res.status === 200 && paginationPage1.events.length === 0 && paginationPage1.hasMore === true && paginationPage1.nextBeforeId != null,
+  "صفحة أولى بتصفية باسم مستخدم قليل النشاط وسط فرع مزدحم: hasMore صحيح رغم عدم ظهور أي صف في هذه الصفحة"
+);
+const paginationPage2Res = await worker.fetch(new Request(`https://x/api/mobile/operations?branchCode=PAGTEST&type=Expense&userName=pagination-target-user&limit=1&beforeId=${paginationPage1.nextBeforeId}`, {
+  headers: { Authorization: `Bearer ${paginationOwnerLogin.j.accessToken}` }
+}), env);
+const paginationPage2 = await paginationPage2Res.json();
+ok(
+  paginationPage2Res.status === 200 && paginationPage2.events.length === 1 && paginationPage2.events[0].eventId === paginationTargetEventId,
+  "الصفحة التالية تصل فعليًا للصف القديم المطابق بدل ما يضيع بصمت"
+);
 ok((await cashierDeletePush.json()).rejected.length === 1 && (await managerDeletePush.json()).rejected.length === 1 && mobileInvalidOperation.status === 400, "تطبيق نفس قواعد نوع العملية على sync push وmobile operations للمدير والكاشير");
 const br1CashierStatusRes = await worker.fetch(new Request("https://x/api/admin/status", { headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}` } }), env);
 const br1CashierStatus = await br1CashierStatusRes.json();
