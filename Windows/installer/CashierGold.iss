@@ -1,5 +1,5 @@
 #define MyAppName "Cashier Gold"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.3.2"
 #define MyAppExeName "CashierGold.App.exe"
 
 ; ⚠ ملاحظة: هذا الملف غير مستخدم فعليًا في البناء الحالي. BUILD-FINAL-SETUP.bat يبني

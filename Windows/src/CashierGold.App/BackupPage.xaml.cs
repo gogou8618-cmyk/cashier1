@@ -160,7 +160,24 @@ public partial class BackupPage : Page
                 throw new InvalidOperationException(LanguageManager.IsArabic
                     ? "قاعدة البيانات الحالية فاضية (مفيهاش منتجات ولا فواتير). لم يتم استبدال النسخة السابقة اللي فيها بيانات."
                     : "The current database is empty (no products or invoices). The previous backup that contains data was NOT replaced.");
-            if (File.Exists(current))
+            // D1 (third external review): this manual path used to rotate Current -> Previous
+            // unconditionally, with no call to BackupRotationPolicy.ShouldRotateCurrentToPrevious
+            // the way AutomaticLocalBackup.cs already does. The guard above only protects against a
+            // genuinely EMPTY new snapshot; it never checked whether Current.zip ITSELF was still
+            // valid/richer-or-equal to Previous.zip before using it to overwrite Previous. Mirror
+            // AutomaticLocalBackup's exact policy check here too, so a corrupt/stale/thinner Current
+            // can never silently displace a still-good Previous (see README_MEGA_BACKUP_TEST.md).
+            bool currentIsValid; BackupCounts currentCounts = default;
+            try { currentIsValid = File.Exists(current); currentCounts = currentIsValid ? BackupContent.CountsFromZip(current) : default; }
+            catch { currentIsValid = false; }
+            bool previousIsValid; BackupCounts previousCounts = default;
+            try { previousIsValid = File.Exists(previous); previousCounts = previousIsValid ? BackupContent.CountsFromZip(previous) : default; }
+            catch { previousIsValid = false; }
+            var currentHasData = currentIsValid && currentCounts.HasBusinessData;
+            var previousHasData = previousIsValid && previousCounts.HasBusinessData;
+            if (File.Exists(current) && BackupRotationPolicy.ShouldRotateCurrentToPrevious(
+                currentIsValid, currentHasData, previousHasData,
+                currentCounts.BusinessRowCount, previousCounts.BusinessRowCount))
             {
                 var swap = Path.Combine(backupDir, $"CashierGold_Previous.{Guid.NewGuid():N}.tmp.zip");
                 File.Copy(current, swap, true);

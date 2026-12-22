@@ -68,7 +68,12 @@ async function fetchPaginatedBranchOps(
       beforeId,
     });
     all.push(...res.events);
-    if (!res.hasMore || !res.nextBeforeId || all.length >= targetMax || res.events.length === 0) {
+    // A page can legitimately come back with zero surviving events (eg. every raw row in
+    // that server-side window was filtered out by type/date/user) while the server still has
+    // more rows to examine further back (hasMore=true, nextBeforeId set). Stopping on an empty
+    // page regardless of hasMore defeats the server's own hasMore/nextBeforeId bookkeeping, so
+    // only stop once the server actually says there is nothing more to page through.
+    if (!res.hasMore || !res.nextBeforeId || all.length >= targetMax) {
       return { branchCode: res.branchCode, events: all, hasMore: res.hasMore, nextBeforeId: res.nextBeforeId };
     }
     beforeId = res.nextBeforeId;

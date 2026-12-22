@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RefreshCw, Search, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr, trErrMessage } from '../i18n';
@@ -6,6 +6,7 @@ import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { asRec, formatDateTime12, getNum, getStr, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { isOwnerOrAdmin } from '../utils/permissions';
+import { clearStableRequestId, getStableRequestId } from '../utils/idempotency';
 
 interface Props {
   session: SessionData;
@@ -38,6 +39,8 @@ export const ShopPurchasesView: React.FC<Props> = ({
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // A8: stable requestId across retries of the same submission - see utils/idempotency.ts.
+  const shopPurchaseRequestIdsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (selectedBranch) {
@@ -110,10 +113,11 @@ export const ShopPurchasesView: React.FC<Props> = ({
     setSubmitting(true);
     setError(null);
     setMessage(null);
+    const shopPurchaseKey = JSON.stringify({ b: formBranch, d, amt });
     try {
       const nowIso = new Date().toISOString();
       await client.createMobileOperation({
-        requestId: crypto.randomUUID(),
+        requestId: getStableRequestId(shopPurchaseRequestIdsRef, shopPurchaseKey),
         branchCode: formBranch,
         entityType: 'ShopPurchase',
         operation: 'Create',
@@ -129,6 +133,7 @@ export const ShopPurchasesView: React.FC<Props> = ({
           DisplayName: session.displayName,
         },
       });
+      clearStableRequestId(shopPurchaseRequestIdsRef, shopPurchaseKey);
       setMessage(tr(english, 'تم تسجيل شراء المنتج للمحل.', 'Shop purchase recorded.'));
       setShowForm(false);
       setDescription('');

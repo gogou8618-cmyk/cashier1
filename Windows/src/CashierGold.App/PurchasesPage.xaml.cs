@@ -24,7 +24,8 @@ public partial class PurchasesPage:Page{
    if(products.Count!=productIds.Count){LanguageManager.Box("يوجد منتج لم يعد موجودًا أو غير نشط. حدّث الفاتورة وحاول مرة أخرى.");return;}
 
    var purchaseTotal=rows.Sum(r=>decimal.Round(r.Quantity*r.UnitPrice,2,MidpointRounding.AwayFromZero));
-   var purchase=new Purchase{InvoiceNo=$"P-{DateTime.Now:yyyyMMddHHmmssfff}",BranchId=branch,WarehouseId=warehouse.Id,UserId=userId,Total=purchaseTotal};
+   // B2: لاحقة عشوائية قصيرة لمنع تصادم رقم الفاتورة بين جهازين في نفس المللي ثانية بالظبط.
+   var purchase=new Purchase{InvoiceNo=$"P-{DateTime.Now:yyyyMMddHHmmssfff}-{Random.Shared.Next(1000,9999)}",BranchId=branch,WarehouseId=warehouse.Id,UserId=userId,Total=purchaseTotal};
    db.Purchases.Add(purchase);
    db.SaveChanges();
 

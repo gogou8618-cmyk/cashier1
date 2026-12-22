@@ -24,7 +24,7 @@ import { tr, trErrMessage } from '../../i18n';
 import type { BranchStatus, MobileEvent, SessionData, StatusResponse, SyncLogEntry, UserSummary } from '../../types';
 import { extractItems, formatDateTime12, getNum, getStr, money } from '../../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../../utils/mobileOps';
-import { canAccessSettings, canManageBranches, canManageUsers, canViewBranches, isOwnerOrAdmin } from '../../utils/permissions';
+import { canAccessSettings, canManageBranches, canManageUsers, canViewBranches } from '../../utils/permissions';
 import { DesktopIcon } from '../DesktopIcon';
 import {
   connectSerialCashDrawer,

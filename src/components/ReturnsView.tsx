@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Eye, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr, trErrMessage } from '../i18n';
@@ -6,6 +6,7 @@ import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { formatDateTime12, formatQty, getStr, money, parseSaleEvent, type ParsedSale } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { isOwnerOrAdmin } from '../utils/permissions';
+import { clearStableRequestId, getStableRequestId } from '../utils/idempotency';
 
 interface Props {
   session: SessionData;
@@ -77,6 +78,10 @@ export const ReturnsView: React.FC<Props> = ({
   const [draftLines, setDraftLines] = useState<ReturnDraftLine[]>([]);
   const [pendingConfirm, setPendingConfirm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // A8 (third external review): without this, a retry after a successful return's response is
+  // lost (timeout/dropped connection) would send a brand-new requestId and defeat the server's
+  // dedup, double-applying the stock/refund. See utils/idempotency.ts.
+  const returnRequestIdsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (selectedBranch) setBranchFilter(selectedBranch);
@@ -301,13 +306,15 @@ export const ReturnsView: React.FC<Props> = ({
     setSubmitting(true);
     setError(null);
     setMessage(null);
+    const returnKey = JSON.stringify({ b: selectedSale.branchCode, inv: selectedSale.invoiceNo, items: valid });
     try {
       const res = await client.createMobileReturn({
-        requestId: crypto.randomUUID(),
+        requestId: getStableRequestId(returnRequestIdsRef, returnKey),
         branchCode: selectedSale.branchCode,
         originalInvoiceNo: selectedSale.invoiceNo,
         items: valid,
       });
+      clearStableRequestId(returnRequestIdsRef, returnKey);
       setMessage(
         tr(
           english,

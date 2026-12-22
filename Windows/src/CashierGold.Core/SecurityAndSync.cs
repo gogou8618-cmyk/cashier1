@@ -66,4 +66,9 @@ public sealed class SyncSettings
     public bool DarkTheme { get; set; } = true;
     public string ReceiptLogoPath { get; set; } = "";
     public ReceiptSettings Receipt { get; set; } = new();
+    // Tracks a currently-failing incoming server event so a single bad/unsupported event cannot
+    // block sync forever: ServerId of the event currently failing to apply (0 = none stuck), and
+    // how many consecutive sync cycles it has failed on. See AuthAndSyncServices.SyncOnceAsync.
+    public int StuckEventServerId { get; set; } = 0;
+    public int StuckEventFailCount { get; set; } = 0;
 }

@@ -174,6 +174,31 @@ public partial class TransfersPage : Page
             }
 
             new InventoryService().Transfer(db, fromId, toId, product.Id, quantity, userId);
+            // Same-branch transfer (both warehouses share fromWarehouse.BranchId here): unlike the
+            // cross-branch path above, this never pushed its own "Transfer" sync event before, so
+            // other devices/registers at this same branch never learned the stock moved and their
+            // own local StockBalance copy went stale. Push the same event shape the cross-branch
+            // path already uses (and that ApplyRemoteAsync's "Transfer" handler already parses),
+            // just with FromBranchCode == ToBranchCode, so every other device at this branch
+            // applies both the TransferOut and TransferIn sides and stays in sync.
+            var sameBranchRow = db.Branches.First(x => x.Id == fromWarehouse.BranchId);
+            db.SyncQueue.Add(new SyncQueue
+            {
+                EntityType = "Transfer",
+                EntityId = 0,
+                Operation = "Create",
+                Payload = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    FromBranchCode = sameBranchRow.Code,
+                    FromWarehouseName = fromWarehouse.Name,
+                    ToBranchCode = sameBranchRow.Code,
+                    ToWarehouseName = toWarehouse.Name,
+                    Barcode = product.Barcode,
+                    Name = product.Name,
+                    SalePrice = product.SalePrice,
+                    Quantity = quantity
+                })
+            });
             db.SaveChanges();
             Load();
             LanguageManager.Box(LanguageManager.T("تم التحويل بنجاح."));

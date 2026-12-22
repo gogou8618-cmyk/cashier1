@@ -185,6 +185,11 @@ export function App() {
     return () => {
       cancelled = true;
     };
+    // `session` itself is deliberately excluded: this effect only needs to re-run when the
+    // connection identity changes (accessToken/serverUrl), reads the rest of `session` just to
+    // diff against the server's response, and this effect's own handleSessionUpdate call updates
+    // `session` - including it would re-run the whoami() check on every minor session field change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.accessToken, session?.serverUrl]);
 
   // Global app-level scheduled auto-backup runner (desktop/Windows mode only — disabled on mobile)

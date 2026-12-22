@@ -184,15 +184,40 @@ public sealed class SyncService
                     // السيرفر ويتجاهل هنا قبل ما يوصل لمعالج Product، وكمان المؤشر (LastServerEventId)
                     // بيتقدم بعده فيضيع الحدث نهائيًا بدل ما يُعاد لاحقًا. اتأكد الخطأ ده بمراجعة خارجية
                     // وتم تصحيحه هنا.
+                    // "Transfer" added here: the server's handlePull now also forwards a same-branch
+                    // Transfer (warehouse-to-warehouse move within this branch) to this branch's
+                    // other devices, same as Sale/Return/Purchase. Without this, that fix was dead
+                    // code client-side - the event would reach the device but be silently skipped
+                    // right here, never reaching ApplyRemoteAsync's existing "Transfer"+"Create" case.
                     var sameBranch = evt.BranchCode.Equals(branchCodeForSync, StringComparison.OrdinalIgnoreCase);
                     if (!sameBranch || evt.Event.EntityType == "StockDelta" || evt.Event.EntityType == "StockAdjustment"
                         || evt.Event.EntityType == "Purchase" || evt.Event.EntityType == "PurchaseEdit"
                         || evt.Event.EntityType == "Return" || evt.Event.EntityType == "Sale"
-                        || evt.Event.EntityType == "Product")
+                        || evt.Event.EntityType == "Product" || evt.Event.EntityType == "Transfer")
                     {
                         var applied = await ApplyRemoteAsync(db, evt.Event);
                         if (!applied)
-                            return (false, $"توقفت المزامنة بأمان عند الحدث {evt.ServerId} لأن نوعه غير مدعوم أو بياناته غير مكتملة. لم يتم تجاوز الحدث.");
+                        {
+                            // تم اكتشافه بمراجعة خارجية ثالثة: التوقف الدائم عند أول حدث فاشل كان بيعني إن
+                            // حدثًا واحدًا تالفًا أو معتمدًا على بيانات (مثل منتج) لم تصل بعد يوقف المزامنة
+                            // نهائيًا للأبد - نفس الحدث يُعاد جلبه كل دورة لكن بقية الأحداث الأحدث منه تفضل
+                            // عالقة خلفه إلى ما لا نهاية. الحل: نعطي الحدث نفسه عدة محاولات متتالية (يغطي
+                            // حالة ترتيب وصول بيانات معتمدة متأخرة قليلًا)، وبعدها نتخطى هذا الحدث تحديدًا
+                            // فقط (وليس كل ما بعده) مع تسجيله بوضوح شديد في سجل المزامنة لمراجعته يدويًا.
+                            const int maxConsecutiveFailuresBeforeSkip = 10;
+                            if (settings.StuckEventServerId == evt.ServerId) settings.StuckEventFailCount++;
+                            else { settings.StuckEventServerId = evt.ServerId; settings.StuckEventFailCount = 1; }
+                            if (settings.StuckEventFailCount < maxConsecutiveFailuresBeforeSkip)
+                            {
+                                AppSettingsStore.Save(settings);
+                                return (false, $"توقفت المزامنة بأمان عند الحدث {evt.ServerId} (محاولة {settings.StuckEventFailCount} من {maxConsecutiveFailuresBeforeSkip}) لأن نوعه غير مدعوم أو بياناته غير مكتملة. ستتم إعادة المحاولة تلقائيًا في الدورة القادمة.");
+                            }
+                            SyncLog.Add(branchCodeForSync, "receive", evt.Event.EntityType, 1, "skipped",
+                                $"تم تخطي الحدث {evt.ServerId} نهائيًا بعد {settings.StuckEventFailCount} محاولة فاشلة متتالية حتى لا تتوقف باقي الأحداث للأبد. راجع هذا الحدث يدويًا. البيانات: {evt.Event.Payload}");
+                            settings.StuckEventServerId = 0;
+                            settings.StuckEventFailCount = 0;
+                            // لا return هنا: نكمل الحلقة فنتخطى هذا الحدث فقط ونطبّق بقية الأحداث الأحدث.
+                        }
                     }
                     settings.LastServerEventId = Math.Max(settings.LastServerEventId, evt.ServerId);
                 }
@@ -358,44 +383,81 @@ public sealed class SyncService
             string S(string k) => t[k]?.ToString() ?? "";
             var settingsNow = AppSettingsStore.Load();
             var myCode = (settingsNow.BranchCode ?? "").ToUpper();
-            if (S("ToBranchCode").ToUpper() != myCode) return true; // ليس موجهًا لهذا الفرع
-            var reference = "TRF:" + evt.EventId;
-            if (db.StockMovements.Any(m => m.Reference == reference)) return true; // تم تطبيقه سابقًا
+            var toBranch = S("ToBranchCode").ToUpper();
+            var fromBranch = S("FromBranchCode").ToUpper();
+            // لا علاقة لهذا الفرع بالتحويل من أي جهة (لا هو المُرسِل ولا المُستقبِل)
+            if (toBranch != myCode && fromBranch != myCode) return true;
             if (!decimal.TryParse(S("Quantity"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty) || qty <= 0) return false;
             var barcode = S("Barcode");
             if (string.IsNullOrWhiteSpace(barcode)) return false;
             var branchRow = db.Branches.FirstOrDefault(b => b.Code.ToUpper() == myCode);
             if (branchRow == null) return false;
-            var wanted = S("ToWarehouseName");
             // الفرع الفعلي الذي يستخدمه الكاشير/المخزن = فرع المستخدمين النشطين (قد يختلف عن صف الفرع بالكود)
             var branchIds = new List<int>();
             if (db.Users.Any(u => u.BranchId == branchRow.Id)) branchIds.Add(branchRow.Id);
             var common = db.Users.Where(u => u.BranchId != null).GroupBy(u => u.BranchId).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
             if (common.HasValue && !branchIds.Contains(common.Value)) branchIds.Add(common.Value);
             if (!branchIds.Contains(branchRow.Id)) branchIds.Add(branchRow.Id);
-            Warehouse? target = null;
-            foreach (var bid in branchIds)
+            Warehouse? FindWarehouse(string wantedName)
             {
-                var wh = db.Warehouses.Where(w => w.BranchId == bid && w.IsActive).OrderBy(w => w.Id).ToList();
-                target = wh.FirstOrDefault(w => w.Name == wanted) ?? wh.FirstOrDefault();
-                if (target != null) break;
+                foreach (var bid in branchIds)
+                {
+                    var wh = db.Warehouses.Where(w => w.BranchId == bid && w.IsActive).OrderBy(w => w.Id).ToList();
+                    var found = wh.FirstOrDefault(w => w.Name == wantedName) ?? wh.FirstOrDefault();
+                    if (found != null) return found;
+                }
+                return null;
             }
-            if (target == null) return false;
-            var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
-            if (prod == null)
+
+            if (toBranch == myCode)
             {
-                var categoryId = db.Categories.Select(x => (int?)x.Id).FirstOrDefault();
-                var unitId = db.Units.Select(x => (int?)x.Id).FirstOrDefault();
-                if (categoryId == null || unitId == null) return false;
-                decimal.TryParse(S("SalePrice"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var sp);
-                prod = new Product { Barcode = barcode, Name = string.IsNullOrWhiteSpace(S("Name")) ? barcode : S("Name"), Sku = barcode, SalePrice = sp, CategoryId = categoryId.Value, UnitId = unitId.Value, IsActive = true };
-                db.Products.Add(prod);
-                await db.SaveChangesAsync();
+                var reference = "TRF:" + evt.EventId;
+                if (!db.StockMovements.Any(m => m.Reference == reference))
+                {
+                    var target = FindWarehouse(S("ToWarehouseName"));
+                    if (target == null) return false;
+                    var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+                    if (prod == null)
+                    {
+                        var categoryId = db.Categories.Select(x => (int?)x.Id).FirstOrDefault();
+                        var unitId = db.Units.Select(x => (int?)x.Id).FirstOrDefault();
+                        if (categoryId == null || unitId == null) return false;
+                        decimal.TryParse(S("SalePrice"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var sp);
+                        prod = new Product { Barcode = barcode, Name = string.IsNullOrWhiteSpace(S("Name")) ? barcode : S("Name"), Sku = barcode, SalePrice = sp, CategoryId = categoryId.Value, UnitId = unitId.Value, IsActive = true };
+                        db.Products.Add(prod);
+                        await db.SaveChangesAsync();
+                    }
+                    var fromLabel = string.IsNullOrWhiteSpace(S("FromWarehouseName")) ? S("FromBranchCode") : $"{S("FromBranchCode")} - {S("FromWarehouseName")}";
+                    new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "TransferIn", reference, 1, fromLabel, $"{myCode} - {target.Name}");
+                    await db.SaveChangesAsync();
+                    SyncLog.Add(settingsNow.BranchCode, "info", "Transfer", 1, "ok", $"استلام تحويل: {prod.Name} × {qty:0.###} من {S("FromBranchCode")}");
+                }
             }
-            var fromLabel = string.IsNullOrWhiteSpace(S("FromWarehouseName")) ? S("FromBranchCode") : $"{S("FromBranchCode")} - {S("FromWarehouseName")}";
-            new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "TransferIn", reference, 1, fromLabel, $"{myCode} - {target.Name}");
-            await db.SaveChangesAsync();
-            SyncLog.Add(settingsNow.BranchCode, "info", "Transfer", 1, "ok", $"استلام تحويل: {prod.Name} × {qty:0.###} من {S("FromBranchCode")}");
+
+            if (fromBranch == myCode)
+            {
+                // جهاز آخر (غير الجهاز اللي أنشأ التحويل فعليًا) في نفس فرع المُرسِل: المرسِل الأصلي
+                // خصم الكمية من رصيده المحلي فورًا وقت إنشاء التحويل، لكن باقي أجهزة نفس الفرع (كل
+                // جهاز له قاعدة بياناته المحلية الخاصة) لم تكن تعرف بذلك إطلاقًا قبل هذا الإصلاح. هذا
+                // انعكاس تكميلي للخصم نفسه هنا، بنفس منطق الاستلام أعلاه لكن بالسالب وبمرجع منفصل.
+                var referenceOut = "TRF-OUT:" + evt.EventId;
+                if (!db.StockMovements.Any(m => m.Reference == referenceOut))
+                {
+                    var source = FindWarehouse(S("FromWarehouseName"));
+                    var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+                    // لا نفشل المزامنة كلها (ولا نوقفها عند هذا الحدث) لو المخزن/المنتج غير موجودين
+                    // محليًا هنا: الخصم الحقيقي والموثوق أصلاً تم على جهاز المُرسِل وقت الإنشاء؛ هذا
+                    // مجرد محاولة أفضل-جهد لمطابقة باقي الأجهزة معه.
+                    if (source != null && prod != null)
+                    {
+                        var toLabel = string.IsNullOrWhiteSpace(S("ToWarehouseName")) ? S("ToBranchCode") : $"{S("ToBranchCode")} - {S("ToWarehouseName")}";
+                        new InventoryService().ApplyMovement(db, source.Id, prod.Id, -qty, "TransferOut", referenceOut, 1, $"{myCode} - {source.Name}", toLabel);
+                        await db.SaveChangesAsync();
+                        SyncLog.Add(settingsNow.BranchCode, "info", "Transfer", 1, "ok", $"تحويل صادر من جهاز آخر لنفس الفرع: {prod.Name} × {qty:0.###} إلى {S("ToBranchCode")}");
+                    }
+                }
+            }
+
             return true;
         }
 
@@ -689,9 +751,17 @@ public sealed class SyncService
                 PaymentMethod = payload.Sale.PaymentMethod, CreatedAt = payload.Sale.CreatedAt, IsReturn = true };
             db.Sales.Add(ret);
             await db.SaveChangesAsync();
-            // لا تملك قاعدة هذا الفرع الفاتورة الأصلية؛ OriginalSaleId يُستخدم هنا كعلامة فقط (قيمة ذاتية غير فارغة)
-            // ليُحتسب هذا المرتجع عند إقفال شيفت اليوم في هذا الفرع.
-            ret.OriginalSaleId = ret.Id;
+            // مراجعة ثالثة: الكود القديم كان يضبط OriginalSaleId = ret.Id (إشارة ذاتية دائمًا) حتى لو
+            // كانت الفاتورة الأصلية موجودة فعليًا محليًا بنفس الفرع - وده بيظهر غلط في شاشات زي
+            // ReturnsPage.xaml.cs اللي بتستخدم هذا الحقل تحديدًا لعرض "رقم الفاتورة الأصلية". الحمولة
+            // (RemoteReturnPayload) بتحمل OriginalInvoiceNo كنص جاهز، فنبحث عن البيع الأصلي بيه فعليًا،
+            // ولا نستخدم الإشارة الذاتية إلا لو الفاتورة الأصلية مش موجودة محليًا (تمت على جهاز/فرع آخر
+            // ولم تصل بعد) - في هذه الحالة فقط تبقى مجرد علامة غير فارغة حتى يُحتسب هذا المرتجع عند
+            // إقفال شيفت اليوم في هذا الفرع، كما كان الغرض الأصلي من هذا الحقل.
+            var originalSale = !string.IsNullOrWhiteSpace(payload.OriginalInvoiceNo)
+                ? db.Sales.FirstOrDefault(x => x.BranchId == branch.Id && x.InvoiceNo == payload.OriginalInvoiceNo && !x.IsReturn)
+                : null;
+            ret.OriginalSaleId = originalSale?.Id ?? ret.Id;
             foreach (var item in payload.Items)
             {
                 var product = products[item.Barcode];

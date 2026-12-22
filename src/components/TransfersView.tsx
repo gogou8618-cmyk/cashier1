@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, Eye, Plus, RefreshCw, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr, trErrMessage } from '../i18n';
 import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { extractItems, formatDateTime12, formatQty, getNum, getStr, type InvoiceItemLine } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
+import { clearStableRequestId, getStableRequestId } from '../utils/idempotency';
 
 interface Props {
   session: SessionData;
@@ -65,6 +66,10 @@ export const TransfersView: React.FC<Props> = ({
   const [itemName, setItemName] = useState('');
   const [qty, setQty] = useState('1');
   const [submitting, setSubmitting] = useState(false);
+  // A8: stable requestId across retries of the same submission - see utils/idempotency.ts.
+  // (Deliberately excludes `reference`/CreatedAt below, which are freshly generated every call
+  // and would defeat stability exactly like the trap utils/idempotency.ts warns about.)
+  const transferRequestIdsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (selectedBranch) {
@@ -185,13 +190,14 @@ export const TransfersView: React.FC<Props> = ({
     const fromWhName = branchNameMap.get(fromBranch.toUpperCase()) || fromBranch;
     const toWhName = branchNameMap.get(toBranch.toUpperCase()) || toBranch;
     const reference = makeTransferRef();
+    const transferKey = JSON.stringify({ fromBranch, toBranch, cleanBarcode, numQty });
 
     setSubmitting(true);
     setError(null);
     setMessage(null);
     try {
       await client.createMobileOperation({
-        requestId: crypto.randomUUID(),
+        requestId: getStableRequestId(transferRequestIdsRef, transferKey),
         branchCode: fromBranch,
         entityType: 'Transfer',
         operation: 'Create',
@@ -217,6 +223,7 @@ export const TransfersView: React.FC<Props> = ({
           ],
         },
       });
+      clearStableRequestId(transferRequestIdsRef, transferKey);
       setMessage(
         tr(
           english,

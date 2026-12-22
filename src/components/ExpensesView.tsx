@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RefreshCw, Search, Wallet, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr, trErrMessage } from '../i18n';
@@ -6,6 +6,7 @@ import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { asRec, formatDateTime12, getNum, getStr, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { isOwnerOrAdmin } from '../utils/permissions';
+import { clearStableRequestId, getStableRequestId } from '../utils/idempotency';
 
 interface Props {
   session: SessionData;
@@ -44,6 +45,8 @@ export const ExpensesView: React.FC<Props> = ({
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // A8: stable requestId across retries of the same submission - see utils/idempotency.ts.
+  const expenseRequestIdsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (selectedBranch) {
@@ -167,11 +170,12 @@ export const ExpensesView: React.FC<Props> = ({
     setSubmitting(true);
     setError(null);
     setMessage(null);
+    const expenseKey = JSON.stringify({ b: targetBranch, d, amt });
     try {
       const nowIso = new Date().toISOString();
       const staff = session.displayName || session.username;
       await client.createMobileOperation({
-        requestId: crypto.randomUUID(),
+        requestId: getStableRequestId(expenseRequestIdsRef, expenseKey),
         branchCode: targetBranch,
         entityType: 'Expense',
         operation: 'Create',
@@ -189,6 +193,7 @@ export const ExpensesView: React.FC<Props> = ({
           EmployeeName: staff,
         },
       });
+      clearStableRequestId(expenseRequestIdsRef, expenseKey);
       setMessage(tr(english, 'تم تسجيل المصروف ومزامنته مع الفرع.', 'Expense recorded and synced.'));
       setShowForm(false);
       setDescription('');

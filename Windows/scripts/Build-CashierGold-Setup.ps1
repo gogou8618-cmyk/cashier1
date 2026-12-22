@@ -9,7 +9,15 @@ $installer = Join-Path $root "installer"
 $setupProject = Join-Path $root "SetupBootstrapper\CashierGold.Setup.csproj"
 $setupWork = Join-Path $root "SetupBootstrapper"
 $setupPublish = Join-Path $root "SetupBootstrapper\bin\Release\net8.0-windows\win-x64\publish"
-$setup = Join-Path $installer "output\CashierGold-Setup-1.3.1.exe"
+# F1 (third external review): this used to be a hardcoded "1.3.1" literal that drifted out of
+# sync with the real app version (CashierGold.App.csproj's <Version>, which is the single source
+# of truth and was already at 1.3.2, matching package.json/Android). A hardcoded literal here will
+# always eventually go stale again at the next release, so read it from the .csproj instead.
+$csprojContent = Get-Content $project -Raw
+$versionMatch = [regex]::Match($csprojContent, "<Version>([^<]+)</Version>")
+if (!$versionMatch.Success) { throw "Could not find <Version> in $project" }
+$appVersion = $versionMatch.Groups[1].Value
+$setup = Join-Path $installer "output\CashierGold-Setup-$appVersion.exe"
 $payload = Join-Path $setupWork "payload.zip"
 
 Write-Host "Building Cashier Gold..." -ForegroundColor Cyan
@@ -50,7 +58,16 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 function Invoke-CodeSign {
     param([string]$TargetPath)
     $pfxPath = $env:WINDOWS_CERT_PFX_PATH
-    if ([string]::IsNullOrWhiteSpace($pfxPath) -or !(Test-Path $pfxPath)) { return }
+    if ([string]::IsNullOrWhiteSpace($pfxPath) -or !(Test-Path $pfxPath)) {
+        # E3 (third external review): signing is entirely optional and was silently skipped here
+        # with no visible trace anywhere in the build log or output - nothing afterward checked
+        # whether the final exe/setup were actually signed before uploading them. Make the skip
+        # loud instead of silent; this still does not fail the build when no cert is configured
+        # (a deliberate choice for CI verification builds without a real code-signing cert), but
+        # it is no longer possible to miss that an unsigned artifact was produced.
+        Write-Host "WARNING: Skipping code signing for $TargetPath - WINDOWS_CERT_PFX_PATH is not set or the file does not exist. The build will continue and produce an UNSIGNED artifact." -ForegroundColor Yellow
+        return
+    }
     $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
         Sort-Object FullName -Descending | Select-Object -First 1
     if ($null -eq $signtool) { throw "signtool.exe was not found under Windows Kits 10." }
@@ -86,3 +103,16 @@ Invoke-CodeSign -TargetPath $setup
 Write-Host ""
 Write-Host "SETUP SUCCESS" -ForegroundColor Green
 Write-Host $setup -ForegroundColor Green
+
+# E3: final, unmissable signing-status summary (Invoke-CodeSign already warns per-file above; this
+# is a single clear line at the very end of the log that nothing downstream can accidentally miss).
+try {
+    $sig = Get-AuthenticodeSignature -FilePath $setup
+    if ($sig.Status -eq "Valid") {
+        Write-Host "Code signing: SIGNED ($($sig.SignerCertificate.Subject))" -ForegroundColor Green
+    } else {
+        Write-Host "Code signing: NOT SIGNED (status: $($sig.Status)). This installer is UNSIGNED and Windows SmartScreen may warn users on launch." -ForegroundColor Yellow
+    }
+} catch {
+    Write-Host "Code signing: could not determine signature status ($($_.Exception.Message))" -ForegroundColor Yellow
+}

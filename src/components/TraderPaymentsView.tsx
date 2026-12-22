@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RefreshCw, Search, X } from 'lucide-react';
 import { createClient } from '../api';
 import { tr, trErrMessage } from '../i18n';
@@ -6,6 +6,7 @@ import type { BranchStatus, MobileEvent, SessionData } from '../types';
 import { asRec, formatDateTime12, getNum, getStr, money } from '../utils/events';
 import { fetchMobileOperationsCompat, filterRealBranches } from '../utils/mobileOps';
 import { isOwnerOrAdmin } from '../utils/permissions';
+import { clearStableRequestId, getStableRequestId } from '../utils/idempotency';
 
 interface Props {
   session: SessionData;
@@ -40,6 +41,8 @@ export const TraderPaymentsView: React.FC<Props> = ({
   const [phone, setPhone] = useState('');
   const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // A8: stable requestId across retries of the same submission - see utils/idempotency.ts.
+  const traderPaymentRequestIdsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (selectedBranch) {
@@ -118,11 +121,12 @@ export const TraderPaymentsView: React.FC<Props> = ({
     setSubmitting(true);
     setError(null);
     setMessage(null);
+    const traderPaymentKey = JSON.stringify({ b: formBranch, cleanTrader, cleanCompany, cleanPhone, amt });
     try {
       const nowIso = new Date().toISOString();
       const desc = `دفع فاتورة لتاجر: ${cleanTrader}${cleanCompany ? ` | ${cleanCompany}` : ''}`;
       await client.createMobileOperation({
-        requestId: crypto.randomUUID(),
+        requestId: getStableRequestId(traderPaymentRequestIdsRef, traderPaymentKey),
         branchCode: formBranch,
         entityType: 'TraderPayment',
         operation: 'Create',
@@ -137,6 +141,7 @@ export const TraderPaymentsView: React.FC<Props> = ({
           DisplayName: session.displayName,
         },
       });
+      clearStableRequestId(traderPaymentRequestIdsRef, traderPaymentKey);
       setMessage(tr(english, 'تم تسجيل دفعة التاجر.', 'Trader payment recorded.'));
       setShowForm(false);
       setTraderName('');

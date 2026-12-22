@@ -824,6 +824,16 @@ const goldPatchBranch = await worker.fetch(new Request("https://x/api/admin/bran
 }), env);
 ok(goldPatchBranch.status === 200, "حساب gold عبر JWT يعدّل بيانات الفرع");
 
+// E1 (third external review): the "gold" account's row lives under company_code='SYSTEM' (seeded
+// above) but this login requests companyCode="MAIN". Logout must still invalidate the access
+// token immediately - handleAuthLogout must bump the REAL row's (SYSTEM's) token_epoch, not try
+// to update a non-existent/wrong "MAIN" row and silently leave the token valid.
+const goldLogoutLogin = await call("POST", "/api/auth/login", "", { username: "gold", password, companyCode: "MAIN" });
+const goldLogoutWhoamiBefore = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${goldLogoutLogin.j.accessToken}` } }), env);
+await call("POST", "/api/auth/logout", "", { refreshToken: goldLogoutLogin.j.refreshToken });
+const goldLogoutWhoamiAfter = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${goldLogoutLogin.j.accessToken}` } }), env);
+ok(goldLogoutWhoamiBefore.status === 200 && goldLogoutWhoamiAfter.status === 401, "تسجيل خروج حساب gold (مُخزَّن تحت SYSTEM بينما الدخول تم باسم MAIN) يُبطل رمزه فورًا");
+
 // Shift/user scoping for Return, ShopPurchase, TraderPayment vs Owner full historical log + userName filter
 const freshCashierLogin = await call("POST", "/api/auth/login", "", { username: "cashier-br1", password: "Cashier-Pass-123!" });
 const br1CashierToken = freshCashierLogin.j.accessToken;

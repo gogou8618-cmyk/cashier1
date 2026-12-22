@@ -99,7 +99,7 @@ const DesktopDashboardPanel: React.FC<{
   onSelectBranch: (code: string) => void;
   onSessionUpdate: (s: SessionData | null) => void;
   onNavigate: (route: string, opts?: { lowStockOnly?: boolean; addProduct?: boolean }) => void;
-}> = ({ session, english, darkTheme, selectedBranch, onSelectBranch, onSessionUpdate, onNavigate }) => {
+}> = ({ session, english, selectedBranch, onSelectBranch, onSessionUpdate, onNavigate }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
   const [branches, setBranches] = useState<BranchStatus[]>([]);
   const [summary, setSummary] = useState<MobileSummary | null>(null);
@@ -244,7 +244,6 @@ const DesktopDashboardPanel: React.FC<{
         for (const it of items) applyQty(it.barcode, isRet ? it.quantity : -it.quantity);
       } else if (ev.entityType === 'Purchase') {
         const pur = (p.Purchase ?? p.purchase ?? p) as Record<string, unknown>;
-        const tot = getNum(pur, 'Total', 'total');
         const inv = getStr(pur, 'InvoiceNo', 'invoiceNo') || ev.eventId.slice(0, 6);
         activityList.push({
           text: tr(english, `فاتورة مشتريات #${inv}`, `Purchase #${inv}`),
@@ -745,7 +744,7 @@ const DesktopExpensePanel: React.FC<{
   darkTheme: boolean;
   selectedBranch: string;
   onSessionUpdate: (s: SessionData | null) => void;
-}> = ({ session, english, darkTheme, selectedBranch, onSessionUpdate }) => {
+}> = ({ session, english, selectedBranch, onSessionUpdate }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
@@ -917,7 +916,9 @@ const DesktopBackupPanel: React.FC<{
   }, []);
 
   const [localAuto, setLocalAuto] = useState(savedPrefs.localAuto ?? true);
-  const [cloudAuto, setCloudAuto] = useState(savedPrefs.cloudAuto ?? true);
+  // cloudAuto is display-only here (the checkbox is disabled; cloud/MEGA backup scheduling is
+  // handled by the Windows desktop app only), so there is no setter to call.
+  const [cloudAuto] = useState(savedPrefs.cloudAuto ?? true);
   const [schedule, setSchedule] = useState(savedPrefs.schedule ?? '0');
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [busy, setBusy] = useState(false);

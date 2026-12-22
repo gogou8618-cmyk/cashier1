@@ -6,7 +6,6 @@ import {
   CreditCard,
   Eye,
   FileText,
-  Minus,
   Pencil,
   Plus,
   Printer,
@@ -75,7 +74,7 @@ export const DesktopPosPanel: React.FC<{
   onSessionUpdate: (s: SessionData | null) => void;
   pendingShiftCmd?: { action: 'Start' | 'Close'; seq: number } | null;
   onConsumeShiftCmd?: () => void;
-}> = ({ session, english, darkTheme, selectedBranch, onSelectBranch, onSessionUpdate, pendingShiftCmd, onConsumeShiftCmd }) => {
+}> = ({ session, english, selectedBranch, onSelectBranch, onSessionUpdate, pendingShiftCmd, onConsumeShiftCmd }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
   const [branches, setBranches] = useState<BranchStatus[]>([]);
   const [branchCode, setBranchCode] = useState(selectedBranch || '');
@@ -260,7 +259,7 @@ export const DesktopPosPanel: React.FC<{
     } finally {
       setLoading(false);
     }
-  }, [client, branchCode, english, onSelectBranch, session.displayName, session.role]);
+  }, [client, branchCode, english, onSelectBranch, session.displayName, session.role, session.username]);
 
   useEffect(() => {
     loadPosData();
@@ -377,7 +376,7 @@ export const DesktopPosPanel: React.FC<{
         },
       });
     },
-    [branchCode, client, english, loadPosData, orders, session.displayName, session.role, session.username, shiftActive]
+    [branchCode, client, english, loadPosData, orders, session.displayName, session.username, shiftActive]
   );
 
   useEffect(() => {
@@ -761,6 +760,10 @@ export const DesktopPosPanel: React.FC<{
     return products.find((p) => p.barcode.toLowerCase() === q || p.name.toLowerCase() === q) ?? null;
   }, [barcodeQuery, products]);
 
+  // printSaleModal is a deliberate re-fetch trigger (re-read receipt settings fresh every time a
+  // new print-sale modal opens, in case they changed since the last print), not a value the
+  // memoized function itself reads - removing it would make receiptCfg stale after the first read.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const receiptCfg = useMemo(() => loadReceiptSettings(), [printSaleModal]);
 
   const cardBorder = 'var(--border)';
@@ -1582,7 +1585,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
   darkTheme: boolean;
   selectedBranch: string;
   onSessionUpdate: (s: SessionData | null) => void;
-}> = ({ session, english, darkTheme, selectedBranch, onSessionUpdate }) => {
+}> = ({ session, english, selectedBranch, onSessionUpdate }) => {
   const client = useMemo(() => createClient(session, onSessionUpdate), [session, onSessionUpdate]);
   const [shifts, setShifts] = useState<ShiftRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1689,7 +1692,7 @@ export const DesktopSalesShiftsPanel: React.FC<{
     } finally {
       setLoading(false);
     }
-  }, [client, english, selectedBranch, session.displayName, session.username]);
+  }, [client, english, selectedBranch]);
 
   useEffect(() => {
     loadShifts();

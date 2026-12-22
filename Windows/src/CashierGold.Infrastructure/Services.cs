@@ -5,19 +5,24 @@ using System.Text.Json;
 namespace CashierGold.Infrastructure;
 public class InventoryService
 {
- // تنبيه مهم (من مراجعة فنية خارجية لاحقة، تأكدت صحتها): هذه المجموعة كانت فاضية عمدًا الآن.
+ // تنبيه مهم (من مراجعة فنية خارجية لاحقة، تأكدت صحتها): هذه المجموعة كانت فاضية عمدًا لفترة.
  // كانت قديمًا تحتوي على {"Sale","Return","Purchase","PurchaseEdit"} عشان ميزة "الكاشير المتعدد"
  // (EnableMultiCashier) تبث تحديث مخزون خفيف (StockDelta) لباقي أجهزة نفس الفرع فور أي حركة من
  // هذه الأنواع على هذا الجهاز — كانت وقتها الطريقة الوحيدة لمشاركة المخزون بين أكتر من جهاز.
  // لكن دلوقتي كل الأربعة أنواع دي بقى ليها مزامنة أصلية كاملة بين أجهزة نفس الفرع (حدث Sale/Return/
  // Purchase/PurchaseEdit نفسه بيوصل لباقي الأجهزة عبر نفس آلية المزامنة، بغض النظر عن تفعيل
- // الكاشير المتعدد من عدمه). فلو سيبنا الأربعة في هذه القائمة، كل حركة كانت هتتطبق مرتين على أي
+ // الكاشير المتعدد من عدمه). فلو رجّعنا الأربعة دي للقائمة، كل حركة كانت هتتطبق مرتين على أي
  // جهاز مستقبل عنده "الكاشير المتعدد" مفعّل كمان: مرة عبر حدث Sale/Return/Purchase/PurchaseEdit
  // نفسه (RemoteSale/RemoteReturn/...)، ومرة تانية عبر StockDelta (RemoteStockDelta) — تخصيم/إضافة
  // مضاعفة بالظبط لنفس الكمية، وهو عيب حرج ظهر بالمراجعة الخارجية وتأكدنا منه هنا بقراءة الكود.
- // إبقاء المجموعة فاضية (بدل حذف كل الميكانيزم) يخلي الإعداد القديم وملف الإعدادات والواجهة شغالين
- // بدون أي أثر ضار، لحد ما يُحتاج استخدامهم لحاجة تانية مستقبلًا.
- static readonly HashSet<string> LocalOriginTypes = new(StringComparer.Ordinal){};
+ //
+ // "TransferOut"/"TransferIn" مُضافة الآن (مراجعة ثالثة): على عكس الأربعة أعلاه، التحويل بين
+ // مخزنين (Transfer أعلاه) لم يكن له إطلاقًا أي حدث مزامنة أصلي خاص بيه - فمش هيحصل أي تضارب
+ // مزدوج زي اللي حصل مع Sale/Return/Purchase/PurchaseEdit. من غيرهم، أي تحويل بين مخازن نفس الفرع
+ // (حتى تحويل بسيط بين مخزنين في نفس الفرع على نفس الجهاز) كان بيفضل حبيس محليًا على الجهاز اللي
+ // عمله فقط، وباقي أجهزة/كاشيرات نفس الفرع (لكل واحد قاعدة بياناته الخاصة) ما كانوش بيعرفوا بيه
+ // ويفضل رصيدهم المحلي غير متطابق مع الواقع.
+ static readonly HashSet<string> LocalOriginTypes = new(StringComparer.Ordinal){"TransferOut","TransferIn"};
  public void ApplyMovement(AppDbContext db,int warehouseId,int productId,decimal qty,string type,string reference,int userId,string? fromLabel=null,string? toLabel=null)
  {
   var b=db.StockBalances.SingleOrDefault(x=>x.WarehouseId==warehouseId&&x.ProductId==productId); if(b==null){b=new StockBalance{WarehouseId=warehouseId,ProductId=productId,Quantity=0};db.StockBalances.Add(b);} b.Quantity+=qty;
@@ -107,7 +112,10 @@ public class SaleService
 
             var sale = new Sale
             {
-                InvoiceNo = $"S-{DateTime.Now:yyyyMMddHHmmssfff}",
+                // مراجعة ثالثة (B2): الاعتماد على الوقت لحد المللي ثانية وحده عرضة لتصادم رقم الفاتورة
+                // بين جهازين مختلفين ضغطوا دفع في نفس المللي ثانية بالظبط. إضافة لاحقة عشوائية قصيرة
+                // تجعل التفرد شبه مضمون حتى مع هذا التزامن النادر، من غير تغيير شكل الرقم المعتاد.
+                InvoiceNo = $"S-{DateTime.Now:yyyyMMddHHmmssfff}-{Random.Shared.Next(1000, 9999)}",
                 BranchId = branch,
                 WarehouseId = warehouse,
                 UserId = user,
@@ -313,7 +321,8 @@ public class ReturnService
                 : 1m;
             var ret = new Sale
             {
-                InvoiceNo = $"R-{DateTime.Now:yyyyMMddHHmmssfff}",
+                // نفس ملاحظة B2 أعلاه (تصادم رقم الفاتورة بين جهازين في نفس المللي ثانية).
+                InvoiceNo = $"R-{DateTime.Now:yyyyMMddHHmmssfff}-{Random.Shared.Next(1000, 9999)}",
                 BranchId = original.BranchId,
                 WarehouseId = original.WarehouseId,
                 UserId = userId,

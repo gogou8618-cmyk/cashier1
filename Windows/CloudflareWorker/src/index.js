@@ -370,8 +370,22 @@ async function handleAuthLogout(req, env) {
       // (a prior design compared timestamps and had a same-second false-positive bug: a
       // brand-new login issued right after this logout, even in the same millisecond,
       // would still correctly read the already-bumped epoch and stay valid).
-      await env.DB.prepare("UPDATE owner_users SET token_epoch=token_epoch+1 WHERE lower(username)=lower(?) AND company_code=?")
-        .bind(tokenRow.username, tokenRow.company_code || "MAIN").run();
+      //
+      // Third external review (claim E1): tokenRow.company_code is the REQUESTED/operational
+      // company this session logged into (e.g. "MAIN"), which can differ from the company_code
+      // the owner_users ROW actually lives under for the dedicated "gold" master account -
+      // lookupUserForCompany() resolves "gold" under company_code='SYSTEM' first (falling back to
+      // 'MAIN') REGARDLESS of which company was requested. Binding tokenRow.company_code directly
+      // here could update zero rows (or the wrong row, if a legacy MAIN-scoped "gold" row also
+      // exists), leaving the real SYSTEM row's token_epoch un-bumped - the "logged out" access
+      // token then stays valid until it naturally expires (~30 minutes). Re-resolve through the
+      // SAME lookup used at login/refresh so we always bump the row that was actually
+      // authenticated, not the row the request happens to name.
+      const ownerRow = await lookupUserForCompany(env, tokenRow.username, tokenRow.company_code || "MAIN");
+      if (ownerRow) {
+        await env.DB.prepare("UPDATE owner_users SET token_epoch=token_epoch+1 WHERE lower(username)=lower(?) AND company_code=?")
+          .bind(ownerRow.username, ownerRow.company_code).run();
+      }
     }
   }
   return { status: 200, body: { ok: true } };
@@ -833,6 +847,14 @@ async function handlePull(url, env, auth) {
     " OR " +
     "(UPPER(branch_code)<>UPPER(?) AND entity_type='Transfer' AND UPPER(COALESCE(json_extract(payload,'$.ToBranchCode'),''))=UPPER(?))" +
     " OR " +
+    // The clause above only reaches the DESTINATION branch's devices. A Transfer's own
+    // originating branch (branch_code = the requesting branch) never matched it (it requires
+    // branch_code<>requesting branch), so other devices/registers back at the SENDING branch
+    // never learned the transfer happened at all - their own stock count stayed stale. Mirror
+    // the Sale/Return/Purchase same-branch pattern so the sending branch's own siblings also
+    // receive it.
+    "(entity_type='Transfer' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
+    " OR " +
     "(entity_type='StockDelta' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
     " OR " +
     // A StockAdjustment created by a mobile device at this same branch (e.g. inventory
@@ -860,7 +882,7 @@ async function handlePull(url, env, auth) {
     // the available quantity must be identical on every device.
     "(entity_type='Sale' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
     ") ORDER BY id LIMIT 200"
-  ).bind(auth.companyCode, after, deviceId, branch, branch, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId).all();
+  ).bind(auth.companyCode, after, deviceId, branch, branch, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId).all();
   const events = (rs.results || []).map(r => ({ serverId: r.id, branchCode: r.branch_code, event: { eventId: r.event_id, companyCode: r.company, deviceId: r.device_id, branchCode: r.branch_code, entityType: r.entity_type, operation: r.operation, payload: r.payload, createdAt: r.created_at } }));
   await log(env, branch, "pull", null, events.length, "ok", null, auth.companyCode);
   if (branch) await env.DB.prepare("UPDATE branches SET last_sync_ok=?,last_seen=? WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(now(), now(), branch, auth.companyCode).run();
@@ -1168,11 +1190,22 @@ function actorMatchesUser(actor, ...targets) {
   });
 }
 
+// Row budget for the Shift-event scan below. This is shared across EVERY cashier/manager at the
+// branch (not just the calling user) because the match is done in JS after fetch, not in SQL —
+// a busy multi-cashier branch could otherwise exhaust a small budget before ever reaching the
+// calling user's own Shift events. Raised well above any realistic per-branch Shift-event volume
+// (one Start+Close pair per cashier per day); if it is ever still exhausted, that is logged below
+// so the gap is visible instead of silently returning "no open shift".
+const SHIFT_SCAN_LIMIT = 3000;
+
 async function getOpenShiftForUser(env, auth, branch) {
   if (!branch || branch === "ALL") return null;
   const rs = await env.DB.prepare(
-    "SELECT operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 ORDER BY id DESC LIMIT 200"
-  ).bind(auth.companyCode, branch).all();
+    "SELECT operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 ORDER BY id DESC LIMIT ?"
+  ).bind(auth.companyCode, branch, SHIFT_SCAN_LIMIT).all();
+  if ((rs.results || []).length >= SHIFT_SCAN_LIMIT) {
+    await log(env, branch, "pull", "Shift", rs.results.length, "partial", `getOpenShiftForUser hit the ${SHIFT_SCAN_LIMIT}-row branch-wide scan cap before confirming an open/closed shift for ${auth.username}`, auth.companyCode);
+  }
   for (const row of (rs.results || [])) {
     const p = eventPayload(row.payload);
     const shift = p?.Shift || p?.shift || {};
@@ -1203,9 +1236,26 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
   // truncated stamp, so we floor startMs to the start of its own second for this comparison
   // only, which means we never drop a real same-second event from the shift total.
   const startMsFloored = Math.floor(startMs / 1000) * 1000;
+  // created_at is stored verbatim from whichever device produced the event: Windows emits
+  // its local-offset form (e.g. "...+02:00"), web/mobile always emit UTC "...Z". A raw
+  // lexicographic >=? comparison across these two shapes is unsound — a later UTC instant
+  // can sort "smaller" than an earlier one once the offset digits differ — and can silently
+  // DROP genuine in-shift events from the totals rather than just letting extra ones through.
+  // So the SQL filter only uses the date prefix (shared by both shapes) with a safety margin
+  // wide enough to absorb any realistic timezone offset, and the precise cutoff is enforced
+  // below in JS against each row's own normalized/extracted timestamp, which is already
+  // timezone-aware.
+  const marginFloorDate = new Date(startMsFloored - 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  // Same branch-wide-budget concern as SHIFT_SCAN_LIMIT above: this window is shared across every
+  // user's Sale/Return/Expense/ShopPurchase/TraderPayment events at the branch since shift start,
+  // not just the calling user's. Raised well above the old 20,000, with truncation logged.
+  const SHIFT_TOTALS_SCAN_LIMIT = 100000;
   const rs = await env.DB.prepare(
-    "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 AND created_at>=? ORDER BY id ASC LIMIT 20000"
-  ).bind(auth.companyCode, branch, String(startedAt || "")).all();
+    "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 AND substr(COALESCE(created_at,received_at),1,10)>=? ORDER BY id ASC LIMIT ?"
+  ).bind(auth.companyCode, branch, marginFloorDate, SHIFT_TOTALS_SCAN_LIMIT).all();
+  if ((rs.results || []).length >= SHIFT_TOTALS_SCAN_LIMIT) {
+    await log(env, branch, "pull", "ShiftTotals", rs.results.length, "partial", `calculateShiftTotalsForUser hit the ${SHIFT_TOTALS_SCAN_LIMIT}-row branch-wide scan cap for ${auth.username}'s shift totals since ${startedAt}`, auth.companyCode);
+  }
   let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0, otherExpenses = 0;
   for (const row of (rs.results || [])) {
     const p = eventPayload(row.payload);
@@ -1612,7 +1662,14 @@ async function handleMobileReturn(req, env, auth) {
 
   let saleRow = null, original = null, saleItems = [], sold = new Map(), grossByBarcode = new Map();
   let saleCursor = Number.MAX_SAFE_INTEGER;
-  for (let page = 0; page < 50 && !saleRow; page++) {
+  // The original invoice can live anywhere in Sale.InvoiceNo/sale.invoiceNo/InvoiceNumber/the
+  // event_id itself, so we walk pages of raw Sale events (newest-first) and match in JS rather
+  // than a single json_extract-filtered query, to avoid silently missing a real invoice stored
+  // under a payload shape a narrower SQL filter didn't anticipate. The page cap below is just a
+  // safety ceiling (500,000 Sale events) far beyond any real branch's history; if it is ever
+  // actually hit, that is logged so the gap is visible instead of a silent, unexplained 404.
+  const SALE_SEARCH_MAX_PAGES = 500;
+  for (let page = 0; page < SALE_SEARCH_MAX_PAGES && !saleRow; page++) {
     const sales = await env.DB.prepare("SELECT id,event_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Sale' AND operation='Create' AND held=0 AND id<? ORDER BY id DESC LIMIT 1000").bind(auth.companyCode, branch, saleCursor).all();
     const rows = sales.results || [];
     if (!rows.length) break;
@@ -1637,16 +1694,26 @@ async function handleMobileReturn(req, env, auth) {
       break;
     }
     if (rows.length < 1000) break;
+    if (!saleRow && page === SALE_SEARCH_MAX_PAGES - 1) {
+      await log(env, branch, "pull", "Sale", page * 1000, "partial", `handleMobileReturn exhausted the ${SALE_SEARCH_MAX_PAGES}-page original-sale search for invoice ${originalInvoiceNo} without finding it`, auth.companyCode);
+    }
   }
   if (!saleRow || !original || !sold.size) return { status: 404, body: { error: "فاتورة البيع الأصلية غير موجودة" } };
 
-  const returnedEvents = await env.DB.prepare("SELECT payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 ORDER BY id DESC LIMIT 10000").bind(auth.companyCode, branch).all();
+  // Filter by the original invoice number in SQL rather than fetching the branch's most-recent
+  // N Return events and filtering in JS: a branch that has accumulated more Return events than
+  // the old fixed LIMIT (across ALL invoices, not just this one) could have genuine prior
+  // returns for THIS invoice fall outside that window and get silently excluded from
+  // alreadyRefundedTotal, letting a customer be refunded more than actually remains on the
+  // invoice. Pushing the invoice match into the query removes that cap entirely for the money
+  // total; per-barcode quantity was already separately protected via mobile_return_balances below.
+  const returnedEvents = await env.DB.prepare(
+    "SELECT payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo'))=? ORDER BY id DESC LIMIT 10000"
+  ).bind(auth.companyCode, branch, originalInvoiceNo).all();
   const returned = new Map();
   let alreadyRefundedTotal = 0;
   for (const row of (returnedEvents.results || [])) {
     const p = eventPayload(row.payload);
-    const refInv = String(p.OriginalInvoiceNo ?? p.originalInvoiceNo ?? "").trim();
-    if (refInv !== originalInvoiceNo) continue;
     const priorReturnSale = p.Sale || p.sale || p;
     const priorReturnAmount = Math.abs(Number(priorReturnSale.Total ?? priorReturnSale.total ?? 0));
     if (Number.isFinite(priorReturnAmount)) alreadyRefundedTotal += priorReturnAmount;

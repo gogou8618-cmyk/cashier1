@@ -68,6 +68,15 @@ jobs:
             # Reuse only the exact existing cached signing key. Never silently rotate it.
             # shellcheck disable=SC1090
             source "$ENV_FILE"
+            # E2 (third external review): ANDROID_KEYSTORE_* secrets are not configured, so this
+            # run is signing the release APK with key material (and its password) persisted in
+            # GitHub Actions Cache rather than in GitHub Secrets. Cache storage is not encrypted
+            # the way Secrets are and is a weaker place to keep a production signing key long
+            # term. This still signs successfully (nothing here changes), but make the gap loudly
+            # visible in every build log rather than silent: configure ANDROID_KEYSTORE_BASE64 /
+            # ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS (/ ANDROID_KEY_PASSWORD) as real
+            # repository Secrets to remove this dependency on the cache.
+            echo "::warning::Signing with the release keystore cached under ~/.cashiergold-signing because ANDROID_KEYSTORE_* repository Secrets are not configured. The keystore and its password live in GitHub Actions Cache, which is less protected than Secrets. Configure the secrets to stop relying on the cache for production signing."
           fi
 
           echo "::add-mask::$KS_PASS"
