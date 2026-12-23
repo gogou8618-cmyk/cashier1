@@ -15,20 +15,25 @@ import { LoginView } from './components/LoginView';
 const WindowsPreviewShell = lazy(() =>
   import('./components/WindowsPreviewShell').then((m) => ({ default: m.WindowsPreviewShell }))
 );
-import { DashboardView } from './components/DashboardView';
-import { SalesView } from './components/SalesView';
-import { ReturnsView } from './components/ReturnsView';
-import { InventoryView } from './components/InventoryView';
-import { PurchasesView } from './components/PurchasesView';
-import { TransfersView } from './components/TransfersView';
-import { ShopPurchasesView } from './components/ShopPurchasesView';
-import { TraderPaymentsView } from './components/TraderPaymentsView';
-import { BranchesView } from './components/BranchesView';
-import { AnalyticsView } from './components/AnalyticsView';
-import { UsersView } from './components/UsersView';
-import { SettingsView } from './components/SettingsView';
-import { ExpensesView } from './components/ExpensesView';
-import { BackupView } from './components/BackupView';
+// بند 17 (مراجعة خارجية رابعة، موحَّدة): كانت كل شاشات التنقل التالية (13 شاشة) تُستورد بشكل فوري
+// (eager) في الحزمة الرئيسية حتى لو المستخدم لن يفتح إلا شاشة واحدة منها في هذه الجلسة - وهو
+// السبب الفعلي وراء تحذير Vite بحجم حزمة >500kB (index-DNqErLxn.js). التحويل لـ lazy() هنا (نفس
+// نمط WindowsPreviewShell أعلاه بالظبط) لا يغيّر أي سلوك أو تصميم أو ترتيب عناصر مرئية إطلاقًا -
+// فقط توقيت تحميل كود كل شاشة (عند فتحها فعليًا بدل عند أول تحميل للتطبيق كله).
+const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
+const SalesView = lazy(() => import('./components/SalesView').then((m) => ({ default: m.SalesView })));
+const ReturnsView = lazy(() => import('./components/ReturnsView').then((m) => ({ default: m.ReturnsView })));
+const InventoryView = lazy(() => import('./components/InventoryView').then((m) => ({ default: m.InventoryView })));
+const PurchasesView = lazy(() => import('./components/PurchasesView').then((m) => ({ default: m.PurchasesView })));
+const TransfersView = lazy(() => import('./components/TransfersView').then((m) => ({ default: m.TransfersView })));
+const ShopPurchasesView = lazy(() => import('./components/ShopPurchasesView').then((m) => ({ default: m.ShopPurchasesView })));
+const TraderPaymentsView = lazy(() => import('./components/TraderPaymentsView').then((m) => ({ default: m.TraderPaymentsView })));
+const BranchesView = lazy(() => import('./components/BranchesView').then((m) => ({ default: m.BranchesView })));
+const AnalyticsView = lazy(() => import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView })));
+const UsersView = lazy(() => import('./components/UsersView').then((m) => ({ default: m.UsersView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const ExpensesView = lazy(() => import('./components/ExpensesView').then((m) => ({ default: m.ExpensesView })));
+const BackupView = lazy(() => import('./components/BackupView').then((m) => ({ default: m.BackupView })));
 import { canAccessBackup, canAccessRoute, getDefaultRoute, isOwnerOrAdmin } from './utils/permissions';
 
 const LOCAL_BACKUP_DB = 'cashier-gold-local-backups';
@@ -513,6 +518,7 @@ export function App() {
       </div>
 
       <main className="flex-1 overflow-y-auto pb-8">
+      <Suspense fallback={null}>
         {currentPage.route === 'dashboard' && (
           <DashboardView
             session={session}
@@ -644,6 +650,7 @@ export function App() {
             onLoggedOut={() => handleSessionUpdate(null)}
           />
         )}
+      </Suspense>
       </main>
     </div>
   );

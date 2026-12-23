@@ -167,11 +167,13 @@ public partial class BackupPage : Page
             // valid/richer-or-equal to Previous.zip before using it to overwrite Previous. Mirror
             // AutomaticLocalBackup's exact policy check here too, so a corrupt/stale/thinner Current
             // can never silently displace a still-good Previous (see README_MEGA_BACKUP_TEST.md).
+            // بند 11 (مراجعة خارجية رابعة): "صالح" هنا لازم يشمل IsValidSchema كمان، مش بس إن
+            // الملف اتفتح كـzip بنجاح - وإلا ملف فاسد الجداول ممكن "يفوز" في مقارنة BusinessRowCount.
             bool currentIsValid; BackupCounts currentCounts = default;
-            try { currentIsValid = File.Exists(current); currentCounts = currentIsValid ? BackupContent.CountsFromZip(current) : default; }
+            try { currentIsValid = File.Exists(current); currentCounts = currentIsValid ? BackupContent.CountsFromZip(current) : default; currentIsValid = currentIsValid && currentCounts.IsValidSchema; }
             catch { currentIsValid = false; }
             bool previousIsValid; BackupCounts previousCounts = default;
-            try { previousIsValid = File.Exists(previous); previousCounts = previousIsValid ? BackupContent.CountsFromZip(previous) : default; }
+            try { previousIsValid = File.Exists(previous); previousCounts = previousIsValid ? BackupContent.CountsFromZip(previous) : default; previousIsValid = previousIsValid && previousCounts.IsValidSchema; }
             catch { previousIsValid = false; }
             var currentHasData = currentIsValid && currentCounts.HasBusinessData;
             var previousHasData = previousIsValid && previousCounts.HasBusinessData;
@@ -309,6 +311,13 @@ public partial class BackupPage : Page
             var ar = LanguageManager.IsArabic;
             var backupCounts = BackupContent.ReadCounts(tempDb);
             var currentCounts = File.Exists(DbPath) ? BackupContent.ReadCounts(DbPath) : default;
+            // بند 11 (مراجعة خارجية رابعة، موحَّدة): integrity_check = ok بيأكد إن ملف SQLite سليم
+            // فنيًا، لكن مش إنه فعلًا قاعدة بيانات Cashier Gold. ملف SQLite عشوائي تاني ممكن يعدي
+            // integrity_check بسهولة. نرفضه هنا صراحة قبل أي استبدال.
+            if (!backupCounts.IsValidSchema)
+                throw new InvalidDataException(ar
+                    ? "هذا الملف ليس نسخة احتياطية من Cashier Gold (الجداول الأساسية غير موجودة). لم يتم استبدال أي شيء."
+                    : "This file is not a Cashier Gold backup (core tables are missing). Nothing was replaced.");
             if (!backupCounts.HasBusinessData && currentCounts.HasBusinessData)
                 throw new InvalidDataException(ar
                     ? "النسخة دي فاضية (مفيهاش منتجات ولا فواتير) بينما البيانات الحالية فيها بيانات. لم يتم استبدال أي شيء."
@@ -322,9 +331,12 @@ public partial class BackupPage : Page
                 while ((infoLine = infoReader.ReadLine()) != null)
                     if (infoLine.StartsWith("CreatedAt", StringComparison.Ordinal)) { created = infoLine; break; }
             }
+            // بند 11: أضيفت أرقام العملاء/الموردين/أرصدة المخزون هنا فقط كنص توضيحي إضافي (بدون أي
+            // تغيير في تصميم أو تخطيط الشاشة) عشان صاحب الشركة يقدر يتأكد بعينه إن النسخة فعلًا
+            // شاملة، مش بس منتجات وفواتير.
             string Describe(BackupCounts n) => ar
-                ? $"منتجات {n.Products} | فواتير {n.Sales} | مشتريات {n.Purchases} | مصروفات {n.Expenses} | شفتات {n.Shifts} | مستخدمين {n.Users}"
-                : $"Products {n.Products} | Invoices {n.Sales} | Purchases {n.Purchases} | Expenses {n.Expenses} | Shifts {n.Shifts} | Users {n.Users}";
+                ? $"منتجات {n.Products} | فواتير {n.Sales} | مشتريات {n.Purchases} | مصروفات {n.Expenses} | شفتات {n.Shifts} | مستخدمين {n.Users} | عملاء {n.Customers} | موردين {n.Suppliers} | أرصدة مخزون {n.StockBalances}"
+                : $"Products {n.Products} | Invoices {n.Sales} | Purchases {n.Purchases} | Expenses {n.Expenses} | Shifts {n.Shifts} | Users {n.Users} | Customers {n.Customers} | Suppliers {n.Suppliers} | Stock balances {n.StockBalances}";
             var confirmText = (ar ? "النسخة المختارة:\n" : "Selected backup:\n") + Path.GetFileName(backupFile) + (created == "" ? "" : "\n" + created) + "\n" + Describe(backupCounts)
                 + "\n\n" + (ar ? "البيانات الحالية:\n" : "Current data:\n") + Describe(currentCounts)
                 + "\n\n" + (ar ? "سيتم استبدال البيانات الحالية بالنسخة، وتُحفظ نسخة أمان أولاً. هل تتابع؟" : "Current data will be replaced by this backup (a safety copy is kept first). Continue?");

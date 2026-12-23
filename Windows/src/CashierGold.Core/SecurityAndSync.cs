@@ -66,9 +66,24 @@ public sealed class SyncSettings
     public bool DarkTheme { get; set; } = true;
     public string ReceiptLogoPath { get; set; } = "";
     public ReceiptSettings Receipt { get; set; } = new();
-    // Tracks a currently-failing incoming server event so a single bad/unsupported event cannot
-    // block sync forever: ServerId of the event currently failing to apply (0 = none stuck), and
-    // how many consecutive sync cycles it has failed on. See AuthAndSyncServices.SyncOnceAsync.
-    public int StuckEventServerId { get; set; } = 0;
-    public int StuckEventFailCount { get; set; } = 0;
+    // مراجعة خارجية رابعة (موحَّدة، بند 4): استبدلت الحقلين القديمين (StuckEventServerId/
+    // StuckEventFailCount - كانا يتتبعوا حدث واحد بس وبيتخطوه نهائيًا بعد 10 محاولات) بقائمة دائمة
+    // كاملة لا تُفقد أي عملية مالية/مخزون منها أبدًا - انظر AuthAndSyncServices.SyncOnceAsync.
+    public List<StuckSyncEvent> StuckEvents { get; set; } = new();
+}
+
+/// حدث وصل من السيرفر لكن فشل تطبيقه محليًا (مثلًا منتج/مخزن مرتبط لسه مش موجود). نحتفظ بمحتواه
+/// الكامل هنا لأن مؤشر المزامنة (LastServerEventId) بيتقدّم فوقه فورًا حتى لا يحجب الأحداث الأحدث،
+/// والسيرفر بالتالي لن يرجّعه مرة أخرى في أي pull قادم - فبدون هذه النسخة المحلية كان سيضيع نهائيًا.
+/// يُحذف من settings.StuckEvents فقط عند نجاح إعادة تطبيقه، بلا أي حد أقصى لعدد المحاولات.
+public sealed class StuckSyncEvent
+{
+    public int ServerId { get; set; }
+    public string EntityType { get; set; } = "";
+    public string Operation { get; set; } = "";
+    public string Payload { get; set; } = "";
+    public string BranchCode { get; set; } = "";
+    public DateTime FirstFailedAt { get; set; } = DateTime.Now;
+    public DateTime LastTriedAt { get; set; } = DateTime.Now;
+    public int FailCount { get; set; } = 1;
 }

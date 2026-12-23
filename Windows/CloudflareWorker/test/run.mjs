@@ -979,6 +979,20 @@ ok(
   windowsPullAfterReturn.j.events.some(e => e.event.entityType === "Return" && e.event.eventId === cashierReturnJson.eventId),
   "جهاز الويندوز بنفس الفرع يستلم مرتجع الموبايل عبر sync pull"
 );
+// مراجعة خارجية رابعة (موحَّدة، بند 6/7): شراء المحل ودفع التاجر اللي سجّلهم الكاشير من
+// الموبايل (shopPurchaseRes/traderPaymentRes أعلاه) كانا مستبعدين تمامًا من مرشّح pull لجهاز
+// ويندوز بنفس الفرع - لا يصلوا خالص. اتصلح بإضافة 'ShopPurchase'/'TraderPayment' لمرشّح
+// handlePull + معالج تطبيقهم على جهاز ويندوز في AuthAndSyncServices.cs.
+const shopPurchaseJson = await shopPurchaseRes.json();
+const traderPaymentJson = await traderPaymentRes.json();
+ok(
+  windowsPullAfterReturn.j.events.some(e => e.event.entityType === "ShopPurchase" && e.event.eventId === shopPurchaseJson.eventId),
+  "جهاز الويندوز بنفس الفرع يستلم شراء محل سجّله كاشير الموبايل عبر sync pull"
+);
+ok(
+  windowsPullAfterReturn.j.events.some(e => e.event.entityType === "TraderPayment" && e.event.eventId === traderPaymentJson.eventId),
+  "جهاز الويندوز بنفس الفرع يستلم دفعة تاجر سجّلها كاشير الموبايل عبر sync pull"
+);
 // Relative to actual run time (not a hardcoded wall-clock literal) so the manager's
 // return just below is never wrongly excluded as "before shift start" depending on
 // what time of day the suite happens to run.
@@ -1228,5 +1242,28 @@ ok(ownerNoShiftExpense.status === 201, "صاحب الشركة يستطيع تس�
 ok((await call("POST", "/api/admin/branches", b1, { code: "X1", name: "x" })).s === 403, "الفرع لا يدير الفروع");
 ok((await call("POST", "/api/admin/branches", "owner-secret", { code: "BR1", name: "dup" })).s === 409, "منع تكرار الكود");
 
+// مصروف وشفت أنشأهما جهاز ويندوز (EntityType="Expense"/"Shift" مباشرة عبر /api/sync/push، بنفس
+// الطريقة اللي ويندوز بيدفع بيها فعليًا، على عكس مسارات /api/mobile أعلاه) يجب أن يصلوا لجهاز
+// ويندوز تاني بنفس الفرع عبر pull (بند 6/7). هذا الفحص مقصود وضعه في آخر الملف بعد كل الفحوصات
+// الأخرى: أي حدث Expense عام (غير ShopPurchase/TraderPayment) يظهر لكل الحسابات غير-الكاشير في
+// GET /api/mobile/operations?type=Expense بدون تحديد بالشفت أو المستخدم (نطاق متعمد ليراه
+// المدير/المالك)، فلو أُضيف هذا الحدث قبل فحوصات أخرى كان سيزيد عدد نتائجها المتوقع ويكسرها.
+// كذلك استُخدم اسم مستخدم اختباري منفصل تمامًا ("sync-test-winuser") لا يتطابق مع أي كاشير أو
+// مدير حقيقي مستخدم في فحوصات أخرى، حتى لا يتداخل حدث "Shift" الوهمي هنا مع منطق
+// getOpenShiftForUser الخاص بهم (الدالة تتوقف عند أول حدث Shift مطابق للاسم بصرف النظر عمّن
+// أرسله، فأي تطابق كان سيُسكِت/يُلغي اكتشاف الشفت المفتوح الحقيقي لذلك المستخدم).
+await call("POST", "/api/sync/push", b1, [env2("EXP-W-1", "BR1", "Expense", "Create", { Expense: { Description: "مصروف كهرباء", Amount: 75, CreatedAt: new Date().toISOString() }, UserName: "sync-test-winuser" })]);
+await call("POST", "/api/sync/push", b1, [env2("SHIFT-W-1", "BR1", "Shift", "Upsert", { Shift: { StartedAt: new Date().toISOString(), Status: "Open" }, UserName: "sync-test-winuser" })]);
+const windowsPullAfterExpenseShift = await call("GET", "/api/sync/pull?afterId=0&branchCode=BR1&deviceId=windows-desktop-1", b1);
+// السيرفر بيحط بادئة كود الشركة على eventId المخزَّن (مثلًا "MAIN:EXP-W-1") - شوف storedEventId
+// في handlePush أعلاه.
+ok(
+  windowsPullAfterExpenseShift.j.events.some(e => e.event.entityType === "Expense" && e.event.eventId.endsWith(":EXP-W-1")),
+  "جهاز الويندوز بنفس الفرع يستلم مصروفًا أنشأه جهاز ويندوز آخر عبر sync pull"
+);
+ok(
+  windowsPullAfterExpenseShift.j.events.some(e => e.event.entityType === "Shift" && e.event.eventId.endsWith(":SHIFT-W-1")),
+  "جهاز الويندوز بنفس الفرع يستلم فتح شفت أنشأه جهاز ويندوز آخر عبر sync pull"
+);
 
 console.log(`\n${pass} checks passed`);

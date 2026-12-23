@@ -245,7 +245,9 @@ internal static class AutomaticLocalBackup
     {
         counts = default;
         if (!File.Exists(path)) return false;
-        try { counts = BackupContent.CountsFromZip(path); return true; }
+        // بند 11 (مراجعة خارجية رابعة): لا نعتبر الأرشيف "صالحًا" لو الملف جوّاه مش فعليًا قاعدة
+        // بيانات Cashier Gold (جداول أساسية ناقصة) - حتى لو فُتح الـzip وقُرئ بنجاح فنيًا.
+        try { counts = BackupContent.CountsFromZip(path); return counts.IsValidSchema; }
         catch { return false; }
     }
 

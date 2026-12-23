@@ -16,13 +16,22 @@ public class InventoryService
  // نفسه (RemoteSale/RemoteReturn/...)، ومرة تانية عبر StockDelta (RemoteStockDelta) — تخصيم/إضافة
  // مضاعفة بالظبط لنفس الكمية، وهو عيب حرج ظهر بالمراجعة الخارجية وتأكدنا منه هنا بقراءة الكود.
  //
- // "TransferOut"/"TransferIn" مُضافة الآن (مراجعة ثالثة): على عكس الأربعة أعلاه، التحويل بين
- // مخزنين (Transfer أعلاه) لم يكن له إطلاقًا أي حدث مزامنة أصلي خاص بيه - فمش هيحصل أي تضارب
- // مزدوج زي اللي حصل مع Sale/Return/Purchase/PurchaseEdit. من غيرهم، أي تحويل بين مخازن نفس الفرع
- // (حتى تحويل بسيط بين مخزنين في نفس الفرع على نفس الجهاز) كان بيفضل حبيس محليًا على الجهاز اللي
- // عمله فقط، وباقي أجهزة/كاشيرات نفس الفرع (لكل واحد قاعدة بياناته الخاصة) ما كانوش بيعرفوا بيه
- // ويفضل رصيدهم المحلي غير متطابق مع الواقع.
- static readonly HashSet<string> LocalOriginTypes = new(StringComparer.Ordinal){"TransferOut","TransferIn"};
+ // "TransferOut"/"TransferIn" كانت اتضافت هنا في مراجعة سابقة (ثالثة) بافتراض إن التحويل بين
+ // مخزنين (Transfer) معندوش أي حدث مزامنة أصلي خاص بيه - لكن في نفس التعديل ده بالظبط، اتضاف
+ // كمان في TransfersPage.xaml.cs دفع صريح لحدث "Transfer" الأصلي (EntityType="Transfer") لكل
+ // تحويل بين فرعين مختلفين (موجود من الأول) ولكل تحويل داخل نفس الفرع (مُضاف وقتها). فبقى في
+ // الحقيقة مصدرين للمزامنة بيوصفوا نفس حركة المخزون بالظبط: حدث "StockDelta" (من هنا عبر
+ // LocalOriginTypes، بس لو EnableMultiCashier مفعّل) + حدث "Transfer" الأصلي (دايمًا، بغض النظر
+ // عن EnableMultiCashier). مراجعة خارجية رابعة (موحَّدة) اكتشفت واتأكدنا من صحتها بقراءة الكود
+ // والسيرفر: أي جهاز تاني بنفس الفرع (مش الجهاز اللي عمل التحويل) هيستقبل الاتنين معًا عند أي
+ // مزامنة (السيرفر بيستبعد فقط أحداث نفس الجهاز اللي أنشأها، مش أحداث الأجهزة التانية)، فتتطبّق
+ // نفس حركة التحويل مرتين بالظبط على رصيده - تمامًا نفس العيب اللي كان موجود قديمًا مع
+ // Sale/Return/Purchase/PurchaseEdit واتصلّح بإفراغ هذه القائمة منهم. الحل: نفس المبدأ - حدث
+ // "Transfer" الأصلي (في TransfersPage.xaml.cs) كافي لوحده لتوصيل كل أنواع التحويل (نفس الفرع
+ // وعابر الفروع) لباقي أجهزة الفرع المعني، فـ TransferOut/TransferIn اتشالوا من هذه القائمة
+ // تاني؛ تفضل القائمة فاضية عمدًا (نفس حالتها الأصلية) إلا لو احتجنا مستقبلًا نوع حركة جديد
+ // معندوش مزامنة أصلية خاصة بيه.
+ static readonly HashSet<string> LocalOriginTypes = new(StringComparer.Ordinal){};
  public void ApplyMovement(AppDbContext db,int warehouseId,int productId,decimal qty,string type,string reference,int userId,string? fromLabel=null,string? toLabel=null)
  {
   var b=db.StockBalances.SingleOrDefault(x=>x.WarehouseId==warehouseId&&x.ProductId==productId); if(b==null){b=new StockBalance{WarehouseId=warehouseId,ProductId=productId,Quantity=0};db.StockBalances.Add(b);} b.Quantity+=qty;

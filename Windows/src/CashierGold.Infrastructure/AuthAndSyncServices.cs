@@ -190,33 +190,46 @@ public sealed class SyncService
                     // code client-side - the event would reach the device but be silently skipped
                     // right here, never reaching ApplyRemoteAsync's existing "Transfer"+"Create" case.
                     var sameBranch = evt.BranchCode.Equals(branchCodeForSync, StringComparison.OrdinalIgnoreCase);
+                    // "Expense"/"Shift" أُضيفا هنا (مراجعة رابعة، بند 6/7): مرآة لإضافة "Transfer" و
+                    // "Product" سابقًا - بدونها هذان النوعان يصلان من السيرفر لكن يُتجاهلان هنا بصمت
+                    // قبل ما يوصلوا لمعالجهم الجديد في ApplyRemoteAsync، ويتقدّم المؤشر فوقهم فيضيعوا.
                     if (!sameBranch || evt.Event.EntityType == "StockDelta" || evt.Event.EntityType == "StockAdjustment"
                         || evt.Event.EntityType == "Purchase" || evt.Event.EntityType == "PurchaseEdit"
                         || evt.Event.EntityType == "Return" || evt.Event.EntityType == "Sale"
-                        || evt.Event.EntityType == "Product" || evt.Event.EntityType == "Transfer")
+                        || evt.Event.EntityType == "Product" || evt.Event.EntityType == "Transfer"
+                        || evt.Event.EntityType == "Expense" || evt.Event.EntityType == "Shift"
+                        || evt.Event.EntityType == "ShopPurchase" || evt.Event.EntityType == "TraderPayment")
                     {
                         var applied = await ApplyRemoteAsync(db, evt.Event);
                         if (!applied)
                         {
-                            // تم اكتشافه بمراجعة خارجية ثالثة: التوقف الدائم عند أول حدث فاشل كان بيعني إن
-                            // حدثًا واحدًا تالفًا أو معتمدًا على بيانات (مثل منتج) لم تصل بعد يوقف المزامنة
-                            // نهائيًا للأبد - نفس الحدث يُعاد جلبه كل دورة لكن بقية الأحداث الأحدث منه تفضل
-                            // عالقة خلفه إلى ما لا نهاية. الحل: نعطي الحدث نفسه عدة محاولات متتالية (يغطي
-                            // حالة ترتيب وصول بيانات معتمدة متأخرة قليلًا)، وبعدها نتخطى هذا الحدث تحديدًا
-                            // فقط (وليس كل ما بعده) مع تسجيله بوضوح شديد في سجل المزامنة لمراجعته يدويًا.
-                            const int maxConsecutiveFailuresBeforeSkip = 10;
-                            if (settings.StuckEventServerId == evt.ServerId) settings.StuckEventFailCount++;
-                            else { settings.StuckEventServerId = evt.ServerId; settings.StuckEventFailCount = 1; }
-                            if (settings.StuckEventFailCount < maxConsecutiveFailuresBeforeSkip)
+                            // مراجعة خارجية رابعة (موحَّدة، بند 4): الآلية القديمة هنا كانت تعطي الحدث
+                            // الفاشل 10 محاولات متتالية ثم "تتخطاه نهائيًا" بتسجيله والتقدّم فوق مؤشر
+                            // المزامنة - يعني تُفقد عملية مالية أو حركة مخزون للأبد لو السبب (منتج/مخزن
+                            // ناقص، تعارض مؤقت) اتصلح بعد كده، لأن السيرفر مبقاش هيرجّع هذا الحدث تاني.
+                            // اتأكد هذا الخطر بمراجعة خارجية رابعة وتم تصحيحه: بدل التخطي النهائي، نحتفظ
+                            // بمحتوى الحدث الكامل محليًا في settings.StuckEvents (قائمة دائمة لا تُفرَّغ
+                            // إلا بالنجاح) ونتقدّم بالمؤشر فوقه فورًا (فلا يحجب أي حدث أحدث منه - حل أيضًا
+                            // لبند 3: حدث يعتمد على بيانات لسه ماوصلتش محليًا لم يعد يوقف بقية الأحداث ولا
+                            // ثانية واحدة). كل دورة مزامنة لاحقة (تحت) تعيد تجربة كل حدث في هذه القائمة من
+                            // نسخته المحفوظة؛ لا حد أقصى للمحاولات ولا تخطٍّ نهائي - يفضل معاد تجربته للأبد
+                            // لحد ما ينجح، مع تسجيل واضح في سجل المزامنة لمراجعته يدويًا لو طال تعليقه.
+                            if (!settings.StuckEvents.Any(x => x.ServerId == evt.ServerId))
                             {
-                                AppSettingsStore.Save(settings);
-                                return (false, $"توقفت المزامنة بأمان عند الحدث {evt.ServerId} (محاولة {settings.StuckEventFailCount} من {maxConsecutiveFailuresBeforeSkip}) لأن نوعه غير مدعوم أو بياناته غير مكتملة. ستتم إعادة المحاولة تلقائيًا في الدورة القادمة.");
+                                settings.StuckEvents.Add(new StuckSyncEvent
+                                {
+                                    ServerId = evt.ServerId,
+                                    EntityType = evt.Event.EntityType,
+                                    Operation = evt.Event.Operation,
+                                    Payload = evt.Event.Payload,
+                                    BranchCode = evt.Event.BranchCode,
+                                    FirstFailedAt = DateTime.Now,
+                                    LastTriedAt = DateTime.Now,
+                                    FailCount = 1
+                                });
+                                SyncLog.Add(branchCodeForSync, "receive", evt.Event.EntityType, 1, "pending",
+                                    $"الحدث {evt.ServerId} لم يُطبَّق الآن (بيانات مرتبطة ناقصة محليًا أو تعارض مؤقت) - لن يُفقد: أُضيف لقائمة إعادة المحاولة الدائمة وستتم إعادة تجربته تلقائيًا كل دورة مزامنة حتى ينجح. البيانات: {evt.Event.Payload}");
                             }
-                            SyncLog.Add(branchCodeForSync, "receive", evt.Event.EntityType, 1, "skipped",
-                                $"تم تخطي الحدث {evt.ServerId} نهائيًا بعد {settings.StuckEventFailCount} محاولة فاشلة متتالية حتى لا تتوقف باقي الأحداث للأبد. راجع هذا الحدث يدويًا. البيانات: {evt.Event.Payload}");
-                            settings.StuckEventServerId = 0;
-                            settings.StuckEventFailCount = 0;
-                            // لا return هنا: نكمل الحلقة فنتخطى هذا الحدث فقط ونطبّق بقية الأحداث الأحدث.
                         }
                     }
                     settings.LastServerEventId = Math.Max(settings.LastServerEventId, evt.ServerId);
@@ -226,6 +239,42 @@ public sealed class SyncService
                 foreach (var g in response.Events.GroupBy(x => x.Event.EntityType))
                     SyncLog.Add(branchCodeForSync, "receive", g.Key, g.Count(), "ok", g.Count() + " مستلم");
             }
+
+            // إعادة محاولة الأحداث العالقة (بند 4، مراجعة رابعة): نعيد تطبيق كل حدث محفوظ في
+            // settings.StuckEvents من نسخته المحلية (مش من السيرفر، لأن المؤشر اتقدّم فوقه ومبقاش
+            // هيترجع في أي pull قادم). أي حدث ينجح دلوقتي بيتشال نهائيًا من القائمة (نجاح = حذف،
+            // مش فشل = حذف)؛ أي حدث لسه فاشل بيفضل فيها بعدد محاولات مُحدَّث، بلا أي حد أقصى.
+            if (settings.StuckEvents.Count > 0)
+            {
+                var stillStuck = new List<StuckSyncEvent>();
+                foreach (var stuck in settings.StuckEvents.ToList())
+                {
+                    var envelope = new SyncEnvelope
+                    {
+                        EventId = $"stuck:{stuck.ServerId}", CompanyCode = settings.CompanyCode,
+                        DeviceId = settings.DeviceId ?? "", BranchCode = stuck.BranchCode,
+                        EntityType = stuck.EntityType, Operation = stuck.Operation, Payload = stuck.Payload
+                    };
+                    bool ok;
+                    try { ok = await ApplyRemoteAsync(db, envelope); }
+                    catch { ok = false; }
+                    if (ok)
+                    {
+                        SyncLog.Add(branchCodeForSync, "receive", stuck.EntityType, 1, "ok",
+                            $"نجحت أخيرًا إعادة تطبيق الحدث العالق {stuck.ServerId} بعد {stuck.FailCount} محاولة سابقة فاشلة.");
+                    }
+                    else
+                    {
+                        stuck.FailCount++;
+                        stuck.LastTriedAt = DateTime.Now;
+                        stillStuck.Add(stuck);
+                    }
+                }
+                settings.StuckEvents = stillStuck;
+                await db.SaveChangesAsync();
+                AppSettingsStore.Save(settings);
+            }
+
             if (bootstrapping)
             {
                 var nowExists = db.Branches.Any(b => b.Code.ToUpper() == wantedCode);
@@ -233,7 +282,7 @@ public sealed class SyncService
                     return (false, $"كود الفرع '{settings.BranchCode}' غير موجود على الخادم أصلاً (تم الاتصال بنجاح واستقبال البيانات، لكن لا يوجد فرع بهذا الكود). تأكد من كود الفرع في صفحة الإعدادات، أو تأكد إن صاحب الشركة أضاف هذا الفرع فعلًا من جهازه وسجّله على الخادم.");
                 SyncLog.Add(settings.BranchCode, "info", "-", 0, "ok", $"تم استقبال بيانات الفرع '{settings.BranchCode}' من الخادم بنجاح؛ الجهاز جاهز للمزامنة الكاملة من الآن.");
             }
-            return (true, $"تمت المزامنة. المعلّق: {pending.Count}");
+            return (true, $"تمت المزامنة. المعلّق: {pending.Count}" + (settings.StuckEvents.Count > 0 ? $" - أحداث عالقة قيد إعادة المحاولة تلقائيًا (راجع سجل المزامنة): {settings.StuckEvents.Count}" : ""));
         }
         catch (Exception)
         {
@@ -277,7 +326,15 @@ public sealed class SyncService
             try { incoming = JsonSerializer.Deserialize<Branch>(evt.Payload); }
             catch (JsonException) { return false; }
             if (incoming == null || string.IsNullOrWhiteSpace(incoming.Code) || string.IsNullOrWhiteSpace(incoming.Name)) return false;
-            var local = db.Branches.FirstOrDefault(x => x.Code == incoming.Code);
+            // مطابقة case-insensitive هنا (زي كل مقارنات كود الفرع في باقي الملف ده، مثل
+            // myCode/branchRow تحت)، لا case-sensitive كما كانت: لو السيرفر بعت الكود بحالة أحرف
+            // مختلفة شوية عن المخزّن محليًا (أو جهازين أنشآ نفس الفرع بحالة أحرف مختلفة)، المطابقة
+            // الحرفية القديمة كانت ممكن تفشل فتتنشئ صف فرع مكرر بنفس الكود (بحالة أحرف مختلفة) بـ
+            // Id مختلف عن الصف اللي Users.BranchId فعليًا بيشاور عليه - وهو بالظبط السبب الجذري
+            // المرجّح وراء "عدم تطابق فرع المستخدمين مع صف الفرع بالكود" المذكور في التعليق تحت في
+            // FindWarehouse، والذي كان بيتم الالتفاف حوله بافتراض "أكثر فرع شيوعًا بين المستخدمين"
+            // بدل حل المشكلة من جذرها. اتأكد من هذا بمراجعة خارجية رابعة (موحَّدة).
+            var local = db.Branches.FirstOrDefault(x => x.Code.ToUpper() == incoming.Code.ToUpper());
             if (local == null)
             {
                 var branch = new Branch { CompanyId = 1, Code = incoming.Code, Name = incoming.Name, Address = incoming.Address, IsActive = incoming.IsActive };
@@ -398,42 +455,69 @@ public sealed class SyncService
             var common = db.Users.Where(u => u.BranchId != null).GroupBy(u => u.BranchId).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
             if (common.HasValue && !branchIds.Contains(common.Value)) branchIds.Add(common.Value);
             if (!branchIds.Contains(branchRow.Id)) branchIds.Add(branchRow.Id);
+            // مراجعة خارجية رابعة (موحَّدة): الرجوع لـ "أول مخزن نشط" (wh.FirstOrDefault()) لو مفيش
+            // تطابق بالاسم كان خطرًا حقيقيًا - ممكن يوجّه التحويل لمخزن غلط تمامًا بدل المخزن
+            // المقصود فعلًا، وده أخطر بكتير من مجرد تأجيل الحدث. اتشال هذا الاحتياطي نهائيًا: لازم
+            // تطابق اسم المخزن بالظبط داخل أحد الفروع المرشّحة، وإلا نرجّع null فيتعامل الطرفين
+            // (الاستلام والإرسال تحت) مع الحدث كأنه لسه مش متطبَّق (false) فيُعاد تجربته لاحقًا بدل ما
+            // نخمّن مخزنًا عشوائيًا أو نعتبره متطبَّقًا بالخطأ.
             Warehouse? FindWarehouse(string wantedName)
             {
                 foreach (var bid in branchIds)
                 {
-                    var wh = db.Warehouses.Where(w => w.BranchId == bid && w.IsActive).OrderBy(w => w.Id).ToList();
-                    var found = wh.FirstOrDefault(w => w.Name == wantedName) ?? wh.FirstOrDefault();
+                    var found = db.Warehouses.FirstOrDefault(w => w.BranchId == bid && w.IsActive && w.Name == wantedName);
                     if (found != null) return found;
                 }
                 return null;
             }
 
+            // مراجعة خارجية رابعة (موحَّدة): الجزئين تحت (الاستلام والإرسال) كانا مستقلين قبل كده -
+            // لو فرع واحد بس (toBranch أو fromBranch) بيخص هذا الجهاز كانت الدالة ترجّع true/false
+            // حسب نجاحه هو لوحده، وده صح. لكن للتحويل داخل نفس الفرع (toBranch==fromBranch==myCode)
+            // كانت الدالة بترجّع true في الآخر دايمًا بغض النظر عن نجاح جزء "الإرسال" (fromBranch)،
+            // طالما مفيش return false صريح جواه - فلو المخزن المصدر أو المنتج مش موجودين محليًا على
+            // هذا الجهاز بالذات وقتها، كان بيتجاهل الجزء ده بصمت و"يعتبر الحدث متطبَّقًا" (مؤشر
+            // المزامنة بيتقدّم) فيضيع تصحيح الرصيد ده للأبد على هذا الجهاز تحديدًا، بدل ما يُعاد
+            // تجربته لاحقًا لما المنتج/المخزن يوصلوا. اتصلّح الآن: كل جزء بيتتبّع نجاحه بمتغيّر،
+            // والدالة ترجّع false (فتُعاد المحاولة لاحقًا، ولا يتقدّم المؤشر) لو أي جزء يخص هذا
+            // الجهاز فشل - مع الحفاظ على أن الجزء التاني (اللي نجح فعلاً) لا يُعاد تطبيقه تاني بفضل
+            // فحص Reference الموجود أصلاً (idempotent) في كل جزء على حدة.
+            var toOk = true;
             if (toBranch == myCode)
             {
                 var reference = "TRF:" + evt.EventId;
                 if (!db.StockMovements.Any(m => m.Reference == reference))
                 {
                     var target = FindWarehouse(S("ToWarehouseName"));
-                    if (target == null) return false;
-                    var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
-                    if (prod == null)
+                    if (target == null) { toOk = false; }
+                    else
                     {
-                        var categoryId = db.Categories.Select(x => (int?)x.Id).FirstOrDefault();
-                        var unitId = db.Units.Select(x => (int?)x.Id).FirstOrDefault();
-                        if (categoryId == null || unitId == null) return false;
-                        decimal.TryParse(S("SalePrice"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var sp);
-                        prod = new Product { Barcode = barcode, Name = string.IsNullOrWhiteSpace(S("Name")) ? barcode : S("Name"), Sku = barcode, SalePrice = sp, CategoryId = categoryId.Value, UnitId = unitId.Value, IsActive = true };
-                        db.Products.Add(prod);
-                        await db.SaveChangesAsync();
+                        var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+                        if (prod == null)
+                        {
+                            var categoryId = db.Categories.Select(x => (int?)x.Id).FirstOrDefault();
+                            var unitId = db.Units.Select(x => (int?)x.Id).FirstOrDefault();
+                            if (categoryId == null || unitId == null) { toOk = false; }
+                            else
+                            {
+                                decimal.TryParse(S("SalePrice"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var sp);
+                                prod = new Product { Barcode = barcode, Name = string.IsNullOrWhiteSpace(S("Name")) ? barcode : S("Name"), Sku = barcode, SalePrice = sp, CategoryId = categoryId.Value, UnitId = unitId.Value, IsActive = true };
+                                db.Products.Add(prod);
+                                await db.SaveChangesAsync();
+                            }
+                        }
+                        if (toOk && prod != null)
+                        {
+                            var fromLabel = string.IsNullOrWhiteSpace(S("FromWarehouseName")) ? S("FromBranchCode") : $"{S("FromBranchCode")} - {S("FromWarehouseName")}";
+                            new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "TransferIn", reference, 1, fromLabel, $"{myCode} - {target.Name}");
+                            await db.SaveChangesAsync();
+                            SyncLog.Add(settingsNow.BranchCode, "info", "Transfer", 1, "ok", $"استلام تحويل: {prod.Name} × {qty:0.###} من {S("FromBranchCode")}");
+                        }
                     }
-                    var fromLabel = string.IsNullOrWhiteSpace(S("FromWarehouseName")) ? S("FromBranchCode") : $"{S("FromBranchCode")} - {S("FromWarehouseName")}";
-                    new InventoryService().ApplyMovement(db, target.Id, prod.Id, qty, "TransferIn", reference, 1, fromLabel, $"{myCode} - {target.Name}");
-                    await db.SaveChangesAsync();
-                    SyncLog.Add(settingsNow.BranchCode, "info", "Transfer", 1, "ok", $"استلام تحويل: {prod.Name} × {qty:0.###} من {S("FromBranchCode")}");
                 }
             }
 
+            var fromOk = true;
             if (fromBranch == myCode)
             {
                 // جهاز آخر (غير الجهاز اللي أنشأ التحويل فعليًا) في نفس فرع المُرسِل: المرسِل الأصلي
@@ -445,9 +529,6 @@ public sealed class SyncService
                 {
                     var source = FindWarehouse(S("FromWarehouseName"));
                     var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
-                    // لا نفشل المزامنة كلها (ولا نوقفها عند هذا الحدث) لو المخزن/المنتج غير موجودين
-                    // محليًا هنا: الخصم الحقيقي والموثوق أصلاً تم على جهاز المُرسِل وقت الإنشاء؛ هذا
-                    // مجرد محاولة أفضل-جهد لمطابقة باقي الأجهزة معه.
                     if (source != null && prod != null)
                     {
                         var toLabel = string.IsNullOrWhiteSpace(S("ToWarehouseName")) ? S("ToBranchCode") : $"{S("ToBranchCode")} - {S("ToWarehouseName")}";
@@ -455,10 +536,17 @@ public sealed class SyncService
                         await db.SaveChangesAsync();
                         SyncLog.Add(settingsNow.BranchCode, "info", "Transfer", 1, "ok", $"تحويل صادر من جهاز آخر لنفس الفرع: {prod.Name} × {qty:0.###} إلى {S("ToBranchCode")}");
                     }
+                    else
+                    {
+                        // المخزن المصدر أو المنتج لسه مش موجودين محليًا على هذا الجهاز بالذات: لا
+                        // نعتبر هذا الجزء متطبَّقًا بصمت - نرجّع false فيُعاد تجربة هذا الحدث في
+                        // الدورة القادمة بدل ما يضيع تصحيح الرصيد ده للأبد (بند 3 من المراجعة الرابعة).
+                        fromOk = false;
+                    }
                 }
             }
 
-            return true;
+            return toOk && fromOk;
         }
 
         if (evt.EntityType == "Purchase" && evt.Operation == "Create")
@@ -490,12 +578,15 @@ public sealed class SyncService
                 // عليه (auth.username) لأي فاتورة من الموبايل/الويب (انظر handleMobileOperations في
                 // index.js)، فنحاول أولاً إيجاد مستخدم محلي بنفس الاسم على هذا الجهاز بدل افتراض
                 // "المستخدم الحالي على جهاز الاستقبال" أو "أول مستخدم محلي" بلا أي علاقة بمن أنشأ الفاتورة فعليًا.
-                var purchaseUserId = ResolveRemoteUserId(db, p["Purchase"]?["UserName"]?.ToString(), p["UserName"]?.ToString())
-                    ?? Session.CurrentUser?.Id ?? db.Users.Select(u => u.Id).FirstOrDefault();
-                if (purchaseUserId == 0) return false; // لا يوجد مستخدم محلي بعد؛ أعِد المحاولة لاحقًا
+                // مراجعة خارجية رابعة (موحَّدة، بند 8): كان فيه راجع احتياطي لـ Session.CurrentUser
+                // (مستخدم جهاز الاستقبال الحالي، لا علاقة له بمن أنشأ الفاتورة فعليًا) ثم أول مستخدم
+                // محلي عند فشل المطابقة بالاسم - اتشال: لو فشلت المطابقة بالاسم نرجّع false فيتأجل
+                // الحدث بدل إسناد الفاتورة لشخص غلط.
+                var purchaseUserId = ResolveRemoteUserId(db, p["Purchase"]?["UserName"]?.ToString(), p["UserName"]?.ToString());
+                if (purchaseUserId == null) return false; // لا يوجد مستخدم محلي مطابق بالاسم بعد؛ أعِد المحاولة لاحقًا
                 decimal.TryParse(p["Purchase"]?["Total"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var declaredTotal);
                 var createdAt = DateTime.TryParse(p["Purchase"]?["CreatedAt"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsedCreatedAt) ? parsedCreatedAt.ToLocalTime() : DateTime.Now;
-                localPurchase = new Purchase { InvoiceNo = invoiceNo, BranchId = bid.Value, WarehouseId = target.Id, UserId = purchaseUserId, Total = declaredTotal, CreatedAt = createdAt };
+                localPurchase = new Purchase { InvoiceNo = invoiceNo, BranchId = bid.Value, WarehouseId = target.Id, UserId = purchaseUserId.Value, Total = declaredTotal, CreatedAt = createdAt };
                 db.Purchases.Add(localPurchase);
                 await db.SaveChangesAsync();
             }
@@ -672,9 +763,14 @@ public sealed class SyncService
                 remoteSaleUserName3 = raw?["UserName"]?.ToString() ?? raw?["EmployeeName"]?.ToString();
             }
             catch (JsonException) { /* تحليل إضافي اختياري لتحديد المستخدم فقط؛ لا نوقف التطبيق إن فشل */ }
-            var user = (ResolveRemoteUserId(db, remoteSaleUserName, remoteSaleUserName2, remoteSaleUserName3) is int resolvedSaleUserId
-                    ? db.Users.FirstOrDefault(x => x.Id == resolvedSaleUserId) : null)
-                ?? db.Users.FirstOrDefault(x => x.Id == payload.Sale.UserId) ?? db.Users.FirstOrDefault();
+            // مراجعة خارجية رابعة (موحَّدة، بند 8): كان في راجع احتياطي هنا لو فشلت المطابقة بالاسم -
+            // مطابقة بـUserId (رقم محلي من جهاز الإرسال، لا معنى له على هذا الجهاز كما يوضح التعليق
+            // فوق بالظبط) ثم "أول مستخدم محلي" (db.Users.FirstOrDefault()) - وهو بالظبط ما حذّرت منه
+            // المراجعة: إسناد فاتورة بيع لمستخدم عشوائي لا علاقة له بمن باع فعليًا. اتصلح: لو فشلت
+            // المطابقة بالاسم، لا نخمّن - نرجّع false فيتأجل الحدث (بفضل آلية الأحداث العالقة الدائمة،
+            // بند 4) لحد ما يتوفر محليًا مستخدم بنفس الاسم، بدل ما يُسجَّل برقم/شخص غلط للأبد.
+            var user = ResolveRemoteUserId(db, remoteSaleUserName, remoteSaleUserName2, remoteSaleUserName3) is int resolvedSaleUserId
+                ? db.Users.FirstOrDefault(x => x.Id == resolvedSaleUserId) : null;
             if (wh == null || user == null) return false;
 
             var products = new Dictionary<string, Product>(StringComparer.OrdinalIgnoreCase);
@@ -731,9 +827,10 @@ public sealed class SyncService
                 remoteRetUserName3 = raw?["UserName"]?.ToString() ?? raw?["EmployeeName"]?.ToString();
             }
             catch (JsonException) { /* تحليل إضافي اختياري لتحديد المستخدم فقط؛ لا نوقف التطبيق إن فشل */ }
-            var user = (ResolveRemoteUserId(db, remoteRetUserName, remoteRetUserName2, remoteRetUserName3) is int resolvedRetUserId
-                    ? db.Users.FirstOrDefault(x => x.Id == resolvedRetUserId) : null)
-                ?? db.Users.FirstOrDefault(x => x.Id == payload.Sale.UserId) ?? db.Users.FirstOrDefault();
+            // مراجعة خارجية رابعة (موحَّدة، بند 8): نفس إصلاح Sale أعلاه - بلا تخمين لمستخدم عند فشل
+            // المطابقة بالاسم؛ نرجّع false بدل الراجع الاحتياطي القديم (UserId عشوائي ثم أول مستخدم).
+            var user = ResolveRemoteUserId(db, remoteRetUserName, remoteRetUserName2, remoteRetUserName3) is int resolvedRetUserId
+                ? db.Users.FirstOrDefault(x => x.Id == resolvedRetUserId) : null;
             if (wh == null || user == null) return false;
 
             var products = new Dictionary<string, Product>(StringComparer.OrdinalIgnoreCase);
@@ -774,7 +871,126 @@ public sealed class SyncService
             return true;
         }
 
-        // لا نتجاوز أحداثًا لم يكتمل دعمها بعد (مثل المشتريات والتحويلات والحذف).
+        if (evt.EntityType == "Expense" && evt.Operation == "Create")
+        {
+            // بند 6/7 (مراجعة خارجية رابعة، موحَّدة): المصروفات العامة وشراء المحل ودفعات التجار
+            // (الثلاثة بتترسل من ويندوز بنفس EntityType="Expense" - الفرق بينهم مجرد بادئة نصية
+            // ثابتة في Description، بالظبط زي ما يميّزهم Worker على السيرفر) كانت مستبعدة تمامًا من
+            // مزامنة نفس الفرع - لا هذا المعالج كان موجودًا أصلاً، ولا السيرفر كان بيوصّلها لأجهزة
+            // تانية بنفس الفرع (انظر handlePull)، فأي كاشير/جهاز تاني بنفس الفرع ما كانش بيشوف
+            // مصروفات زميله خالص لا في سجل المصروفات ولا في مجموع الشفت. اتصلح الآن بإضافة هذا
+            // المعالج + إضافة "Expense" لمرشّح نفس الفرع فوق وفي handlePull على السيرفر.
+            RemoteExpensePayload? payload;
+            try { payload = JsonSerializer.Deserialize<RemoteExpensePayload>(evt.Payload); }
+            catch (JsonException) { return false; }
+            if (payload?.Expense == null || string.IsNullOrWhiteSpace(payload.Expense.Description) || payload.Expense.Amount <= 0) return false;
+            var settingsNow = AppSettingsStore.Load();
+            var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
+            if (bid == null) return false;
+            // بند 8: لا تخمين لهوية المستخدم - لو فشلت المطابقة بالاسم نرجّع false فيتأجل الحدث
+            // (بفضل آلية الأحداث العالقة الدائمة، بند 4) بدل إسناد المصروف لشخص غلط.
+            var userId = ResolveRemoteUserId(db, payload.UserName, payload.DisplayName, payload.EmployeeName);
+            if (userId == null) return false;
+            // لا يوجد حقل Reference في Expense (على عكس StockMovement)، فنعتمد تطابقًا تامًا على
+            // الحقول الوصفية + وقت الإنشاء الدقيق (محفوظ بدقة أجزاء الثانية عبر JSON، بند 9) كمفتاح
+            // عدم تكرار موثوق بما يكفي.
+            if (db.Expenses.Any(x => x.BranchId == bid.Value && x.UserId == userId.Value &&
+                x.Description == payload.Expense.Description && x.Amount == payload.Expense.Amount && x.CreatedAt == payload.Expense.CreatedAt))
+                return true; // طُبِّق سابقًا
+            db.Expenses.Add(new Expense { BranchId = bid.Value, UserId = userId.Value, Description = payload.Expense.Description, Amount = payload.Expense.Amount, CreatedAt = payload.Expense.CreatedAt });
+            await db.SaveChangesAsync();
+            SyncLog.Add(settingsNow.BranchCode, "info", "Expense", 1, "ok", $"مصروف من جهاز آخر بنفس الفرع: {payload.Expense.Description} ({payload.Expense.Amount:0.##})");
+            return true;
+        }
+
+        if ((evt.EntityType == "ShopPurchase" || evt.EntityType == "TraderPayment") && evt.Operation == "Create")
+        {
+            // بند 6/7: على عكس ويندوز (اللي بيبعت شراء المحل ودفع التاجر كـEntityType="Expense" مع
+            // بادئة نصية)، التطبيق المحمول/الويب بيبعتهم كـEntityType مستقل ("ShopPurchase"/
+            // "TraderPayment" - شوف handleMobileOperations) بحقول مختلفة تمامًا عن Expense. كانا
+            // غير مدعومين إطلاقًا هنا (ولا في مرشّح نفس الفرع في handlePull)، فشراء محل أو دفعة تاجر
+            // سجّلها كاشير من الموبايل ما كانتش توصل لجهاز ويندوز بنفس الفرع خالص. نحوّلها هنا لنفس
+            // صف Expense المحلي المستخدم بالظبط لنفس الغرض على ويندوز، بنفس بادئة النص المستخدمة في
+            // ShopPurchasePage.xaml.cs / TraderPaymentPage.xaml.cs حرفيًا، عشان تظهر في نفس المكان
+            // (سجل المصروفات + إجماليات الشفت) بلا أي فرق عن لو كانت اتسجلت من ويندوز نفسه.
+            System.Text.Json.Nodes.JsonObject? d;
+            try { d = System.Text.Json.Nodes.JsonNode.Parse(evt.Payload) as System.Text.Json.Nodes.JsonObject; }
+            catch (JsonException) { return false; }
+            if (d == null) return false;
+            string S(string k) => d[k]?.ToString() ?? "";
+            string description; decimal amount;
+            if (evt.EntityType == "ShopPurchase")
+            {
+                var productName = S("ProductName");
+                if (string.IsNullOrWhiteSpace(productName)) return false;
+                if (!decimal.TryParse(S("Total"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out amount) || amount <= 0)
+                {
+                    decimal.TryParse(S("Price"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var price);
+                    decimal.TryParse(S("Quantity"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty);
+                    amount = price * (qty > 0 ? qty : 1);
+                }
+                if (amount <= 0) return false;
+                description = "شراء منتج للمحل: " + productName;
+            }
+            else
+            {
+                var traderName = S("TraderName");
+                if (string.IsNullOrWhiteSpace(traderName)) return false;
+                if (!decimal.TryParse(S("Amount"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out amount) || amount <= 0) return false;
+                description = "دفع فاتورة لتاجر: " + traderName;
+            }
+            if (!DateTime.TryParse(S("CreatedAt"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var createdAt)) return false;
+            var settingsNow2 = AppSettingsStore.Load();
+            var bid2 = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow2.BranchCode.ToUpper())?.Id;
+            if (bid2 == null) return false;
+            // بند 8: لا تخمين لهوية المستخدم.
+            var userId2 = ResolveRemoteUserId(db, S("UserName"), S("EmployeeName"), S("DisplayName"));
+            if (userId2 == null) return false;
+            if (db.Expenses.Any(x => x.BranchId == bid2.Value && x.UserId == userId2.Value &&
+                x.Description == description && x.Amount == amount && x.CreatedAt == createdAt))
+                return true; // طُبِّق سابقًا
+            db.Expenses.Add(new Expense { BranchId = bid2.Value, UserId = userId2.Value, Description = description, Amount = amount, CreatedAt = createdAt });
+            await db.SaveChangesAsync();
+            SyncLog.Add(settingsNow2.BranchCode, "info", evt.EntityType, 1, "ok", $"{description} ({amount:0.##}) من جهاز آخر بنفس الفرع");
+            return true;
+        }
+
+        if (evt.EntityType == "Shift" && evt.Operation == "Upsert")
+        {
+            // بند 6/7: فتح/إغلاق شفت من كاشير/جهاز تاني بنفس الفرع لم يكن مرئيًا إطلاقًا للأجهزة
+            // الأخرى - تقارير الشفتات والصندوق على أي جهاز غير جهاز الإنشاء ما كانتش بتضم شفتات
+            // الزمايل. نفس حدث "Shift" (Start ثم Upsert تاني وقت Close بنفس الـId المحلي للمُرسِل)
+            // يصل هنا مرتين؛ المطابقة محليًا بـ(الفرع، المستخدم، وقت البدء الدقيق) بدل الـId المتسلسل
+            // محليًا لكل جهاز على حدة (ثابت عبر الأجهزة لأنه منسوخ حرفيًا من جهاز الإنشاء).
+            RemoteShiftPayload? payload;
+            try { payload = JsonSerializer.Deserialize<RemoteShiftPayload>(evt.Payload); }
+            catch (JsonException) { return false; }
+            if (payload?.Shift == null) return false;
+            var settingsNow = AppSettingsStore.Load();
+            var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
+            if (bid == null) return false;
+            // بند 8: لا تخمين لهوية المستخدم.
+            var userId = ResolveRemoteUserId(db, payload.UserName, payload.DisplayName);
+            if (userId == null) return false;
+            var local = db.Shifts.FirstOrDefault(x => x.BranchId == bid.Value && x.UserId == userId.Value && x.StartedAt == payload.Shift.StartedAt);
+            if (local == null)
+            {
+                db.Shifts.Add(new Shift { BranchId = bid.Value, UserId = userId.Value, StartedAt = payload.Shift.StartedAt, Status = payload.Shift.Status,
+                    CashSales = payload.Shift.CashSales, CardSales = payload.Shift.CardSales, TraderPayments = payload.Shift.TraderPayments,
+                    ShopPurchases = payload.Shift.ShopPurchases, GeneralExpenses = payload.Shift.GeneralExpenses, ClosedAt = payload.Shift.ClosedAt });
+            }
+            else
+            {
+                local.Status = payload.Shift.Status; local.CashSales = payload.Shift.CashSales; local.CardSales = payload.Shift.CardSales;
+                local.TraderPayments = payload.Shift.TraderPayments; local.ShopPurchases = payload.Shift.ShopPurchases;
+                local.GeneralExpenses = payload.Shift.GeneralExpenses; local.ClosedAt = payload.Shift.ClosedAt;
+            }
+            await db.SaveChangesAsync();
+            SyncLog.Add(settingsNow.BranchCode, "info", "Shift", 1, "ok", $"شفت من جهاز آخر بنفس الفرع: {payload.Shift.Status}");
+            return true;
+        }
+
+        // لا نتجاوز أحداثًا لم يكتمل دعمها بعد (مثل الحذف).
         return false;
     }
 
@@ -789,4 +1005,6 @@ public sealed class SyncService
     private sealed class RemoteSaleItem { public string Barcode { get; set; } = ""; public decimal Quantity { get; set; } public decimal UnitPrice { get; set; } public decimal Discount { get; set; } public decimal Total { get; set; } }
     private sealed class RemoteReturnPayload { public Sale? Sale { get; set; } public string OriginalInvoiceNo { get; set; } = ""; public string BranchCode { get; set; } = ""; public string WarehouseName { get; set; } = ""; public List<RemoteReturnItem> Items { get; set; } = new(); }
     private sealed class RemoteReturnItem { public string Barcode { get; set; } = ""; public decimal Quantity { get; set; } public decimal UnitPrice { get; set; } public decimal Total { get; set; } }
+    private sealed class RemoteExpensePayload { public Expense? Expense { get; set; } public string BranchCode { get; set; } = ""; public string UserName { get; set; } = ""; public string DisplayName { get; set; } = ""; public string EmployeeName { get; set; } = ""; }
+    private sealed class RemoteShiftPayload { public Shift? Shift { get; set; } public string BranchCode { get; set; } = ""; public string UserName { get; set; } = ""; public string DisplayName { get; set; } = ""; }
 }

@@ -881,8 +881,22 @@ async function handlePull(url, env, auth) {
     // owner explicitly confirmed this: when several registers share one physical warehouse,
     // the available quantity must be identical on every device.
     "(entity_type='Sale' AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
+    " OR " +
+    // مراجعة خارجية رابعة (موحَّدة، بند 6/7): المصروفات العامة وشراء المحل ودفعات التجار (كلها
+    // ترسل من ويندوز بـ EntityType="Expense") وكذلك فتح/إغلاق الشفت ("Shift") كانا مستبعدين
+    // تمامًا من هذا المرشّح - أي جهاز/كاشير تاني بنفس الفرع ما كانش يستقبلهم خالص، فمصروفات
+    // وشفتات الزملاء كانت غير مرئية تمامًا على باقي أجهزة نفس الفرع. أُضيفا الآن بنفس نمط
+    // Sale/Return/Purchase أعلاه بالظبط.
+    // "ShopPurchase"/"TraderPayment" مضافان هنا كمان (بند 6/7): الموبايل بيبعتهم كـEntityType
+    // مستقل (على عكس ويندوز اللي بيبعتهم كـ"Expense") - كانا غير موجودين في هذا المرشّح خالص.
+    "(entity_type IN ('Expense','Shift','ShopPurchase','TraderPayment') AND UPPER(branch_code)=UPPER(?) AND COALESCE(device_id,'')<>?)" +
     ") ORDER BY id LIMIT 200"
-  ).bind(auth.companyCode, after, deviceId, branch, branch, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId).all();
+  ).bind(auth.companyCode, after, deviceId, branch, branch, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId, branch, deviceId).all();
+  // ملحوظة: الاستعلام فوق بيحتاج 19 قيمة مربوطة بالظبط بنفس ترتيب علامات الاستفهام (؟) في النص -
+  // آخر اثنين (branch, deviceId) خاصين بشرط Expense/Shift المُضاف أعلاه، وهما فعلاً آخر قيمتين في
+  // .bind() فوق. أي بند جديد يُضاف هنا لازم يتسجّل في .bind() في نفس اللحظة بنفس الترتيب، وإلا
+  // تتحرك باقي القيم لمكان غلط (نفس الخطأ المذكور في تعليق AuthAndSyncServices.SyncOnceAsync عن
+  // نسيان إضافة بند جديد في مكانين).
   const events = (rs.results || []).map(r => ({ serverId: r.id, branchCode: r.branch_code, event: { eventId: r.event_id, companyCode: r.company, deviceId: r.device_id, branchCode: r.branch_code, entityType: r.entity_type, operation: r.operation, payload: r.payload, createdAt: r.created_at } }));
   await log(env, branch, "pull", null, events.length, "ok", null, auth.companyCode);
   if (branch) await env.DB.prepare("UPDATE branches SET last_sync_ok=?,last_seen=? WHERE UPPER(code)=UPPER(?) AND company_code=?").bind(now(), now(), branch, auth.companyCode).run();
@@ -1198,29 +1212,47 @@ function actorMatchesUser(actor, ...targets) {
 // so the gap is visible instead of silently returning "no open shift".
 const SHIFT_SCAN_LIMIT = 3000;
 
+// مراجعة خارجية رابعة (موحَّدة، بند 10): رفع SHIFT_SCAN_LIMIT في مراجعة سابقة قلّل احتمال القطع
+// لكن ما ألغاهوش - فرع نشط جدًا بعدد كاشيرات/أحداث Shift كبير كان ممكن يتجاوز حتى الحد المرفوع،
+// فيفشل العثور على آخر شفت لمستخدم معيّن (قديم نسبيًا) بصمت رغم وجوده فعليًا في الجدول. اتصلح
+// بترقيم صفحات حقيقي (pagination): بدل استعلام واحد بحد أقصى، نلف على صفحات متتالية بالترتيب
+// التنازلي (الأحدث فالأقدم) لحد ما نلاقي النتيجة أو نوصل لآخر الجدول فعليًا - فمفيش بيانات حقيقية
+// تُفقد أبدًا، فقط عدد أكبر من طلبات القاعدة لو الفرع كان نشطًا جدًا فعلًا. حد وقائي أقصى مطلق
+// (MAX_PAGES) موجود فقط لمنع حلقة بلا نهاية في حالة بيانات غير واقعية الحجم، ويُسجَّل بوضوح لو اتوصله.
 async function getOpenShiftForUser(env, auth, branch) {
   if (!branch || branch === "ALL") return null;
-  const rs = await env.DB.prepare(
-    "SELECT operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 ORDER BY id DESC LIMIT ?"
-  ).bind(auth.companyCode, branch, SHIFT_SCAN_LIMIT).all();
-  if ((rs.results || []).length >= SHIFT_SCAN_LIMIT) {
-    await log(env, branch, "pull", "Shift", rs.results.length, "partial", `getOpenShiftForUser hit the ${SHIFT_SCAN_LIMIT}-row branch-wide scan cap before confirming an open/closed shift for ${auth.username}`, auth.companyCode);
-  }
-  for (const row of (rs.results || [])) {
-    const p = eventPayload(row.payload);
-    const shift = p?.Shift || p?.shift || {};
-    const shiftUser = String(p?.UserName || p?.userName || "").trim();
-    const deviceActor = String(row.device_id || "").startsWith("android:") ? String(row.device_id).slice(8).trim() : "";
-    const matches = actorMatchesUser(shiftUser, auth.username, auth.displayName) ||
-      (!shiftUser && actorMatchesUser(deviceActor, auth.username, auth.displayName));
-    if (!matches) continue;
-    const status = String(shift.Status || shift.status || "").trim().toLowerCase();
-    if (row.operation === "Start" && status !== "closed") {
-      const startedAtRaw = String(shift.StartedAt || shift.startedAt || row.created_at || "");
-      return { startedAt: normalizeIsoComparable(startedAtRaw), startedAtRaw };
+  const PAGE_SIZE = SHIFT_SCAN_LIMIT;
+  const MAX_PAGES = 200; // حد وقائي مطلق: حتى 600,000 حدث Shift لفرع واحد قبل التوقف مع تسجيل واضح
+  let cursorId = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const rs = cursorId == null
+      ? await env.DB.prepare(
+          "SELECT id,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 ORDER BY id DESC LIMIT ?"
+        ).bind(auth.companyCode, branch, PAGE_SIZE).all()
+      : await env.DB.prepare(
+          "SELECT id,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 AND id<? ORDER BY id DESC LIMIT ?"
+        ).bind(auth.companyCode, branch, cursorId, PAGE_SIZE).all();
+    const rows = rs.results || [];
+    if (rows.length === 0) return null; // وصلنا لآخر الجدول فعليًا؛ لا يوجد شفت لهذا المستخدم خالص
+    for (const row of rows) {
+      const p = eventPayload(row.payload);
+      const shift = p?.Shift || p?.shift || {};
+      const shiftUser = String(p?.UserName || p?.userName || "").trim();
+      const deviceActor = String(row.device_id || "").startsWith("android:") ? String(row.device_id).slice(8).trim() : "";
+      const matches = actorMatchesUser(shiftUser, auth.username, auth.displayName) ||
+        (!shiftUser && actorMatchesUser(deviceActor, auth.username, auth.displayName));
+      if (!matches) continue;
+      const status = String(shift.Status || shift.status || "").trim().toLowerCase();
+      if (row.operation === "Start" && status !== "closed") {
+        const startedAtRaw = String(shift.StartedAt || shift.startedAt || row.created_at || "");
+        return { startedAt: normalizeIsoComparable(startedAtRaw), startedAtRaw };
+      }
+      return null;
     }
-    return null;
+    if (rows.length < PAGE_SIZE) return null; // آخر صفحة فعليًا (أقل من حجم صفحة كامل)
+    cursorId = rows[rows.length - 1].id;
   }
+  await log(env, branch, "pull", "Shift", MAX_PAGES * PAGE_SIZE, "partial", `getOpenShiftForUser لم يعثر على شفت لـ ${auth.username} بعد فحص ${MAX_PAGES * PAGE_SIZE} حدث Shift (حد وقائي مطلق) - حجم بيانات غير معتاد لهذا الفرع، راجع الأمر يدويًا.`, auth.companyCode);
   return null;
 }
 
@@ -1246,48 +1278,62 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
   // below in JS against each row's own normalized/extracted timestamp, which is already
   // timezone-aware.
   const marginFloorDate = new Date(startMsFloored - 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  // Same branch-wide-budget concern as SHIFT_SCAN_LIMIT above: this window is shared across every
-  // user's Sale/Return/Expense/ShopPurchase/TraderPayment events at the branch since shift start,
-  // not just the calling user's. Raised well above the old 20,000, with truncation logged.
-  const SHIFT_TOTALS_SCAN_LIMIT = 100000;
-  const rs = await env.DB.prepare(
-    "SELECT entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 AND substr(COALESCE(created_at,received_at),1,10)>=? ORDER BY id ASC LIMIT ?"
-  ).bind(auth.companyCode, branch, marginFloorDate, SHIFT_TOTALS_SCAN_LIMIT).all();
-  if ((rs.results || []).length >= SHIFT_TOTALS_SCAN_LIMIT) {
-    await log(env, branch, "pull", "ShiftTotals", rs.results.length, "partial", `calculateShiftTotalsForUser hit the ${SHIFT_TOTALS_SCAN_LIMIT}-row branch-wide scan cap for ${auth.username}'s shift totals since ${startedAt}`, auth.companyCode);
-  }
+  // مراجعة خارجية رابعة (موحَّدة، بند 10): رفع SHIFT_TOTALS_SCAN_LIMIT في مراجعة سابقة قلّل
+  // احتمال القطع لكن ما ألغاهوش - فرع نشط جدًا كان ممكن يتجاوز حتى الحد المرفوع، فتُحسب إجماليات
+  // الشفت من جزء من الأحداث فقط بصمت (نقصان حقيقي في صندوق/مبيعات الشفت المعروضة). اتصلح بترقيم
+  // صفحات حقيقي: نلف على كل الأحداث منذ بداية النافذة الزمنية صفحة فصفحة (بترتيب تصاعدي بالـid)
+  // لحد ما نستنفذها فعليًا، فمفيش حدث حقيقي داخل الشفت يُستبعد من الإجمالي مهما كان عدد الأحداث.
+  const PAGE_SIZE = 100000; // نفس الحجم القديم كحجم صفحة واحدة بس، مش حد أقصى كلي
+  const MAX_PAGES = 100; // حد وقائي مطلق: حتى 10 ملايين حدث لفرع واحد قبل التوقف مع تسجيل واضح
   let cashSales = 0, cardSales = 0, traderPayments = 0, shopPurchases = 0, otherExpenses = 0;
-  for (const row of (rs.results || [])) {
-    const p = eventPayload(row.payload);
-    const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
-    const eventMs = new Date(stamp || row.created_at || "").getTime();
-    if (!Number.isFinite(eventMs) || eventMs < startMsFloored) continue;
-    const actor = extractEventActor(row, p);
-    if (!actorMatchesUser(actor, auth.username, auth.displayName)) continue;
+  let cursorId = 0;
+  let totalScanned = 0;
+  let exhaustedSafetyLimit = false;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const rs = await env.DB.prepare(
+      "SELECT id,entity_type,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND held=0 AND id>? AND substr(COALESCE(created_at,received_at),1,10)>=? ORDER BY id ASC LIMIT ?"
+    ).bind(auth.companyCode, branch, cursorId, marginFloorDate, PAGE_SIZE).all();
+    const rows = rs.results || [];
+    if (rows.length === 0) break; // وصلنا لآخر الجدول فعليًا
+    totalScanned += rows.length;
+    for (const row of rows) {
+      const p = eventPayload(row.payload);
+      const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
+      const eventMs = new Date(stamp || row.created_at || "").getTime();
+      if (!Number.isFinite(eventMs) || eventMs < startMsFloored) continue;
+      const actor = extractEventActor(row, p);
+      if (!actorMatchesUser(actor, auth.username, auth.displayName)) continue;
 
-    if (row.entity_type === "Sale" || row.entity_type === "Return") {
-      if (row.entity_type === "Sale" && row.operation !== "Create") continue;
-      const sale = p?.Sale || p?.sale || p || {};
-      const total = Math.abs(Number(sale.Total ?? sale.total ?? 0));
-      if (!Number.isFinite(total)) continue;
-      const isReturn = row.entity_type === "Return" || sale.IsReturn === true || sale.isReturn === true;
-      const sign = isReturn ? -1 : 1;
-      const method = String(sale.PaymentMethod || sale.paymentMethod || "Cash").trim().toLowerCase();
-      if (method === "card") cardSales += sign * total;
-      else cashSales += sign * total;
-      continue;
-    }
+      if (row.entity_type === "Sale" || row.entity_type === "Return") {
+        if (row.entity_type === "Sale" && row.operation !== "Create") continue;
+        const sale = p?.Sale || p?.sale || p || {};
+        const total = Math.abs(Number(sale.Total ?? sale.total ?? 0));
+        if (!Number.isFinite(total)) continue;
+        const isReturn = row.entity_type === "Return" || sale.IsReturn === true || sale.isReturn === true;
+        const sign = isReturn ? -1 : 1;
+        const method = String(sale.PaymentMethod || sale.paymentMethod || "Cash").trim().toLowerCase();
+        if (method === "card") cardSales += sign * total;
+        else cashSales += sign * total;
+        continue;
+      }
 
-    if (row.entity_type === "ShopPurchase" || row.entity_type === "TraderPayment" || row.entity_type === "Expense") {
-      const expense = p?.Expense || p?.expense || p || {};
-      const amount = Number(expense.Amount ?? expense.amount ?? p?.Total ?? p?.total ?? p?.Price ?? p?.price ?? 0);
-      if (!Number.isFinite(amount) || amount <= 0) continue;
-      const category = String(p?.Category || p?.category || "").trim();
-      const description = String(expense.Description || expense.description || p?.Description || p?.description || "").trim();
-      if (row.entity_type === "ShopPurchase" || category === "ShopPurchase" || description.startsWith("شراء منتج للمحل:")) shopPurchases += amount;
-      else if (row.entity_type === "TraderPayment" || category === "TraderPayment" || description.startsWith("دفع فاتورة لتاجر:")) traderPayments += amount;
-      else otherExpenses += amount;
+      if (row.entity_type === "ShopPurchase" || row.entity_type === "TraderPayment" || row.entity_type === "Expense") {
+        const expense = p?.Expense || p?.expense || p || {};
+        const amount = Number(expense.Amount ?? expense.amount ?? p?.Total ?? p?.total ?? p?.Price ?? p?.price ?? 0);
+        if (!Number.isFinite(amount) || amount <= 0) continue;
+        const category = String(p?.Category || p?.category || "").trim();
+        const description = String(expense.Description || expense.description || p?.Description || p?.description || "").trim();
+        if (row.entity_type === "ShopPurchase" || category === "ShopPurchase" || description.startsWith("شراء منتج للمحل:")) shopPurchases += amount;
+        else if (row.entity_type === "TraderPayment" || category === "TraderPayment" || description.startsWith("دفع فاتورة لتاجر:")) traderPayments += amount;
+        else otherExpenses += amount;
+      }
     }
+    if (rows.length < PAGE_SIZE) { cursorId = rows[rows.length - 1].id; break; } // آخر صفحة فعليًا
+    cursorId = rows[rows.length - 1].id;
+    if (page === MAX_PAGES - 1) exhaustedSafetyLimit = true;
+  }
+  if (exhaustedSafetyLimit) {
+    await log(env, branch, "pull", "ShiftTotals", totalScanned, "partial", `calculateShiftTotalsForUser توقف بعد فحص ${totalScanned} حدث (حد وقائي مطلق) لإجماليات شفت ${auth.username} منذ ${startedAt} - حجم بيانات غير معتاد لهذا الفرع، راجع الأمر يدويًا.`, auth.companyCode);
   }
   return {
     cashSales: roundMoney(cashSales),

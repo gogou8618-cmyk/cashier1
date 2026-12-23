@@ -280,7 +280,10 @@ internal static class MegaBackupUploader
         var profile = GetProfileCode();
         var prefix = BuildScopePrefix(company, profile, branch);
         bool safeToPrune;
-        try { safeToPrune = BackupContent.CountsFromZip(archivePath).HasBusinessData; }
+        // بند 11/13 (مراجعة خارجية رابعة): لا نعتبره آمنًا لتقليم النسخ القديمة على MEGA إلا لو
+        // كان فعلًا بيانات Cashier Gold حقيقية (IsValidSchema) وفيها بيانات تشغيلية - مش مجرد ملف
+        // سليم فنيًا لكن مش النوع الصح، ومش نسخة فاضية بالصدفة.
+        try { var bc = BackupContent.CountsFromZip(archivePath); safeToPrune = bc.IsValidSchema && bc.HasBusinessData; }
         catch { safeToPrune = false; }
         if (!safeToPrune) Log("Backup contains no verified business data; older MEGA backups will not be pruned.");
 
