@@ -89,6 +89,14 @@ public static class BackupContent
     }
 
     // A missing table counts as 0, so a file that is not a Cashier Gold database is treated as empty.
+    // مراجعة خارجية سادسة: كان أي استثناء SQLite (مش بس "الجدول غير موجود") بيتحول لـ0 بصمت -
+    // يعني خطأ حقيقي (قفل مؤقت على الملف، قاعدة بيانات تالفة جزئيًا، مساحة قرص ممتلئة أثناء القراءة...)
+    // كان ممكن يُقرأ غلط كـ"الجدول فاضي فعلًا"، فيتسبب في اعتبار نسخة احتياطية حقيقية فيها بيانات
+    // "فاضية" خطأً. نفرّق هنا بين "الجدول غير موجود أصلًا" (الحالة المتوقعة لملف SQLite مش تابع
+    // لـCashier Gold خالص - نعتبره 0 بأمان، وIsValidSchema أصلًا بيرفض هذا الملف لاحقًا) وأي خطأ
+    // آخر (نُعيد رفعه كـ Exception حقيقي بدل إخفائه) - المتصلين الحاليين لـReadCounts/CountsFromZip
+    // أصلًا بيتعاملوا مع استثناء كامل بأمان (TryReadBackupCounts بيعتبر النسخة غير صالحة، وCreateRollingSnapshot
+    // بيُفشل محاولة النسخ الحالية مع تسجيلها بدل ما تُستبدل نسخة سليمة بأخرى "فاضية" وهميًا).
     private static long Count(SqliteConnection c, string table)
     {
         try
@@ -97,7 +105,10 @@ public static class BackupContent
             cmd.CommandText = "SELECT COUNT(*) FROM \"" + table + "\"";
             return Convert.ToInt64(cmd.ExecuteScalar());
         }
-        catch (SqliteException) { return 0; }
+        catch (SqliteException ex) when (ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
     }
 
     public static BackupCounts CountsFromZip(string zipPath)

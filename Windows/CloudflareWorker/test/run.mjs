@@ -1339,4 +1339,129 @@ const ghostSale = await worker.fetch(new Request("https://x/api/mobile/operation
 }), env);
 ok(ghostSale.status === 400, "بند 18: رفض بيع باركود غير موجود في كتالوج المنتجات أصلًا");
 
+// ===== المراجعة الخارجية السادسة (24 ديسمبر) =====
+
+// بند 1: شفت اتفتح من ويندوز (Operation="Upsert") لازم يتعرّف عليه الموبايل كشفت مفتوح فعلي،
+// ومينفعش يسمح بفتح شفت تاني، ولازم يقدر يقفله.
+await call("POST", "/api/admin/users", "owner-secret", { username: "sixth-win-shift-cashier", password: "Sixth-Review-Pass-1!", role: "Cashier", branchCode: "BR1" });
+const sixthWinShiftLogin = await call("POST", "/api/auth/login", "", { username: "sixth-win-shift-cashier", password: "Sixth-Review-Pass-1!" });
+const sixthWinShiftToken = sixthWinShiftLogin.j.accessToken;
+// جهاز ويندوز يفتح الشفت بالاتفاقية الأصلية (Operation="Upsert").
+await call("POST", "/api/sync/push", b1, [env2("SIXTH-WIN-SHIFT-OPEN-1", "BR1", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString() }, UserName: "sixth-win-shift-cashier" })]);
+await call("POST", "/api/sync/push", "owner-secret", [env2("SIXTH-WIN-SHIFT-PRODUCT-1", "MAIN", "Product", "Upsert", { Barcode: "SIXTH-WIN-SHIFT-SKU", Name: "منتج فحص سادس", IsActive: true })]);
+// بيع من الموبايل بنفس الحساب: المفروض ينجح لأن الشفت (اللي فتحه ويندوز) لازم يتقرا كمفتوح.
+const sixthSaleUnderWinShift = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthWinShiftToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sixth-sale-under-win-shift-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SIXTH-WIN-SHIFT-SALE-1", Total: 10, PaymentMethod: "Cash", CashierName: "sixth-win-shift-cashier" }, UserName: "sixth-win-shift-cashier", Items: [{ Barcode: "SIXTH-WIN-SHIFT-SKU", Quantity: 1, UnitPrice: 10, Total: 10 }] } })
+}), env);
+ok(sixthSaleUnderWinShift.status === 201, "بند 1 (سادسة): بيع من الموبايل ينجح لأن شفت الويندوز (Upsert) يُقرأ كمفتوح");
+// محاولة فتح شفت تاني لنفس الكاشير من الموبايل: لازم تترفض (409) لأن عنده شفت شغال بالفعل.
+const sixthDoubleOpen = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthWinShiftToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sixth-shift-double-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: new Date().toISOString() }, UserName: "sixth-win-shift-cashier" } })
+}), env);
+ok(sixthDoubleOpen.status === 409, "بند 1 (سادسة): رفض فتح شفت ثانٍ رغم إن شفت الويندوز لسه شغال");
+// إغلاق الشفت (اللي فتحه ويندوز) من الموبايل: لازم ينجح.
+const sixthCloseFromMobile = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthWinShiftToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sixth-shift-close-from-mobile-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: {}, UserName: "sixth-win-shift-cashier" } })
+}), env);
+ok(sixthCloseFromMobile.status === 201, "بند 1 (سادسة): إغلاق شفت الويندوز (Upsert) بنجاح من الموبايل");
+
+// بند C: نفس الـ requestId من كاشيرين مختلفين كان بيخلي عملية التاني تتاكل بصمت.
+await call("POST", "/api/admin/users", "owner-secret", { username: "sixth-reqid-cashier-a", password: "Sixth-Review-Pass-1!", role: "Cashier", branchCode: "BR1" });
+await call("POST", "/api/admin/users", "owner-secret", { username: "sixth-reqid-cashier-b", password: "Sixth-Review-Pass-1!", role: "Cashier", branchCode: "BR1" });
+const sixthReqIdLoginA = await call("POST", "/api/auth/login", "", { username: "sixth-reqid-cashier-a", password: "Sixth-Review-Pass-1!" });
+const sixthReqIdLoginB = await call("POST", "/api/auth/login", "", { username: "sixth-reqid-cashier-b", password: "Sixth-Review-Pass-1!" });
+const sixthReqIdTokenA = sixthReqIdLoginA.j.accessToken;
+const sixthReqIdTokenB = sixthReqIdLoginB.j.accessToken;
+await call("POST", "/api/sync/push", "owner-secret", [env2("SIXTH-REQID-PRODUCT-1", "MAIN", "Product", "Upsert", { Barcode: "SIXTH-REQID-SKU", Name: "منتج فحص سادس (طلب)", IsActive: true })]);
+await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthReqIdTokenA}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sixth-shift-reqid-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: new Date().toISOString() }, UserName: "sixth-reqid-cashier-a" } })
+}), env);
+await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthReqIdTokenB}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "sixth-shift-reqid-2", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: new Date().toISOString() }, UserName: "sixth-reqid-cashier-b" } })
+}), env);
+// نفس الـ requestId حرفيًا من الكاشيرين الاتنين، لكن بيعين مختلفين فعليًا.
+const sameReqIdSaleA = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthReqIdTokenA}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "SAME-REQUEST-ID-COLLISION", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SIXTH-REQID-SALE-A", Total: 10, PaymentMethod: "Cash", CashierName: "sixth-reqid-cashier-a" }, UserName: "sixth-reqid-cashier-a", Items: [{ Barcode: "SIXTH-REQID-SKU", Quantity: 1, UnitPrice: 10, Total: 10 }] } })
+}), env);
+const sameReqIdSaleB = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthReqIdTokenB}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "SAME-REQUEST-ID-COLLISION", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SIXTH-REQID-SALE-B", Total: 20, PaymentMethod: "Cash", CashierName: "sixth-reqid-cashier-b" }, UserName: "sixth-reqid-cashier-b", Items: [{ Barcode: "SIXTH-REQID-SKU", Quantity: 1, UnitPrice: 20, Total: 20 }] } })
+}), env);
+ok(sameReqIdSaleA.status === 201 && sameReqIdSaleB.status === 201, "بند C: طلبا بيع بنفس requestId من كاشيرين مختلفين يُقبلان كلاهما (201)");
+const sixthReqIdSaleCountA = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Sale' AND json_extract(payload,'$.Sale.InvoiceNo')='SIXTH-REQID-SALE-A'").get().c;
+const sixthReqIdSaleCountB = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Sale' AND json_extract(payload,'$.Sale.InvoiceNo')='SIXTH-REQID-SALE-B'").get().c;
+ok(sixthReqIdSaleCountA === 1 && sixthReqIdSaleCountB === 1, "بند C: فاتورتا البيع الاتنين اتسجلوا فعليًا (مفيش أي واحدة اتاكلت بصمت بسبب تطابق requestId)");
+
+// بند A (تجربة حية سابعة): فاتورة بيع بتاريخ سابق على بدء الشفت كانت تتقبل وتختفي من صافي الشفت.
+await call("POST", "/api/sync/push", "owner-secret", [env2("SEVENTH-BACKDATE-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "SEVENTH-BACKDATE-SKU", Name: "منتج فحص سابع (تاريخ)", IsActive: true })]);
+const seventhShiftOpenAt = new Date(Date.now() - 20 * 60 * 1000); // بدأ الشفت من 20 دقيقة
+await call("POST", "/api/sync/push", "owner-secret", [env2("SEVENTH-BACKDATE-SHIFT-OPEN-1", "BR1", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: seventhShiftOpenAt.toISOString() }, UserName: "seventh-backdate-cashier" })]);
+// فاتورة بتاريخ "أمس" (قبل بدء الشفت بكتير) - المفروض تُرفض دلوقتي.
+const backdatedSalePush = await call("POST", "/api/sync/push", "owner-secret", [env2("SEVENTH-BACKDATE-SALE-PAST-1", "BR1", "Sale", "Create", {
+  Sale: { InvoiceNo: "SEVENTH-BACKDATE-SALE-PAST", Total: 50, Subtotal: 50, Discount: 0, Tax: 0, PaymentMethod: "Cash", CashierName: "seventh-backdate-cashier", CreatedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString() },
+  BranchCode: "BR1", WarehouseName: "MAIN",
+  Items: [{ Barcode: "SEVENTH-BACKDATE-SKU", Quantity: 1, UnitPrice: 50, Discount: 0, Total: 50 }]
+})]);
+ok(Array.isArray(backdatedSalePush.j.rejected) && backdatedSalePush.j.rejected.some(r => r.eventId === "SEVENTH-BACKDATE-SALE-PAST-1"), "بند A: رفض فاتورة بيع بتاريخ سابق على بدء الشفت الحالي (ثغرة اختلاس)");
+const backdatedSaleStoredCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Sale' AND json_extract(payload,'$.Sale.InvoiceNo')='SEVENTH-BACKDATE-SALE-PAST'").get().c;
+ok(backdatedSaleStoredCount === 0, "بند A: الفاتورة المرفوضة لم تُخزَّن فعليًا على الخادم");
+// فاتورة بتاريخ ضمن نطاق الشفت الحالي - المفروض تُقبل عادي.
+const inRangeSalePush = await call("POST", "/api/sync/push", "owner-secret", [env2("SEVENTH-BACKDATE-SALE-INRANGE-1", "BR1", "Sale", "Create", {
+  Sale: { InvoiceNo: "SEVENTH-BACKDATE-SALE-INRANGE", Total: 50, Subtotal: 50, Discount: 0, Tax: 0, PaymentMethod: "Cash", CashierName: "seventh-backdate-cashier", CreatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString() },
+  BranchCode: "BR1", WarehouseName: "MAIN",
+  Items: [{ Barcode: "SEVENTH-BACKDATE-SKU", Quantity: 1, UnitPrice: 50, Discount: 0, Total: 50 }]
+})]);
+ok(Array.isArray(inRangeSalePush.j.acceptedEventIds) && inRangeSalePush.j.acceptedEventIds.includes("SEVENTH-BACKDATE-SALE-INRANGE-1"), "بند A: فاتورة بتاريخ ضمن نطاق الشفت الحالي تُقبل بدون مشاكل");
+// فاتورة بتاريخ مستقبلي - تفضل تُقبل (التصرف غير متماثل عمدًا: المستقبل لا يُرفض، فقط الماضي).
+const futureSalePush = await call("POST", "/api/sync/push", "owner-secret", [env2("SEVENTH-BACKDATE-SALE-FUTURE-1", "BR1", "Sale", "Create", {
+  Sale: { InvoiceNo: "SEVENTH-BACKDATE-SALE-FUTURE", Total: 50, Subtotal: 50, Discount: 0, Tax: 0, PaymentMethod: "Cash", CashierName: "seventh-backdate-cashier", CreatedAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() },
+  BranchCode: "BR1", WarehouseName: "MAIN",
+  Items: [{ Barcode: "SEVENTH-BACKDATE-SKU", Quantity: 1, UnitPrice: 50, Discount: 0, Total: 50 }]
+})]);
+ok(Array.isArray(futureSalePush.j.acceptedEventIds) && futureSalePush.j.acceptedEventIds.includes("SEVENTH-BACKDATE-SALE-FUTURE-1"), "بند A: فاتورة بتاريخ مستقبلي تظل تُقبل (غير متأثرة، لتجنب كسر حالة سليمة)");
+
+// بند D (تجربة حية سابعة): سعر وحدة سالب كان يُقبل في فواتير البيع والمشتريات عبر مسار
+// /api/mobile/operations (اللي بيفرض فيه التحقق من الأصناف، على عكس مسار /api/sync/push الخام
+// اللي بيستخدمه الويندوز ومفيهوش هذا التحقق التفصيلي لأصناف الفاتورة أصلًا).
+const negativePriceSale = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthReqIdTokenA}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "seventh-negprice-sale-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SEVENTH-NEGPRICE-SALE", Total: -50, PaymentMethod: "Cash", CashierName: "sixth-reqid-cashier-a" }, UserName: "sixth-reqid-cashier-a", Items: [{ Barcode: "SIXTH-REQID-SKU", Quantity: 1, UnitPrice: -50, Total: -50 }] } })
+}), env);
+ok(negativePriceSale.status === 400, "بند D: رفض فاتورة بيع بسعر وحدة سالب (400)");
+const negativePriceSaleStoredCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Sale' AND json_extract(payload,'$.Sale.InvoiceNo')='SEVENTH-NEGPRICE-SALE'").get().c;
+ok(negativePriceSaleStoredCount === 0, "بند D: فاتورة البيع بسعر سالب لم تُخزَّن فعليًا");
+const negativePricePurchase = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthReqIdTokenA}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "seventh-negprice-purchase-1", branchCode: "BR1", entityType: "Purchase", operation: "Create", payload: { Purchase: { InvoiceNo: "SEVENTH-NEGPRICE-PURCHASE", Total: -30 }, UserName: "sixth-reqid-cashier-a", Items: [{ Barcode: "SIXTH-REQID-SKU", Quantity: 1, UnitPrice: -30, Total: -30 }] } })
+}), env);
+ok(negativePricePurchase.status === 400, "بند D: رفض فاتورة مشتريات بسعر وحدة سالب (400)");
+const negativePricePurchaseStoredCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Purchase' AND json_extract(payload,'$.Purchase.InvoiceNo')='SEVENTH-NEGPRICE-PURCHASE'").get().c;
+ok(negativePricePurchaseStoredCount === 0, "بند D: فاتورة المشتريات بسعر سالب لم تُخزَّن فعليًا");
+// سعر صفر (صنف هدية/عينة مجانية) يفضل مسموح - مش بند D.
+const zeroPriceSale = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${sixthReqIdTokenA}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "seventh-zeroprice-sale-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SEVENTH-ZEROPRICE-SALE", Total: 0, PaymentMethod: "Cash", CashierName: "sixth-reqid-cashier-a" }, UserName: "sixth-reqid-cashier-a", Items: [{ Barcode: "SIXTH-REQID-SKU", Quantity: 1, UnitPrice: 0, Total: 0 }] } })
+}), env);
+ok(zeroPriceSale.status === 201, "بند D: سعر وحدة صفر (صنف مجاني) يظل مقبولًا");
+
+// بند 8 (سادسة): رقم فاتورة بنفس القيمة لكن بحالة أحرف/مسافات مختلفة كان بيفوت فحص التكرار.
+const caseVariantInvoicePush1 = await call("POST", "/api/sync/push", "owner-secret", [env2("SIXTH-CASEDUP-SALE-1", "BR1", "Sale", "Create", {
+  Sale: { InvoiceNo: "sixth-casedup-inv-1", Total: 10, PaymentMethod: "Cash", CashierName: "seventh-backdate-cashier" },
+  BranchCode: "BR1", WarehouseName: "MAIN", Items: [{ Barcode: "SEVENTH-BACKDATE-SKU", Quantity: 1, UnitPrice: 10, Total: 10 }]
+})]);
+ok(Array.isArray(caseVariantInvoicePush1.j.acceptedEventIds) && caseVariantInvoicePush1.j.acceptedEventIds.includes("SIXTH-CASEDUP-SALE-1"), "بند 8: أول فاتورة بالرقم الأصلي تُقبل وتُخزَّن عادي");
+const caseVariantInvoicePush2 = await call("POST", "/api/sync/push", "owner-secret", [env2("SIXTH-CASEDUP-SALE-2", "BR1", "Sale", "Create", {
+  Sale: { InvoiceNo: "  SIXTH-CASEDUP-INV-1  ", Total: 10, PaymentMethod: "Cash", CashierName: "seventh-backdate-cashier" },
+  BranchCode: "BR1", WarehouseName: "MAIN", Items: [{ Barcode: "SEVENTH-BACKDATE-SKU", Quantity: 1, UnitPrice: 10, Total: 10 }]
+})]);
+ok(Array.isArray(caseVariantInvoicePush2.j.acceptedEventIds) && caseVariantInvoicePush2.j.acceptedEventIds.includes("SIXTH-CASEDUP-SALE-2"), "بند 8: الفاتورة الثانية (idempotent) تُستقبل بدون خطأ رغم اختلاف حالة الأحرف والمسافات");
+const caseVariantStoredCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Sale' AND UPPER(TRIM(json_extract(payload,'$.Sale.InvoiceNo')))='SIXTH-CASEDUP-INV-1'").get().c;
+ok(caseVariantStoredCount === 1, "بند 8: نفس رقم الفاتورة بحالة أحرف/مسافات مختلفة اتخزّن مرة واحدة فقط فعليًا على الخادم");
+
 console.log(`\n${pass} checks passed`);

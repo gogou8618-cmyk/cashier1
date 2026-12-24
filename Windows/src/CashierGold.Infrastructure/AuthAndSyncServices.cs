@@ -320,13 +320,20 @@ public sealed class SyncService
     // المناداة الحالية بالراجع الاحتياطي (fallback) كما هي عند الفشل.
     private static int? ResolveRemoteUserId(AppDbContext db, params string?[] candidateNames)
     {
+        // مراجعة خارجية سادسة: المقارنة كانت حرفية (حساسة لحالة الأحرف) بينما كل أسماء المستخدمين
+        // في النظام (تسجيل الدخول، السيرفر، الموبايل) تُعامَل بدون حساسية لحالة الأحرف أصلًا. لو
+        // وصل حدث بعتته جهاز موبايل/ويب باسم مستخدم بحالة أحرف مختلفة شوية عن المسجل محليًا على
+        // الويندوز (مثلاً "Ahmed" بدل "ahmed")، كانت المطابقة تفشل بصمت وترجع null، فيُعاد تأجيل
+        // تطبيق الحدث (أو يُرفض تطبيقه) رغم وجود المستخدم فعليًا - بنفس أسلوب المقارنة الموجود
+        // بالفعل لكود الفرع (Code.ToUpper()==...ToUpper()) في نفس الملف.
         foreach (var raw in candidateNames)
         {
             var name = raw?.Trim();
             if (string.IsNullOrWhiteSpace(name)) continue;
-            var byUserName = db.Users.FirstOrDefault(u => u.UserName == name);
+            var upperName = name.ToUpper();
+            var byUserName = db.Users.FirstOrDefault(u => u.UserName.ToUpper() == upperName);
             if (byUserName != null) return byUserName.Id;
-            var byDisplayName = db.Users.FirstOrDefault(u => u.DisplayName == name);
+            var byDisplayName = db.Users.FirstOrDefault(u => u.DisplayName.ToUpper() == upperName);
             if (byDisplayName != null) return byDisplayName.Id;
         }
         return null;
@@ -391,7 +398,12 @@ public sealed class SyncService
             var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
             if (bid == null) return false;
             var whList = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).ToList();
-            var target = whList.FirstOrDefault(w => w.Name == wantedWh) ?? whList.FirstOrDefault();
+            // مراجعة خارجية سادسة: نفس العيب اللي اتصلّح في FindWarehouse بتاع Transfer (مراجعة
+            // رابعة) كان لسه موجود هنا - الرجوع لـ"أول مخزن نشط" (whList.FirstOrDefault()) لو مفيش
+            // تطابق بالاسم كان ممكن يوجّه تصحيح الرصيد لمخزن غلط تمامًا بدل المخزن المقصود فعلًا.
+            // بنفس المبدأ: لازم تطابق اسم المخزن بالظبط، وإلا نرجّع false فيُعاد تجربة الحدث لاحقًا
+            // (مثلاً لو المخزن ده نفسه لسه ما وصلش من مزامنة المخازن) بدل ما نخمّن مخزنًا عشوائيًا.
+            var target = whList.FirstOrDefault(w => w.Name == wantedWh);
             if (target == null) return false;
             var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
             // لازم نرجّع false هنا، مش true: نفس الخطأ اللي اتصلّح في StockAdjustment (بند 6 من
@@ -666,6 +678,15 @@ public sealed class SyncService
             // الـEventId بتاع Purchase نفسه هيوصل قبل أو مع نفس الدفعة لأنه بيتسجّل واتُبِّق أولاً
             // على السيرفر، لكن لسنا نفشل كل العملية لو حصل تأخير.
             var localPurchase = db.Purchases.FirstOrDefault(x => x.BranchId == bid.Value && x.InvoiceNo == invoiceNo);
+            // مراجعة خارجية سادسة أكّدت (بقراءة الكود): لو الفاتورة الأصلية لسه ما وصلتش (localPurchase
+            // == null)، كان الكود القديم بيطبّق حركة المخزون فقط ويرجع "true" على طول - يعني الحدث
+            // يُعتبر "اتطبّق بالكامل" ومش هيتعاد تسليمه تاني أبدًا. لما توصل الفاتورة الأصلية لاحقًا
+            // (كحدث Purchase منفصل)، سطور الفاتورة المحلية كانت تفضل بكمياتها القديمة للأبد - المخزون
+            // صحيح، لكن الفاتورة المعروضة على هذا الجهاز بالذات تفضل غلط. الإصلاح: لو الفاتورة لسه
+            // مش موجودة محليًا، لازم نرجع "false" (مش "true") عشان الحدث يتعاد تسليمه لاحقًا، فنعيد
+            // محاولة تحديث سطور الفاتورة بمجرد ما توصل. فصلنا كمان فحص "الصنف ده اتطبّق على المخزون
+            // قبل كده" (بالـreference) عن "سطر الفاتورة المحلي اتحدّث بنفس الفرق"، عشان لو أعدنا
+            // المحاولة بعد وصول الفاتورة، نقدر نحدّث السطر من غير ما نكرر خصم/إضافة المخزون تاني.
             var appliedAny = false;
             for (int i = 0; i < adjustments.Count; i++)
             {
@@ -674,15 +695,23 @@ public sealed class SyncService
                 if (string.IsNullOrWhiteSpace(barcode)) continue;
                 if (!decimal.TryParse(adj["Delta"]?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var delta) || delta == 0) continue;
                 var reference = "PUE:" + evt.EventId + ":" + i;
-                if (db.StockMovements.Any(m => m.Reference == reference)) continue; // هذا الصنف طُبِّق سابقًا
-                var prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
-                // نفس منطق بند 6: منتج غير معروف محليًا بعد → false عشان يتعاد تطبيقه لاحقًا
-                // بدل ما التعديل يضيع نهائيًا.
-                if (prod == null) return false;
-                new InventoryService().ApplyMovement(db, target.Id, prod.Id, delta, "RemotePurchaseEdit", reference, 1);
+                var stockAlreadyApplied = db.StockMovements.Any(m => m.Reference == reference);
+                Product? prod = null;
+                if (!stockAlreadyApplied || localPurchase != null)
+                {
+                    prod = db.Products.FirstOrDefault(x => x.Barcode == barcode);
+                    // نفس منطق بند 6: منتج غير معروف محليًا بعد → false عشان يتعاد تطبيقه لاحقًا
+                    // بدل ما التعديل يضيع نهائيًا.
+                    if (prod == null) return false;
+                }
+                if (!stockAlreadyApplied)
+                {
+                    new InventoryService().ApplyMovement(db, target.Id, prod!.Id, delta, "RemotePurchaseEdit", reference, 1);
+                    appliedAny = true;
+                }
                 if (localPurchase != null)
                 {
-                    var localItem = db.PurchaseItems.FirstOrDefault(x => x.PurchaseId == localPurchase.Id && x.ProductId == prod.Id);
+                    var localItem = db.PurchaseItems.FirstOrDefault(x => x.PurchaseId == localPurchase.Id && x.ProductId == prod!.Id);
                     if (localItem == null)
                     {
                         // الصنف ده أُضيف للفاتورة لأول مرة عبر التعديل (مش موجود في الفاتورة الأصلية محليًا).
@@ -694,9 +723,9 @@ public sealed class SyncService
                         if (newQty <= 0) db.PurchaseItems.Remove(localItem);
                         else { localItem.Quantity = newQty; localItem.Total = decimal.Round(newQty * localItem.UnitPrice, 2, MidpointRounding.AwayFromZero); }
                     }
+                    appliedAny = true;
                 }
                 await db.SaveChangesAsync();
-                appliedAny = true;
             }
             if (localPurchase != null && appliedAny)
             {
@@ -704,6 +733,9 @@ public sealed class SyncService
                 await db.SaveChangesAsync();
             }
             if (appliedAny) SyncLog.Add(settingsNow.BranchCode, "info", "PurchaseEdit", adjustments.Count, "ok", $"تعديل فاتورة مشتريات من جهاز آخر: {invoiceNo}");
+            // الفاتورة الأصلية لسه ما وصلتش لهذا الجهاز: المخزون اتصحّح لكن سطور الفاتورة لسه
+            // منتظرة - نرجع false عشان الحدث يتعاد تسليمه/تطبيقه تاني بمجرد ما الفاتورة توصل.
+            if (localPurchase == null) return false;
             return true;
         }
 

@@ -559,13 +559,54 @@ async function handlePush(req, env, auth) {
           : (invoiceCheckPayload.Sale ?? invoiceCheckPayload.sale ?? invoiceCheckPayload);
         const invoiceNo = String(entity?.InvoiceNo ?? entity?.invoiceNo ?? entity?.InvoiceNumber ?? entity?.invoiceNumber ?? "").trim();
         if (invoiceNo) {
+          // مراجعة خارجية سادسة (بند 8): المقارنة كانت حرفية (حساسة لحالة الأحرف وبدون قص مسافات
+          // القيمة المخزَّنة)، وما كانتش بتغطي حقل "InvoiceNumber/invoiceNumber" رغم إن استخراج
+          // الفاتورة بالـJS فوق بيغطيه فعلًا - فاتورة محفوظة بهذا الحقل بس كانت ممكن متتكتشفش
+          // كمكررة. هنا بنطبّع المقارنة بـUPPER+TRIM على الجانبين، وبنضيف الحقول الناقصة للـCOALESCE.
           const invoiceDuplicate = await env.DB.prepare(
-            "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type=? AND operation='Create' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Sale.InvoiceNo'),json_extract(payload,'$.sale.invoiceNo'),json_extract(payload,'$.Purchase.InvoiceNo'),json_extract(payload,'$.purchase.invoiceNo'),json_extract(payload,'$.InvoiceNo'),json_extract(payload,'$.invoiceNo'))=? LIMIT 1"
+            "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type=? AND operation='Create' AND held=0 AND json_valid(payload) AND UPPER(TRIM(COALESCE(json_extract(payload,'$.Sale.InvoiceNo'),json_extract(payload,'$.sale.invoiceNo'),json_extract(payload,'$.Sale.InvoiceNumber'),json_extract(payload,'$.sale.invoiceNumber'),json_extract(payload,'$.Purchase.InvoiceNo'),json_extract(payload,'$.purchase.invoiceNo'),json_extract(payload,'$.Purchase.InvoiceNumber'),json_extract(payload,'$.purchase.invoiceNumber'),json_extract(payload,'$.InvoiceNo'),json_extract(payload,'$.invoiceNo'),json_extract(payload,'$.InvoiceNumber'),json_extract(payload,'$.invoiceNumber'))))=UPPER(TRIM(?)) LIMIT 1"
           ).bind(auth.companyCode, upperBranch, type, invoiceNo).first();
           if (invoiceDuplicate) {
             accepted.push(rawEventId);
             await log(env, upperBranch, "push", type, 1, "blocked", `رقم فاتورة ${type} مكرر (${invoiceNo}) داخل نفس الفرع - تم تجاهل التكرار والحفاظ على السجل الأصلي`, auth.companyCode);
             continue;
+          }
+        }
+      }
+    }
+
+    // مراجعة خارجية سابعة (تجربة حية) أكّدت إن فاتورة بيع/مرتجع بتاريخ "CreatedAt" قديم (مثلاً
+    // "أمس") كان يُقبل بلا أي رفض، وتخصم المخزون وتُسجَّل كإيراد فعلي، لكنها تختفي من تقرير إقفال
+    // شفت الويندوز (Close() في Services.cs بيفلتر بـ CreatedAt >= StartedAt && <= now) - ثغرة
+    // اختلاس حقيقية: كاشير ممكن يسجّل بيع بتاريخ سابق على بدء شفته الحالي فيتقبض ثمنه نقدًا لكنه
+    // ما يظهرش ضمن "صافي الشفت" اللي بيسلّمه. ملاحظة: البيع بتاريخ مستقبلي يفضل يُحتسب بشكل صحيح
+    // (مش بالخطأ) - الفحص هنا غير متماثل عمدًا: يرفض فقط تاريخًا سابقًا على بدء شفت المستخدم
+    // المفتوح حاليًا (بهامش بسيط لاختلاف ساعات الأجهزة)، ولا يلمس تاريخًا مستقبليًا إطلاقًا.
+    // الهوية هنا مأخوذة من داخل حمولة الحدث نفسها (CashierName/UserName) لأن مصادقة هذا المسار
+    // العام (مفتاح الفرع من الويندوز) لا تحمل هوية مستخدم محددة زي توكن الموبايل.
+    if ((type === "Sale" || type === "Return") && op === "Create") {
+      let dateCheckPayload = null;
+      try { dateCheckPayload = JSON.parse(payload); } catch { dateCheckPayload = null; }
+      if (dateCheckPayload && typeof dateCheckPayload === "object") {
+        const entity = dateCheckPayload.Sale ?? dateCheckPayload.sale ?? dateCheckPayload;
+        const createdAtRaw = String(entity?.CreatedAt ?? entity?.createdAt ?? "");
+        const actorName = String(
+          entity?.CashierName ?? entity?.cashierName ?? entity?.EmployeeName ?? entity?.employeeName ??
+          entity?.UserName ?? entity?.userName ?? dateCheckPayload?.UserName ?? dateCheckPayload?.userName ?? ""
+        ).trim();
+        if (createdAtRaw && actorName) {
+          const createdMs = Date.parse(createdAtRaw);
+          if (Number.isFinite(createdMs)) {
+            const pseudoAuth = { companyCode: auth.companyCode, username: actorName, displayName: actorName };
+            const openShift = await getOpenShiftForUser(env, pseudoAuth, upperBranch);
+            if (openShift) {
+              const startedMs = Date.parse(openShift.startedAt);
+              if (Number.isFinite(startedMs) && (startedMs - createdMs) > SHIFT_FUTURE_TOLERANCE_MS) {
+                rejected.push({ eventId, reason: "لا يمكن تسجيل عملية بتاريخ سابق على بدء الشفت الحالي - تحقق من ساعة الجهاز وتوقيته" });
+                await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} بتاريخ سابق على بدء شفت ${actorName} (${createdAtRaw} قبل ${openShift.startedAtRaw})`, auth.companyCode);
+                continue;
+              }
+            }
           }
         }
       }
@@ -1138,7 +1179,11 @@ async function handleMobileSummary(url, env, auth) {
     try { p = typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload; } catch { continue; }
     const entity = p?.Shift || p?.shift || p || {};
     const shiftTime = String(entity.ClosedAt || entity.closedAt || entity.StartedAt || entity.startedAt || row.created_at || "");
-    if (row.operation === "Start" && shiftTime.slice(0, 10) === today) shiftsStarted++;
+    const rowStatus = String(entity.Status || entity.status || "").trim().toLowerCase();
+    // مراجعة خارجية سادسة: عداد "الشفتات اللي بدأت النهارده" كان بيعتمد على Operation="Start"
+    // بس، فشفتات الويندوز (Operation="Upsert") ما كانتش بتتحسب في هذا الملخص إطلاقًا.
+    const startedToday = String(entity.StartedAt || entity.startedAt || "").slice(0, 10) === today;
+    if ((row.operation === "Start" || (row.operation === "Upsert" && rowStatus !== "closed")) && startedToday) shiftsStarted++;
     const shiftObj = {
       userName: String(p?.UserName || p?.userName || ""),
       status: String(entity.Status || entity.status || (row.operation === "Close" ? "Closed" : "Open")),
@@ -1302,7 +1347,15 @@ async function getOpenShiftForUser(env, auth, branch) {
         (!shiftUser && actorMatchesUser(deviceActor, auth.username, auth.displayName));
       if (!matches) continue;
       const status = String(shift.Status || shift.status || "").trim().toLowerCase();
-      if (row.operation === "Start" && status !== "closed") {
+      // مراجعة خارجية سادسة أكّدت (بالتجربة على سيرفر حي): برنامج الويندوز بيبعت فتح وإغلاق
+      // الشفت كـ Operation="Upsert" مع Shift.Status="Open"/"Closed" (مش "Start"/"Close" زي
+      // اتفاقية الموبايل). كان الكود هنا بيتجاهل أي حدث "Upsert" تمامًا (بيعتبره مش شفت مفتوح
+      // فورًا، حتى لو كان فعلًا مفتوحًا)، فشفت اتفتح من الويندوز ما كانش بيتعرّف عليه الموبايل
+      // كشفت مفتوح أصلًا - ممكن يرفض بيع/مصروف من الموبايل، أو يسمح بفتح شفت تاني رغم وجود واحد
+      // شغال فعلًا. نفس المنطق صالح للاتفاقيتين: "Start" دايمًا يعتبر فتح، و"Upsert" يعتبر فتح
+      // طالما حالته مش "Closed".
+      const isOpenRow = (row.operation === "Start" || row.operation === "Upsert") && status !== "closed";
+      if (isOpenRow) {
         const startedAtRaw = String(shift.StartedAt || shift.startedAt || row.created_at || "");
         return { startedAt: normalizeIsoComparable(startedAtRaw), startedAtRaw };
       }
@@ -1621,6 +1674,14 @@ async function handleMobileOperations(req, url, env, auth) {
     if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0) || Number(i.Quantity ?? i.quantity) > MAX_REASONABLE_QUANTITY || !String(i.Barcode ?? i.barcode ?? "").trim())) {
       return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة (بباركود) إلى فاتورة البيع" } };
     }
+    // مراجعة خارجية سابعة (تجربة حية) أكّدت إن سعر وحدة سالب للصنف كان يُقبل بلا رفض (رغم إن
+    // الكمية السالبة أو الصفرية كانت مرفوضة أصلًا أعلاه)، فيُخزَّن سعر سالب فعليًا، وتقارير الشفت
+    // بعدين بتتعامل معاه بشكل غير متسق (أحيانًا بالقيمة المطلقة، أحيانًا بالسالب كما هو) - ممكن
+    // يُستغل لتصفير أو تشويه إجمالي الفاتورة والشفت. السعر لازم يكون صفر أو أكبر (صفر مسموح لأصناف
+    // هدية/عينات مجانية ضمن الفاتورة).
+    if (items.some(i => { const up = Number(i.UnitPrice ?? i.unitPrice ?? i.Price ?? i.price); return Number.isFinite(up) && up < 0; })) {
+      return { status: 400, body: { error: "سعر الصنف لا يمكن أن يكون سالبًا" } };
+    }
     // مراجعة خارجية خامسة أكّدت (بالتجربة الفعلية) إن الخادم كان بيقبل فاتورة بيع بباركود وهمي
     // غير موجود في كتالوج المنتجات أصلًا. على عكس المشتريات (اللي ممكن فعلًا تُدخل منتجًا جديدًا
     // لأول مرة، وده مسموح للكاشير فيها تحديدًا)، البيع لازم يكون لمنتج معروف بالفعل - فرع التطبيق
@@ -1683,6 +1744,11 @@ async function handleMobileOperations(req, url, env, auth) {
   // الباركود كان ممكن يتخزّن على السيرفر ويوصل لمعالج Purchase على ويندوز اللي كان (قبل هذا
   // الإصلاح) بيتجاوزه بصمت بـ"continue" من غير إعادة محاولة ولا أي أثر له نهائيًا.
   if (type === "Purchase" && (!Array.isArray(b.payload.Items) || b.payload.Items.length === 0 || b.payload.Items.some(i => !(Number(i.Quantity) > 0) || Number(i.Quantity) > MAX_REASONABLE_QUANTITY || !String(i.Barcode ?? i.barcode ?? "").trim()))) return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة (بباركود) إلى فاتورة الاستلام" } };
+  // بند D (مراجعة سابعة - تجربة حية): نفس ملاحظة Sale أعلاه - سعر وحدة سالب لصنف في فاتورة
+  // مشتريات كان يُقبل بلا رفض رغم رفض الكمية السالبة/الصفرية أصلًا.
+  if (type === "Purchase" && Array.isArray(b.payload.Items) && b.payload.Items.some(i => { const up = Number(i.UnitPrice ?? i.unitPrice ?? i.Price ?? i.price); return Number.isFinite(up) && up < 0; })) {
+    return { status: 400, body: { error: "سعر الصنف لا يمكن أن يكون سالبًا" } };
+  }
   if (type === "PurchaseEdit") {
     // مراجعة خارجية لاحظت إن تعديل كمية فاتورة مشتريات من الموبايل/الويب كان بيتسجل كحدث
     // "StockAdjustment" عام لكل صنف على حدة، فالمخزون بيتصحّح لكن صف الفاتورة نفسه (الكمية/
@@ -1723,9 +1789,21 @@ async function handleMobileOperations(req, url, env, auth) {
   }
   if (type === "Shift") {
     const userName = String(b.payload.UserName || b.payload.userName || auth.username).trim();
-    const latestShift = await env.DB.prepare("SELECT operation FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 AND COALESCE(json_extract(payload,'$.UserName'),json_extract(payload,'$.userName'),'')=? ORDER BY id DESC LIMIT 1").bind(auth.companyCode, branch, userName).first();
-    if (operation === "Start" && latestShift?.operation === "Start") return { status: 409, body: { error: "يوجد شيفت مفتوح لهذا المستخدم" } };
-    if (operation === "Close" && latestShift?.operation !== "Start") return { status: 409, body: { error: "لا يوجد شيفت مفتوح لإغلاقه" } };
+    const latestShift = await env.DB.prepare("SELECT operation,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 AND COALESCE(json_extract(payload,'$.UserName'),json_extract(payload,'$.userName'),'')=? ORDER BY id DESC LIMIT 1").bind(auth.companyCode, branch, userName).first();
+    // مراجعة خارجية سادسة: نفس ملاحظة getOpenShiftForUser أعلاه - آخر حدث Shift لهذا المستخدم
+    // ممكن يكون جاي من الويندوز بـ Operation="Upsert" مش "Start"، فمقارنة حرفية بـ "Start" بس
+    // كانت بتفشل تكتشف إن شفت الويندوز لسه مفتوح (تسمح بفتح شفت تاني بالغلط) أو إن مفيش شفت
+    // تاني مفتوح لإغلاقه (ترفض إغلاق شفت الويندوز من الموبايل بالغلط).
+    let latestShiftIsOpen = false;
+    if (latestShift?.operation === "Start") {
+      latestShiftIsOpen = true;
+    } else if (latestShift?.operation === "Upsert") {
+      let lp = null; try { lp = JSON.parse(latestShift.payload); } catch { lp = null; }
+      const lStatus = String(lp?.Shift?.Status ?? lp?.shift?.status ?? lp?.Status ?? lp?.status ?? "").trim().toLowerCase();
+      latestShiftIsOpen = lStatus !== "closed";
+    }
+    if (operation === "Start" && latestShiftIsOpen) return { status: 409, body: { error: "يوجد شيفت مفتوح لهذا المستخدم" } };
+    if (operation === "Close" && !latestShiftIsOpen) return { status: 409, body: { error: "لا يوجد شيفت مفتوح لإغلاقه" } };
     if (operation === "Close") {
       const openShift = await getOpenShiftForUser(env, auth, branch);
       if (openShift) {
@@ -1752,7 +1830,15 @@ async function handleMobileOperations(req, url, env, auth) {
     }
   }
   const clientRequestId = String(b.requestId || "").trim();
-  const eventId = clientRequestId ? (auth.companyCode + ":MOBILE:" + clientRequestId) : (auth.companyCode + ":MOBILE:" + crypto.randomUUID());
+  // مراجعة خارجية سادسة أكّدت (بالتجربة الفعلية): معرّف التكرار (eventId) كان مبني على كود
+  // الشركة + requestId بس - من غير اسم المستخدم. يعني لو كاشيرين مختلفين (نفس الشركة) بعتوا
+  // بالصدفة أو بسبب خلل في العميل نفس الـ requestId، عملية التاني كانت بتتعامل معاها السيرفر
+  // كـ"نفس الحدث اتبعت قبل كده" (duplicate:true, 200) وترفض تتسجل إطلاقًا - فقد بيانات صامت
+  // بدون أي تنبيه. دلوقتي الـ eventId بيتضمن اسم المستخدم نفسه، فالتكرار الحقيقي (نفس المستخدم
+  // بيعيد نفس الطلب - استخدام requestId الصحيح) لسه شغال زي ما هو، لكن مستخدمين مختلفين بنفس
+  // الـ requestId بقى كل واحد فيهم له حدثه الخاص.
+  const requestActor = String(auth.username || auth.displayName || "").trim() || "unknown";
+  const eventId = clientRequestId ? (auth.companyCode + ":MOBILE:" + requestActor + ":" + clientRequestId) : (auth.companyCode + ":MOBILE:" + requestActor + ":" + crypto.randomUUID());
   if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=?").bind(eventId).first()) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
   const targetPushBranch = type === "Product" && isOwnerOrAdminActor(auth) ? "CENTRAL" : branch;
   const envelope = { eventId, companyCode: auth.companyCode, deviceId: "android:" + auth.username, branchCode: targetPushBranch, entityType: type, operation, payload: JSON.stringify(b.payload), createdAt: now() };
