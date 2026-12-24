@@ -65,7 +65,25 @@ public partial class SettingsPage:Page
    InvoiceNumberLabel=InvoiceNumberLabel.Text.Trim(),DateTimeLabel=DateTimeLabel.Text.Trim(),UserLabel=UserLabel.Text.Trim(),CustomerLabel=CustomerLabel.Text.Trim(),PaymentLabel=PaymentLabel.Text.Trim(),ItemLabel=ItemLabel.Text.Trim(),QuantityLabel=QuantityLabel.Text.Trim(),UnitPriceLabel=UnitPriceLabel.Text.Trim(),LineTotalLabel=LineTotalLabel.Text.Trim(),SubtotalLabel=SubtotalLabel.Text.Trim(),DiscountLabel=DiscountLabel.Text.Trim(),TaxLabel=TaxLabel.Text.Trim(),TotalLabel=TotalLabel.Text.Trim(),PaidLabel=PaidLabel.Text.Trim(),ChangeLabel=ChangeLabel.Text.Trim()};
   if(!double.TryParse(PaperWidthMm.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out var w)||w<48||w>120)w=80;if(!double.TryParse(ReceiptFontSize.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out var f)||f<7||f>24)f=11;if(!double.TryParse(ReceiptHeaderFontSize.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out var hf)||hf<10||hf>36)hf=18;r.PaperWidthMm=w;r.FontSize=f;r.HeaderFontSize=hf;return r;
  }
- void Save_Click(object s,RoutedEventArgs e){var x=AppSettingsStore.Load();x.ServerUrl=ServerUrl.Text.Trim();x.CompanyCode=string.IsNullOrWhiteSpace(CompanyCode.Text)?"MAIN":CompanyCode.Text.Trim().ToUpperInvariant();x.SyncKey=SyncKey.Password.Trim();x.BranchCode=BranchCode.Text.Trim().ToUpperInvariant();if(string.IsNullOrWhiteSpace(x.DeviceId))x.DeviceId=Environment.MachineName+"-"+Guid.NewGuid().ToString("N")[..8];DeviceId.Text=x.DeviceId;x.EnableMultiCashier=EnableMultiCashier.IsChecked==true;x.ReceiptLogoPath=LogoPath.Text.Trim();AppSettingsStore.Save(x);Status.Text=LanguageManager.IsArabic?LanguageManager.T("تم حفظ الإعدادات."):"Settings saved.";RecordSyncActivity("حفظ إعدادات الاتصال","نجاح","تم حفظ إعدادات الخادم والشركة والفرع على الجهاز.");RefreshSyncDashboard();}
+ // مراجعة خارجية خامسة: رابط خادم http:// غير مشفَّر كان يُحفظ بلا أي تحذير، وبيانات اعتماد
+ // الفرع وكلمة المرور كانت هتتبعت بدون تشفير عبر الشبكة عند أول مزامنة. نرفض الحفظ هنا مبكرًا
+ // (باستثناء localhost/127.0.0.1 للتطوير والاختبار المحلي) بدل ما ينتظر المستخدم فشل المزامنة
+ // لاحقًا بدون سبب واضح.
+ static bool IsInsecureNonLocalServerUrl(string url){
+  if(string.IsNullOrWhiteSpace(url))return false;
+  if(!url.TrimStart().StartsWith("http://",StringComparison.OrdinalIgnoreCase))return false;
+  var hostPart=url.TrimStart().Substring("http://".Length);
+  var hostOnly=hostPart.Split('/')[0].Split(':')[0];
+  return !(hostOnly.Equals("localhost",StringComparison.OrdinalIgnoreCase)||hostOnly=="127.0.0.1"||hostOnly=="::1");
+ }
+ void Save_Click(object s,RoutedEventArgs e){
+  var urlText=ServerUrl.Text.Trim();
+  if(IsInsecureNonLocalServerUrl(urlText)){
+   Status.Text=LanguageManager.IsArabic?LanguageManager.T("رابط الخادم يجب أن يبدأ بـ https:// لحماية كلمة المرور ومفتاح الفرع أثناء النقل عبر الشبكة."):"The server URL must start with https:// to protect your password and branch key in transit.";
+   RecordSyncActivity("حفظ إعدادات الاتصال","فشل","تم رفض رابط خادم غير مشفَّر (http://) غير محلي.");
+   return;
+  }
+  var x=AppSettingsStore.Load();x.ServerUrl=urlText;x.CompanyCode=string.IsNullOrWhiteSpace(CompanyCode.Text)?"MAIN":CompanyCode.Text.Trim().ToUpperInvariant();x.SyncKey=SyncKey.Password.Trim();x.BranchCode=BranchCode.Text.Trim().ToUpperInvariant();if(string.IsNullOrWhiteSpace(x.DeviceId))x.DeviceId=Environment.MachineName+"-"+Guid.NewGuid().ToString("N")[..8];DeviceId.Text=x.DeviceId;x.EnableMultiCashier=EnableMultiCashier.IsChecked==true;x.ReceiptLogoPath=LogoPath.Text.Trim();AppSettingsStore.Save(x);Status.Text=LanguageManager.IsArabic?LanguageManager.T("تم حفظ الإعدادات."):"Settings saved.";RecordSyncActivity("حفظ إعدادات الاتصال","نجاح","تم حفظ إعدادات الخادم والشركة والفرع على الجهاز.");RefreshSyncDashboard();}
  void SaveReceipt_Click(object s,RoutedEventArgs e){var x=AppSettingsStore.Load();x.Receipt=ReadReceipt();x.ReceiptLogoPath=LogoPath.Text.Trim();AppSettingsStore.Save(x);Status.Text=LanguageManager.T("تم حفظ تصميم وبيانات الفاتورة بنجاح.");}
  void TestDrawer_Click(object s,RoutedEventArgs e){var ok=PosHardwareService.OpenCashDrawer((ReceiptPrinterCombo.Text??"").Trim());Status.Text=ok?LanguageManager.T("تم إرسال أمر فتح درج الكاشير بنجاح."):LanguageManager.T("تعذر الوصول للطابعة الافتراضية أو طابعة الإيصالات المحددة.");}
  void ResetReceipt_Click(object s,RoutedEventArgs e){if(LanguageManager.Box(LanguageManager.T("هل أنت متأكد من إرجاع إعدادات الرسيت الافتراضية؟"),"Cashier Gold",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;var x=AppSettingsStore.Load();x.Receipt=new ReceiptSettings();AppSettingsStore.Save(x);LoadReceipt(x.Receipt);Status.Text=LanguageManager.T("تم إرجاع إعدادات الرسيت الافتراضية.");}

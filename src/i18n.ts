@@ -1,7 +1,29 @@
 export function tr(english: boolean, arabic: string, eng?: string): string {
   if (!english) return arabic;
-  return eng ?? translations[arabic] ?? arabic;
+  if (eng) return eng;
+  const exact = translations[arabic];
+  if (exact) return exact;
+  // بند 20 من المراجعة الخارجية الخامسة: رسائل خطأ الخادم اللي فيها جزء متغيّر (رقم فاتورة،
+  // باركود، مبلغ...) محولة بـ template literal، فمستحيل تتطابق حرفيًا مع مفتاح ثابت في القاموس
+  // أعلاه. هنا نحاول مطابقة نمطها (regex) ونستخرج الجزء المتغيّر لنبنى بيه النص الإنجليزي المقابل،
+  // بدل ما نرجع النص العربي زي ما هو لمستخدم اختار الإنجليزية.
+  for (const { re, en } of dynamicTranslations) {
+    const m = arabic.match(re);
+    if (m) return en(m);
+  }
+  return arabic;
 }
+
+const dynamicTranslations: { re: RegExp; en: (m: RegExpMatchArray) => string }[] = [
+  {
+    re: /^الصنف بالباركود "(.*)" غير موجود في كتالوج المنتجات$/,
+    en: (m) => `Item with barcode "${m[1]}" was not found in the product catalog`,
+  },
+  {
+    re: /^إجمالي الفاتورة \((.*)\) لا يطابق مجموع الأصناف بعد الخصم والضريبة \(المتوقع (.*)\)$/,
+    en: (m) => `The invoice total (${m[1]}) does not match the items total after discount and tax (expected ${m[2]})`,
+  },
+];
 
 /**
  * Resolve an error for display, translating known server error strings into
@@ -117,8 +139,19 @@ const translations: Record<string, string> = {
   // Arabic error strings to English when the UI language is English. ---
   'JSON غير صالح': 'Invalid JSON',
   'أدخل وصف المصروف ومبلغًا صحيحًا': 'Enter an expense description and a valid amount',
+  // مراجعة خارجية خامسة: النصين دول اتغيّروا في الخادم لإضافة "(بباركود)" في جولة إصلاح سابقة،
+  // فبقيا ما بيتطابقوش مع النص القديم هنا وترجمتهم كانت بتفشل بصمت (المستخدم يشوف العربي في وضع
+  // الإنجليزي). أبقينا المفتاحين القديمين (لأي استدعاء قديم لسه بيستخدمهم) وأضفنا النص الحالي.
   'أضف أصنافًا وكميات صحيحة إلى فاتورة الاستلام': 'Add items with valid quantities to the receiving invoice',
   'أضف أصنافًا وكميات صحيحة إلى فاتورة البيع': 'Add items with valid quantities to the sales invoice',
+  'أضف أصنافًا وكميات صحيحة (بباركود) إلى فاتورة الاستلام': 'Add items with valid quantities (and barcode) to the receiving invoice',
+  'أضف أصنافًا وكميات صحيحة (بباركود) إلى فاتورة البيع': 'Add items with valid quantities (and barcode) to the sales invoice',
+  'أضف فروق كميات صحيحة (بباركود) لتعديل فاتورة المشتريات': 'Add valid quantity differences (and barcode) to edit the purchase invoice',
+  'باركود الصنف مطلوب لتسوية المخزون': 'An item barcode is required for a stock adjustment',
+  'رقم فاتورة البيع مطلوب': 'A sales invoice number is required',
+  'رقم فاتورة المشتريات مطلوب': 'A purchase invoice number is required',
+  'النسخ السحابي عبر D1 متوقف؛ استخدم النسخة الاحتياطية الحالية عبر MEGA في تطبيق الويندوز.': 'D1 cloud backups are disabled; use the existing MEGA backup in the Windows desktop app.',
+  'لا يمكن بدء شفت بتاريخ مستقبلي - تحقق من ساعة الجهاز وتوقيته': 'Cannot start a shift with a future date - check the device clock and time zone',
   'أضف صنفًا وكمية صحيحة للتحويل': 'Add an item with a valid quantity to the transfer',
   'إدارة الفروع متاحة لصاحب الشركة أو مدير النظام فقط': 'Branch management is available to the business owner or system admin only',
   'إدارة النسخ الاحتياطية والاستعادة متاحة لحساب gold فقط': 'Backup and restore management is available to the gold account only',

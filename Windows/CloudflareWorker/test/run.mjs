@@ -228,9 +228,19 @@ await call("POST", "/api/sync/push", "owner-secret", [
   env2("MOBILE-EXPENSE-1", "MAIN", "Expense", "Create", { Expense: { Description: "إيجار", Amount: 18.5, CreatedAt: today + "T09:30:00" } }),
   env2("MOBILE-SHOP-1", "MAIN", "Expense", "Create", { Expense: { Description: "شراء منتج للمحل: بضاعة", Amount: 10, CreatedAt: today + "T09:40:00" }, Category: "ShopPurchase" }),
   env2("MOBILE-TRADER-1", "MAIN", "Expense", "Create", { Expense: { Description: "دفع فاتورة لتاجر: تاجر", Amount: 12, CreatedAt: today + "T09:50:00" }, Category: "TraderPayment" }),
-  env2("MOBILE-SHIFT-START-1", "MAIN", "Shift", "Start", { Shift: { Status: "Open", StartedAt: today + "T08:00:00" }, UserName: "cashier" }),
-  env2("MOBILE-SHIFT-CLOSE-1", "MAIN", "Shift", "Close", { Shift: { Status: "Closed", StartedAt: today + "T08:00:00", ClosedAt: today + "T16:00:00", CashSales: 75.5, CardSales: 25, TraderPayments: 12, ShopPurchases: 10 }, UserName: "cashier" }),
+  // بند 17 من المراجعة الخامسة: الخادم بقى يرفض بدء شفت بتاريخ مستقبلي، فمفيش معنى تاني
+  // نستخدم وقت ثابت زي "today + T08:00:00" ممكن يقع فعليًا في المستقبل لو الفحص اشتغل قبل
+  // الساعة 8 صباحًا بتوقيت UTC - بدل كده نحسب وقتًا نسبيًا لحظة التشغيل، مضمون إنه في الماضي
+  // دايمًا (زي باقي فحوصات الشفت الأحدث في الملف).
+  env2("MOBILE-SHIFT-START-1", "MAIN", "Shift", "Start", { Shift: { Status: "Open", StartedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString() }, UserName: "cashier" }),
+  env2("MOBILE-SHIFT-CLOSE-1", "MAIN", "Shift", "Close", { Shift: { Status: "Closed", StartedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(), ClosedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(), CashSales: 75.5, CardSales: 25, TraderPayments: 12, ShopPurchases: 10 }, UserName: "cashier" }),
   env2("MOBILE-PRODUCT-1", "MAIN", "Product", "Upsert", { Barcode: "SKU-1", Name: "منتج اختبار", IsActive: true })
+]);
+// SKU-BR1 يُستخدم كمنتج قياسي لفرع BR1 في عشرات الفحوصات اللاحقة في هذا الملف. لازم يكون
+// مسجّلًا فعليًا كـ Product (بند 18 من المراجعة الخامسة: الخادم لازم يرفض بيع باركود غير
+// موجود أصلًا في الكتالوج)، وإلا كل فحص بيع لاحق عبر /api/mobile/operations هيترفض بـ 400.
+await call("POST", "/api/sync/push", "owner-secret", [
+  env2("MOBILE-PRODUCT-BR1", "MAIN", "Product", "Upsert", { Barcode: "SKU-BR1", Name: "منتج اختبار فرع 1", IsActive: true })
 ]);
 await call("POST", "/api/sync/push", b1, [
   env2("MOBILE-SALE-BR1", "BR1", "Sale", "Create", { Sale: { InvoiceNo: "BR1-900", Total: 900, CreatedAt: today + "T11:00:00" }, BranchCode: "BR1", Items: [{ Barcode: "SKU-BR1", Quantity: 9 }] })
@@ -1265,5 +1275,68 @@ ok(
   windowsPullAfterExpenseShift.j.events.some(e => e.event.entityType === "Shift" && e.event.eventId.endsWith(":SHIFT-W-1")),
   "جهاز الويندوز بنفس الفرع يستلم فتح شفت أنشأه جهاز ويندوز آخر عبر sync pull"
 );
+
+// بنود المراجعة الخارجية الخامسة (18 ديسمبر): مستخدمون/منتج منفصلون تمامًا عن باقي الملف حتى لا
+// يتداخلوا مع أي حالة شفت أو كتالوج سابقة.
+await call("POST", "/api/admin/users", "owner-secret", { username: "fifth-review-cashier", password: "Fifth-Review-Pass-1!", role: "Cashier", branchCode: "BR1" });
+const fifthReviewLogin = await call("POST", "/api/auth/login", "", { username: "fifth-review-cashier", password: "Fifth-Review-Pass-1!" });
+const fifthReviewToken = fifthReviewLogin.j.accessToken;
+await call("POST", "/api/sync/push", "owner-secret", [env2("FIFTH-REVIEW-PRODUCT-1", "MAIN", "Product", "Upsert", { Barcode: "FIFTH-REVIEW-SKU", Name: "منتج فحص خامس", IsActive: true })]);
+const fifthShiftOpen = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${fifthReviewToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "fifth-shift-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: new Date().toISOString() }, UserName: "fifth-review-cashier" } })
+}), env);
+ok(fifthShiftOpen.status === 201, "فحص خامس: الكاشير يفتح شفتًا جديدًا لاختبارات البيع/الفاتورة");
+
+// بند 16: نفس رقم فاتورة البيع عبر طلبات (requestId) مختلفة يجب أن يُسجَّل مرة واحدة فقط فعليًا،
+// وليس فقط "يُقبل" HTTP-wise في كل مرة (اللي كان صحيحًا من قبل الإصلاح برضو، لكن كان بيخزّن
+// فعليًا 3 سجلات منفصلة ويخصم المخزون 3 مرات لنفس الفاتورة الحقيقية).
+for (let i = 1; i <= 3; i++) {
+  const dupSale = await worker.fetch(new Request("https://x/api/mobile/operations", {
+    method: "POST", headers: { Authorization: `Bearer ${fifthReviewToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ requestId: "fifth-sale-dup-" + i, branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "FIFTH-DUP-INV-1", Total: 10, PaymentMethod: "Cash", CashierName: "fifth-review-cashier" }, UserName: "fifth-review-cashier", Items: [{ Barcode: "FIFTH-REVIEW-SKU", Quantity: 1, UnitPrice: 10, Total: 10 }] } })
+  }), env);
+  ok(dupSale.status === 201, `فحص خامس: الطلب رقم ${i} بنفس رقم الفاتورة يُستقبل بدون خطأ (idempotent)`);
+}
+const fifthDupSaleRows = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Sale' AND operation='Create' AND held=0 AND json_extract(payload,'$.Sale.InvoiceNo')='FIFTH-DUP-INV-1'").get().c;
+ok(fifthDupSaleRows === 1, "بند 16: نفس رقم فاتورة البيع عبر 3 طلبات مختلفة يُخزَّن مرة واحدة فقط فعليًا على الخادم");
+
+// نفس البند لفاتورة مشتريات مكررة
+const dupPurchase1 = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${fifthReviewToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "fifth-purchase-dup-1", branchCode: "BR1", entityType: "Purchase", operation: "Create", payload: { Purchase: { InvoiceNo: "FIFTH-DUP-PINV-1", Total: 20 }, UserName: "fifth-review-cashier", Items: [{ Barcode: "FIFTH-REVIEW-SKU", Quantity: 2, UnitPrice: 10, Total: 20 }] } })
+}), env);
+const dupPurchase2 = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${fifthReviewToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "fifth-purchase-dup-2", branchCode: "BR1", entityType: "Purchase", operation: "Create", payload: { Purchase: { InvoiceNo: "FIFTH-DUP-PINV-1", Total: 20 }, UserName: "fifth-review-cashier", Items: [{ Barcode: "FIFTH-REVIEW-SKU", Quantity: 2, UnitPrice: 10, Total: 20 }] } })
+}), env);
+ok(dupPurchase1.status === 201 && dupPurchase2.status === 201, "بند 16: طلبا فاتورة مشتريات بنفس الرقم يُستقبلان بدون خطأ (idempotent)");
+const fifthDupPurchaseRows = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Purchase' AND operation='Create' AND held=0 AND json_extract(payload,'$.Purchase.InvoiceNo')='FIFTH-DUP-PINV-1'").get().c;
+ok(fifthDupPurchaseRows === 1, "بند 16: نفس رقم فاتورة مشتريات عبر طلبين مختلفين يُخزَّن مرة واحدة فقط فعليًا على الخادم");
+
+// بند 17: بدء شفت بتاريخ مستقبلي يُرفض.
+await call("POST", "/api/admin/users", "owner-secret", { username: "fifth-review-future-cashier", password: "Fifth-Review-Pass-1!", role: "Cashier", branchCode: "BR1" });
+const fifthFutureLogin = await call("POST", "/api/auth/login", "", { username: "fifth-review-future-cashier", password: "Fifth-Review-Pass-1!" });
+const fifthFutureToken = fifthFutureLogin.j.accessToken;
+const futureStart = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+const futureShift = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${fifthFutureToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "fifth-shift-future-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: futureStart }, UserName: "fifth-review-future-cashier" } })
+}), env);
+ok(futureShift.status !== 201, "بند 17: رفض بدء شفت بتاريخ مستقبلي (10 دقائق قدام الوقت الحالي)");
+
+// بند 18: بيع بباركود غير موجود في كتالوج المنتجات يُرفض.
+await call("POST", "/api/admin/users", "owner-secret", { username: "fifth-review-ghost-cashier", password: "Fifth-Review-Pass-1!", role: "Cashier", branchCode: "BR1" });
+const fifthGhostLogin = await call("POST", "/api/auth/login", "", { username: "fifth-review-ghost-cashier", password: "Fifth-Review-Pass-1!" });
+const fifthGhostToken = fifthGhostLogin.j.accessToken;
+await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${fifthGhostToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "fifth-shift-ghost-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: new Date().toISOString() }, UserName: "fifth-review-ghost-cashier" } })
+}), env);
+const ghostSale = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${fifthGhostToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "fifth-sale-ghost-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "FIFTH-GHOST-INV-1", Total: 999, PaymentMethod: "Cash" }, UserName: "fifth-review-ghost-cashier", Items: [{ Barcode: "FIFTH-GHOST-BARCODE-NOT-REAL", Quantity: 1, UnitPrice: 999, Total: 999 }] } })
+}), env);
+ok(ghostSale.status === 400, "بند 18: رفض بيع باركود غير موجود في كتالوج المنتجات أصلًا");
 
 console.log(`\n${pass} checks passed`);

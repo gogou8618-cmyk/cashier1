@@ -14,6 +14,10 @@ const initializedDbs = new WeakSet();
 // field) before it is accepted and synced everywhere as real stock/sales data — not as a
 // real-world ceiling on legitimate business volume.
 const MAX_REASONABLE_QUANTITY = 1_000_000;
+// مراجعة خارجية خامسة أكّدت إن بدء شفت بتاريخ مستقبلي كان يُقبل من الخادم بلا أي رفض (لو ساعة
+// الجهاز متقدمة بالخطأ، كل حسابات الشفت/المبيعات/المصاريف المرتبطة بيه تتبوّظ). نسمح بفارق بسيط
+// (دقيقتين) لاختلاف ساعات الأجهزة الطبيعي، ونرفض أي بداية شفت أبعد من كده في المستقبل.
+const SHIFT_FUTURE_TOLERANCE_MS = 2 * 60 * 1000;
 const roundMoney = n => Math.round((n + Number.EPSILON) * 100) / 100;
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -537,6 +541,61 @@ async function handlePush(req, env, auth) {
       await log(env, upperBranch, "push", type, 1, "blocked", "محاولة تحويل بين الفروع بدون صلاحية المالك", auth.companyCode);
       continue;
     }
+
+    // مراجعة خارجية خامسة أكّدت (بالتجربة الفعلية عبر /api/mobile/operations، اللي بينتهي هنا في
+    // handlePush بعد تغليف الحدث) إن إرسال نفس رقم الفاتورة (Sale/Return/Purchase) أكتر من مرة،
+    // كل مرة بـ eventId/requestId مختلف، كان بيُنشئ سجلات منفصلة فعليًا (مش مجرد "تم الاستلام
+    // بالفعل" - فحص duplicateEvent فوق بيقارن بالـ eventId بس، مش برقم الفاتورة نفسه). ده كان
+    // بيؤدي لتكرار حقيقي في المبيعات/المشتريات وتكرار خصم/إضافة المخزون لنفس العملية الفعلية. هنا
+    // نتأكد إن نفس رقم الفاتورة في نفس الفرع والشركة متسجلش قبل كده كحدث "Create" فعلي (held=0)،
+    // ولو موجود بالفعل: الحدث الجديد يُعتبر "تم استلامه" (idempotent) من غير ما يتسجل تاني ولا
+    // يأثر على المخزون/المبيعات مرة إضافية - بالظبط زي منطق استعادة النسخة الاحتياطية الموجود أصلًا.
+    if ((type === "Sale" || type === "Return" || type === "Purchase") && op === "Create") {
+      let invoiceCheckPayload = null;
+      try { invoiceCheckPayload = JSON.parse(payload); } catch { invoiceCheckPayload = null; }
+      if (invoiceCheckPayload && typeof invoiceCheckPayload === "object") {
+        const entity = type === "Purchase"
+          ? (invoiceCheckPayload.Purchase ?? invoiceCheckPayload.purchase ?? invoiceCheckPayload)
+          : (invoiceCheckPayload.Sale ?? invoiceCheckPayload.sale ?? invoiceCheckPayload);
+        const invoiceNo = String(entity?.InvoiceNo ?? entity?.invoiceNo ?? entity?.InvoiceNumber ?? entity?.invoiceNumber ?? "").trim();
+        if (invoiceNo) {
+          const invoiceDuplicate = await env.DB.prepare(
+            "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type=? AND operation='Create' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.Sale.InvoiceNo'),json_extract(payload,'$.sale.invoiceNo'),json_extract(payload,'$.Purchase.InvoiceNo'),json_extract(payload,'$.purchase.invoiceNo'),json_extract(payload,'$.InvoiceNo'),json_extract(payload,'$.invoiceNo'))=? LIMIT 1"
+          ).bind(auth.companyCode, upperBranch, type, invoiceNo).first();
+          if (invoiceDuplicate) {
+            accepted.push(rawEventId);
+            await log(env, upperBranch, "push", type, 1, "blocked", `رقم فاتورة ${type} مكرر (${invoiceNo}) داخل نفس الفرع - تم تجاهل التكرار والحفاظ على السجل الأصلي`, auth.companyCode);
+            continue;
+          }
+        }
+      }
+    }
+
+    // مراجعة خارجية خامسة أكّدت (بالتجربة الفعلية) إن بدء شفت بتاريخ مستقبلي كان يُقبل بلا أي
+    // رفض من الخادم. لو ساعة الجهاز (ويندوز أو موبايل) متقدمة، الشفت بيتسجل بتاريخ بدء وهمي في
+    // المستقبل، وده بيبوّظ كل حساب لاحق مبني على نطاق وقت الشفت (مبيعات/مصاريف/مشتريات محل/
+    // مدفوعات تجار خاصة بيه). نسمح بفارق بسيط (دقيقتين) لاختلاف ساعات الأجهزة الطبيعي بس.
+    // ملاحظة: حدث Shift بييجي بـ Operation="Upsert" من مزامنة ويندوز المباشرة، لكن بـ
+    // Operation="Start"/"Close" لما يوصل من handleMobileOperations (الموبايل/الويب) - فالفحص هنا
+    // لازم يغطي الاتنين، والفحص الداخلي على shiftStatus!=="closed" كفيل باستبعاد حدث الإغلاق.
+    if (type === "Shift" && (op === "Upsert" || op === "Start" || op === "Close")) {
+      let shiftCheckPayload = null;
+      try { shiftCheckPayload = JSON.parse(payload); } catch { shiftCheckPayload = null; }
+      if (shiftCheckPayload && typeof shiftCheckPayload === "object") {
+        const shiftEntity = shiftCheckPayload.Shift ?? shiftCheckPayload.shift ?? shiftCheckPayload;
+        const shiftStatus = String(shiftEntity?.Status ?? shiftEntity?.status ?? "").trim().toLowerCase();
+        const startedAtRaw = String(shiftEntity?.StartedAt ?? shiftEntity?.startedAt ?? "");
+        if (shiftStatus !== "closed" && startedAtRaw) {
+          const startedMs = Date.parse(startedAtRaw);
+          if (Number.isFinite(startedMs) && (startedMs - Date.now()) > SHIFT_FUTURE_TOLERANCE_MS) {
+            rejected.push({ eventId, reason: "لا يمكن بدء شفت بتاريخ مستقبلي - تحقق من ساعة الجهاز وتوقيته" });
+            await log(env, upperBranch, "push", type, 1, "blocked", `رفض بدء شفت بتاريخ مستقبلي (${startedAtRaw})`, auth.companyCode);
+            continue;
+          }
+        }
+      }
+    }
+
     let held = 0, note = null;
     if (!ownerOrAdmin && OWNER_ONLY.has(type)) { held = 2; note = "للمالك فقط"; }
     let payloadToStore = payload, priceChange = null;
@@ -1562,6 +1621,22 @@ async function handleMobileOperations(req, url, env, auth) {
     if (items.length === 0 || items.some(i => !(Number(i.Quantity ?? i.quantity) > 0) || Number(i.Quantity ?? i.quantity) > MAX_REASONABLE_QUANTITY || !String(i.Barcode ?? i.barcode ?? "").trim())) {
       return { status: 400, body: { error: "أضف أصنافًا وكميات صحيحة (بباركود) إلى فاتورة البيع" } };
     }
+    // مراجعة خارجية خامسة أكّدت (بالتجربة الفعلية) إن الخادم كان بيقبل فاتورة بيع بباركود وهمي
+    // غير موجود في كتالوج المنتجات أصلًا. على عكس المشتريات (اللي ممكن فعلًا تُدخل منتجًا جديدًا
+    // لأول مرة، وده مسموح للكاشير فيها تحديدًا)، البيع لازم يكون لمنتج معروف بالفعل - فرع التطبيق
+    // المحلي (ويندوز) أصلًا مايسمحش بإضافة صنف غير موجود لسلة البيع، فده دفاع إضافي على السيرفر
+    // (defense in depth) ضد باركود مُلفّق أو تطبيق موبايل/ويب متلاعَب به. منتج معروف = له حدث
+    // "Product" مسجل (معتمد أو حتى بانتظار الاعتماد) أو سعر معتمد في الكتالوج المركزي لنفس الشركة.
+    for (const item of items) {
+      const itemBarcode = String(item.Barcode ?? item.barcode ?? "").trim();
+      const knownProduct = await env.DB.prepare(
+        "SELECT 1 x FROM product_prices_by_company WHERE company_code=? AND barcode=? " +
+        "UNION SELECT 1 FROM events WHERE company=? AND entity_type='Product' AND json_valid(payload) AND (json_extract(payload,'$.Barcode')=? OR json_extract(payload,'$.barcode')=?) LIMIT 1"
+      ).bind(auth.companyCode, itemBarcode, auth.companyCode, itemBarcode, itemBarcode).first();
+      if (!knownProduct) {
+        return { status: 400, body: { error: `الصنف بالباركود "${itemBarcode}" غير موجود في كتالوج المنتجات` } };
+      }
+    }
     const saleForInvoiceCheck = b.payload.Sale ?? b.payload.sale;
     if (!String(saleForInvoiceCheck?.InvoiceNo ?? saleForInvoiceCheck?.invoiceNo ?? "").trim()) {
       return { status: 400, body: { error: "رقم فاتورة البيع مطلوب" } };
@@ -2314,7 +2389,9 @@ async function handleAdmin(req, url, env, auth) {
   if (path === "/api/admin/backup/cloud" && m === "POST") {
     // Full cloud backups are MEGA-only in the Windows desktop application.
     // Keep historical D1 rows untouched, but reject all new D1 snapshot writes.
-    return { status: 410, body: { error: "D1 cloud backups are disabled. Use the existing MEGA backup in the Windows desktop app." } };
+    // مراجعة خارجية خامسة لاحظت إن هذه الرسالة كانت الوحيدة في الخادم المكتوبة بالإنجليزية مباشرة
+    // بدل العربية - فمستخدم بالوضع العربي كان هيشوفها بالإنجليزية بدل ما تترجم زي باقي الرسائل.
+    return { status: 410, body: { error: "النسخ السحابي عبر D1 متوقف؛ استخدم النسخة الاحتياطية الحالية عبر MEGA في تطبيق الويندوز." } };
   }
 
   const backupCloudGet = path.match(/^\/api\/admin\/backup\/cloud\/([^/]+)$/);

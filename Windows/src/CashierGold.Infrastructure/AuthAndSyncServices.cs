@@ -105,6 +105,20 @@ public sealed class SyncService
         var settings = AppSettingsStore.Load();
         if (string.IsNullOrWhiteSpace(settings.ServerUrl)) return (false, "لم يتم إعداد رابط خادم المزامنة.");
         settings.ServerUrl = settings.ServerUrl.TrimEnd('/');
+        // مراجعة خارجية خامسة أكّدت إن تطبيق الويندوز كان يقبل رابط خادم يبدأ بـ http:// (على عكس
+        // تطبيق الموبايل/الويب اللي بيرفضه بالفعل على منصة Android)، وده معناه كلمة مرور المستخدم
+        // ومفتاح الفرع وكل بيانات المزامنة بتتبعت بدون تشفير عبر الشبكة. نتحقق هنا (في نقطة
+        // الاستخدام الفعلية، مش بس عند الحفظ من صفحة الإعدادات) عشان يشمل أي رابط http:// كان
+        // محفوظًا بالفعل من قبل هذا الإصلاح. الاستثناء الوحيد: localhost/127.0.0.1 لتطوير واختبار
+        // الخادم محليًا على نفس الجهاز، فمفيش شبكة فعلية بينهم يُسرَّب عليها شيء.
+        if (settings.ServerUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            var hostPart = settings.ServerUrl.Substring("http://".Length);
+            var hostOnly = hostPart.Split('/')[0].Split(':')[0];
+            var isLocalDev = hostOnly.Equals("localhost", StringComparison.OrdinalIgnoreCase) || hostOnly == "127.0.0.1" || hostOnly == "::1";
+            if (!isLocalDev)
+                return (false, "رابط خادم المزامنة يجب أن يبدأ بـ https:// لحماية كلمة المرور ومفتاح الفرع أثناء النقل. افتح الإعدادات وصحّح الرابط.");
+        }
         if (string.IsNullOrWhiteSpace(settings.DeviceId)) { settings.DeviceId = Environment.MachineName + "-" + Guid.NewGuid().ToString("N")[..8]; AppSettingsStore.Save(settings); }
         using var db = new AppDbContext();
         if (string.IsNullOrWhiteSpace(settings.BranchCode))

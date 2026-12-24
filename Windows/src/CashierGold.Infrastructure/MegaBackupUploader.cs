@@ -181,7 +181,7 @@ internal static class MegaBackupUploader
         try
         {
             Log("MEGA restore: connecting to account");
-            await client.LoginAsync(email, password);
+            await client.LoginAsync(email, password, ComputeCurrentMfaCodeOrNull());
             Log("MEGA restore: account login succeeded; locating existing backup folder");
             var folder = await GetExistingFolderAsync(client);
             var nodes = await client.GetNodesAsync(folder);
@@ -297,7 +297,7 @@ internal static class MegaBackupUploader
             encrypted = EncryptPayload(plain, key);
 
             Log("MEGA upload: connecting to account");
-            await client.LoginAsync(email, password);
+            await client.LoginAsync(email, password, ComputeCurrentMfaCodeOrNull());
             Log("MEGA upload: account login succeeded; locating backup folder");
             var folder = await GetOrCreateFolderAsync(client);
             Log("MEGA upload: backup folder ready; uploading encrypted archive");
@@ -423,6 +423,73 @@ internal static class MegaBackupUploader
         if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
             throw new InvalidOperationException("CASHIERGOLD_MEGA_EMAIL / CASHIERGOLD_MEGA_PASSWORD are missing.");
         return (email.Trim(), password);
+    }
+
+    // مراجعة خارجية خامسة (بند 22): حساب MEGA للنسخ الاحتياطي كان بدون أي دعم للمصادقة الثنائية
+    // (MFA/2FA) في كود تسجيل الدخول - لو صاحب المتجر فعّل الـ 2FA بنفسه من حساب MEGA مباشرة (وده
+    // قرار لازم ياخده هو بنفسه؛ هنا ما بنلمسش حساب MEGA ولا كلمة سره ولا مفاتيح التشفير الحالية
+    // إطلاقًا، وده نفس الالتزام الثابت طول هذا المشروع)، كانت رفعة/استعادة النسخة الاحتياطية
+    // هتفشل تلقائيًا لأن LoginAsync(email,password) من غير كود الـ 2FA هيترفض من MEGA. مكتبة
+    // MegaApiClient (المستخدمة هنا فعلًا) بتدعم LoginAsync(email,password,mfaKey) حيث mfaKey هو
+    // نفس الكود السداسي الرقمي اللي بيظهر في تطبيق المصادقة (نفس خوارزمية TOTP القياسية RFC 6238
+    // اللي بيستخدمها Google Authenticator/Authy وغيرهم). عشان العملية تفضل تلقائية بدون تدخل بشري
+    // عند كل رفعة نسخة احتياطية، بنخزن "سر TOTP" (مش كلمة مرور ولا مفتاح تشفير - ده المفتاح اللي
+    // MEGA بيوريه مرة واحدة كـ QR code/نص عند تفعيل الـ 2FA) في متغير بيئة منفصل تمامًا، وبنحسب
+    // منه الكود الحالي وقت كل تسجيل دخول. لو المتغير مش موجود (الوضع الافتراضي - لا تغيير)،
+    // السلوك زي ما هو بالظبط من غير أي كود 2FA.
+    private static string? GetMfaSecret()
+    {
+        var secret = Environment.GetEnvironmentVariable("CASHIERGOLD_MEGA_MFA_SECRET")
+            ?? Environment.GetEnvironmentVariable("CASHIERGOLD_MEGA_MFA_SECRET", EnvironmentVariableTarget.User);
+        return string.IsNullOrWhiteSpace(secret) ? null : secret.Trim().Replace(" ", "").ToUpperInvariant();
+    }
+
+    private static string? ComputeCurrentMfaCodeOrNull()
+    {
+        var secret = GetMfaSecret();
+        if (secret == null) return null;
+        try { return ComputeTotp(secret, DateTimeOffset.UtcNow); }
+        catch (Exception ex) { Log("MEGA MFA: failed to compute TOTP code from CASHIERGOLD_MEGA_MFA_SECRET: " + ex.Message); return null; }
+    }
+
+    /// <summary>
+    /// RFC 6238 TOTP (HMAC-SHA1, 30-second step, 6 digits) - the same algorithm used by
+    /// Google Authenticator/Authy and by MEGA's own 2FA. <paramref name="base32Secret"/> is the
+    /// shared secret MEGA displays once when 2FA is first enabled on the account.
+    /// </summary>
+    internal static string ComputeTotp(string base32Secret, DateTimeOffset at, int step = 30, int digits = 6)
+    {
+        var key = Base32Decode(base32Secret);
+        long counter = at.ToUnixTimeSeconds() / step;
+        var counterBytes = BitConverter.GetBytes(counter);
+        if (BitConverter.IsLittleEndian) Array.Reverse(counterBytes);
+        using var hmac = new HMACSHA1(key);
+        var hash = hmac.ComputeHash(counterBytes);
+        int offset = hash[^1] & 0x0F;
+        int binary = ((hash[offset] & 0x7F) << 24) | ((hash[offset + 1] & 0xFF) << 16) | ((hash[offset + 2] & 0xFF) << 8) | (hash[offset + 3] & 0xFF);
+        int otp = binary % (int)Math.Pow(10, digits);
+        return otp.ToString(new string('0', digits));
+    }
+
+    private static byte[] Base32Decode(string input)
+    {
+        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        input = input.TrimEnd('=');
+        var bits = new List<byte>(input.Length * 5 / 8 + 1);
+        int buffer = 0, bitsLeft = 0;
+        foreach (var c in input)
+        {
+            int idx = alphabet.IndexOf(char.ToUpperInvariant(c));
+            if (idx < 0) throw new FormatException("CASHIERGOLD_MEGA_MFA_SECRET is not a valid Base32 TOTP secret.");
+            buffer = (buffer << 5) | idx;
+            bitsLeft += 5;
+            if (bitsLeft >= 8)
+            {
+                bitsLeft -= 8;
+                bits.Add((byte)((buffer >> bitsLeft) & 0xFF));
+            }
+        }
+        return bits.ToArray();
     }
 
 
