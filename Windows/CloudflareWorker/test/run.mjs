@@ -1464,4 +1464,103 @@ ok(Array.isArray(caseVariantInvoicePush2.j.acceptedEventIds) && caseVariantInvoi
 const caseVariantStoredCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Sale' AND UPPER(TRIM(json_extract(payload,'$.Sale.InvoiceNo')))='SIXTH-CASEDUP-INV-1'").get().c;
 ok(caseVariantStoredCount === 1, "بند 8: نفس رقم الفاتورة بحالة أحرف/مسافات مختلفة اتخزّن مرة واحدة فقط فعليًا على الخادم");
 
+// بند B (حل معماري - مراجعة سابعة): مخزون مركزي على الخادم يمنع البيع بالسالب تحت التزامن.
+await call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "LEDGER-SKU-1", Name: "منتج اختبار المخزون المركزي", IsActive: true })]);
+// أول مشتريات بتؤسس رصيد حقيقي في المخزن (وحدة واحدة بس - نفس سيناريو التجربة الحية).
+const ledgerPurchase = await call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-PURCHASE-1", "BR1", "Purchase", "Create", {
+  Purchase: { InvoiceNo: "LEDGER-PURCHASE-INV-1", Total: 10 }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "LEDGER-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+})]);
+ok(Array.isArray(ledgerPurchase.j.acceptedEventIds) && ledgerPurchase.j.acceptedEventIds.includes("LEDGER-PURCHASE-1"), "بند B: مشتريات بوحدة واحدة تُقبل وتؤسس رصيدًا مركزيًا = 1");
+const ledgerQtyAfterPurchase = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='LEDGER-SKU-1'").get("MAIN").q;
+ok(ledgerQtyAfterPurchase === 1, "بند B: الرصيد المركزي بعد شراء وحدة واحدة = 1 فعليًا في stock_ledger");
+// جهازان مختلفان يبيعان 5 وحدات كل واحد في نفس اللحظة (Promise.all) بينما الرصيد الفعلي = 1 بس -
+// نفس سيناريو التجربة الحية اللي كان بيودّي الرصيد لـ-9 قبل الإصلاح.
+const [concurrentSaleA, concurrentSaleB] = await Promise.all([
+  call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-CONCURRENT-SALE-A", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "LEDGER-CONCURRENT-SALE-A", Total: 50, PaymentMethod: "Cash" }, WarehouseName: "MAIN",
+    Items: [{ Barcode: "LEDGER-SKU-1", Quantity: 5, UnitPrice: 10, Total: 50 }]
+  })]),
+  call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-CONCURRENT-SALE-B", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "LEDGER-CONCURRENT-SALE-B", Total: 50, PaymentMethod: "Cash" }, WarehouseName: "MAIN",
+    Items: [{ Barcode: "LEDGER-SKU-1", Quantity: 5, UnitPrice: 10, Total: 50 }]
+  })])
+]);
+const concurrentAccepted = [concurrentSaleA, concurrentSaleB].filter(r => Array.isArray(r.j.acceptedEventIds) && r.j.acceptedEventIds.length > 0);
+const concurrentRejected = [concurrentSaleA, concurrentSaleB].filter(r => Array.isArray(r.j.rejected) && r.j.rejected.length > 0);
+ok(concurrentAccepted.length === 0 && concurrentRejected.length === 2, "بند B: بيع 5 وحدات من جهازين في نفس اللحظة والرصيد الفعلي 1 بس - الاتنين يُرفضان (مش تحت الصفر)");
+const ledgerQtyAfterConcurrent = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='LEDGER-SKU-1'").get("MAIN").q;
+ok(ledgerQtyAfterConcurrent === 1, "بند B: الرصيد المركزي يفضل 1 (لم ينزل تحت الصفر ولا اتغيّر) بعد رفض العمليتين المتزامنتين");
+// بيع وحدة واحدة بس (ضمن الرصيد المتاح) ينجح عادي ويخصم الرصيد لـ0.
+const validSaleWithinLedger = await call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-VALID-SALE-1", "BR1", "Sale", "Create", {
+  Sale: { InvoiceNo: "LEDGER-VALID-SALE-1", Total: 10, PaymentMethod: "Cash" }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "LEDGER-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+})]);
+ok(Array.isArray(validSaleWithinLedger.j.acceptedEventIds) && validSaleWithinLedger.j.acceptedEventIds.includes("LEDGER-VALID-SALE-1"), "بند B: بيع وحدة واحدة ضمن الرصيد المتاح (1) يُقبل عادي");
+const ledgerQtyAfterValidSale = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='LEDGER-SKU-1'").get("MAIN").q;
+ok(ledgerQtyAfterValidSale === 0, "بند B: الرصيد المركزي = 0 فعليًا بعد البيع الصحيح");
+// مرتجع بعد كده يرجّع الرصيد لـ1 (الإضافة دايمًا مسموحة، مفيش فحص كفاية على الزيادة).
+const ledgerReturn = await call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-RETURN-1", "BR1", "Return", "Create", {
+  Sale: { InvoiceNo: "LEDGER-RETURN-INV-1" }, OriginalInvoiceNo: "LEDGER-VALID-SALE-1", WarehouseName: "MAIN",
+  Items: [{ Barcode: "LEDGER-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+})]);
+ok(Array.isArray(ledgerReturn.j.acceptedEventIds) && ledgerReturn.j.acceptedEventIds.includes("LEDGER-RETURN-1"), "بند B: حدث مرتجع يُقبل ويعيد الرصيد المركزي");
+const ledgerQtyAfterReturn = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='LEDGER-SKU-1'").get("MAIN").q;
+ok(ledgerQtyAfterReturn === 1, "بند B: الرصيد المركزي = 1 فعليًا بعد المرتجع");
+// مشتريات بدون WarehouseName (إصدار ويندوز أقدم من هذه الجولة) - تفضل تُقبل عادي بدون أي تتبُّع مركزي (تجاهل آمن).
+const purchaseNoWarehouse = await call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-PURCHASE-NOWH-1", "BR1", "Purchase", "Create", {
+  Purchase: { InvoiceNo: "LEDGER-PURCHASE-NOWH-INV-1", Total: 10 },
+  Items: [{ Barcode: "LEDGER-SKU-1", Quantity: 3, UnitPrice: 10, Total: 30 }]
+})]);
+ok(Array.isArray(purchaseNoWarehouse.j.acceptedEventIds) && purchaseNoWarehouse.j.acceptedEventIds.includes("LEDGER-PURCHASE-NOWH-1"), "بند B: مشتريات بدون WarehouseName (توافق مع إصدار أقدم) تُقبل عادي بلا رفض");
+// تحويل بين فرعين - خصم من فرع "من" بفحص كفاية، إضافة لفرع "إلى" بلا فحص.
+await call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-BR2-PRODUCT-1", "BR2", "Product", "Upsert", { Barcode: "LEDGER-SKU-1", Name: "منتج اختبار المخزون المركزي", IsActive: true })]);
+const transferInsufficient = await call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-TRANSFER-INSUFFICIENT-1", "BR1", "Transfer", "Create", {
+  FromBranchCode: "BR1", FromWarehouseName: "MAIN", ToBranchCode: "BR2", ToWarehouseName: "MAIN", Barcode: "LEDGER-SKU-1", Quantity: 100
+})]);
+ok(Array.isArray(transferInsufficient.j.rejected) && transferInsufficient.j.rejected.length > 0, "بند B: تحويل 100 وحدة والرصيد الفعلي (1) أقل بكتير - يُرفض");
+const transferOk = await call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-TRANSFER-OK-1", "BR1", "Transfer", "Create", {
+  FromBranchCode: "BR1", FromWarehouseName: "MAIN", ToBranchCode: "BR2", ToWarehouseName: "MAIN", Barcode: "LEDGER-SKU-1", Quantity: 1
+})]);
+ok(Array.isArray(transferOk.j.acceptedEventIds) && transferOk.j.acceptedEventIds.includes("LEDGER-TRANSFER-OK-1"), "بند B: تحويل وحدة واحدة ضمن الرصيد المتاح يُقبل");
+const ledgerBr1AfterTransfer = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='LEDGER-SKU-1'").get("MAIN").q;
+const ledgerBr2AfterTransfer = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR2' AND warehouse_name='MAIN' AND barcode='LEDGER-SKU-1'").get("MAIN").q;
+ok(ledgerBr1AfterTransfer === 0 && ledgerBr2AfterTransfer === 1, "بند B: بعد التحويل - BR1=0 وBR2=1 فعليًا في stock_ledger");
+
+// إعادة بناء الرصيد المركزي من تاريخ الأحداث (محاكاة مخزون موجود قبل نشر هذا الإصلاح): نضيف
+// منتج ونعمل عليه حركات (مشتريات 10 + بيع 3 + مرتجع 1) من غير WarehouseName علشان نتأكد إن
+// الرصيد الحي (اللي بيعتمد على وجود الحقل) ما بيتبنيش تلقائيًا، وإن إعادة البناء الإدارية قادرة
+// تحسب الرصيد الصحيح برضه لو كان الحقل موجود وقت الحركة.
+await call("POST", "/api/sync/push", "owner-secret", [env2("REBUILD-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "REBUILD-SKU-1", Name: "منتج اختبار إعادة البناء", IsActive: true })]);
+await call("POST", "/api/sync/push", "owner-secret", [env2("REBUILD-PURCHASE-1", "BR1", "Purchase", "Create", {
+  Purchase: { InvoiceNo: "REBUILD-PURCHASE-INV-1", Total: 100 }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "REBUILD-SKU-1", Quantity: 10, UnitPrice: 10, Total: 100 }]
+})]);
+await call("POST", "/api/sync/push", "owner-secret", [env2("REBUILD-SALE-1", "BR1", "Sale", "Create", {
+  Sale: { InvoiceNo: "REBUILD-SALE-INV-1", Total: 30, PaymentMethod: "Cash" }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "REBUILD-SKU-1", Quantity: 3, UnitPrice: 10, Total: 30 }]
+})]);
+await call("POST", "/api/sync/push", "owner-secret", [env2("REBUILD-RETURN-1", "BR1", "Return", "Create", {
+  Sale: { InvoiceNo: "REBUILD-RETURN-INV-1" }, OriginalInvoiceNo: "REBUILD-SALE-INV-1", WarehouseName: "MAIN",
+  Items: [{ Barcode: "REBUILD-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+})]);
+// الرصيد الحي المفروض يبقى فعلًا 10-3+1=8 (كل الحركات دي مرّت على stock_ledger وقت وصولها).
+const ledgerLiveBeforeRebuild = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='REBUILD-SKU-1'").get("MAIN")?.q;
+ok(ledgerLiveBeforeRebuild === 8, "إعادة البناء: الرصيد الحي (من الحركات اللحظية) = 8 فعليًا قبل أي إعادة بناء");
+// نفسد الرصيد الحي يدويًا (نحاكي اختلاف/تلف ممكن يحصل) ونتأكد إن إعادة البناء بترجّعه صح من
+// تاريخ الأحداث الفعلي، مش من قيمته الحالية.
+env.DB._db.prepare("UPDATE stock_ledger SET quantity=999 WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='REBUILD-SKU-1'").run("MAIN");
+// إعادة البناء تشمل الشركة كلها دايمًا (بلا تحديد فرع) - حدث Transfer واحد بيخص فرعين، فأي تحديد
+// جزئي بفرع واحد كان ممكن يفوّت التحويلات الواردة له (مخزَّنة تحت كود الفرع المُرسِل) أو يحاول
+// يحدّث رصيد فرع تاني من غير ما يكون شايف تاريخه كامل.
+const rebuildResult = await call("POST", "/api/admin/stock-ledger/rebuild", "owner-secret", {});
+ok(rebuildResult.s === 200 && rebuildResult.j.rebuilt > 0, "إعادة البناء: الطلب الإداري نجح وأرجع عدد الأصناف المعاد حسابها");
+const ledgerAfterRebuild = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='REBUILD-SKU-1'").get("MAIN").q;
+ok(ledgerAfterRebuild === 8, "إعادة البناء: بعد الطلب الإداري، الرصيد رجع لـ8 الصحيح (محسوب من تاريخ الأحداث الفعلي، مش من القيمة المتلاعب بها)");
+// فرع تاني (BR2) اتعاد حسابه كمان ضمن إعادة بناء الشركة كلها - ولازم يطلع بنفس الرقم الصحيح (1)
+// اللي كان متسجل من الحركات اللحظية، كدليل على إن إعادة الحساب من تاريخ الأحداث متطابقة مع
+// التتبُّع اللحظي، مش مجرد "متسيب زي ما هو".
+const ledgerBr2AfterRebuild = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR2' AND warehouse_name='MAIN' AND barcode='LEDGER-SKU-1'").get("MAIN").q;
+ok(ledgerBr2AfterRebuild === 1, "إعادة البناء: فرع تاني (BR2) اتعاد حسابه صح كمان ضمن إعادة بناء الشركة بالكامل (1، مطابق للرصيد اللحظي)");
+
 console.log(`\n${pass} checks passed`);

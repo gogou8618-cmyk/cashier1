@@ -45,7 +45,11 @@ public partial class PurchasesPage:Page{
     var lineTotal=decimal.Round(row.Quantity*row.UnitPrice,2,MidpointRounding.AwayFromZero);
     return new{Barcode=product.Barcode,Name=product.Name,Quantity=row.Quantity,UnitPrice=row.UnitPrice,Total=lineTotal};
    }).ToList();
-   db.SyncQueue.Add(new SyncQueue{EntityType="Purchase",EntityId=purchase.Id,Operation="Create",Payload=JsonSerializer.Serialize(new{Purchase=purchase,BranchCode=branchCode,Items=purchaseItems})});
+   // WarehouseName أُضيفت هنا (حل معماري لبند B - مراجعة سابعة): حدث Purchase كان بيوصل للسيرفر
+   // من غير اسم المخزن إطلاقًا (بس WarehouseId محلي رقمي بلا معنى عبر الأجهزة)، فالرصيد المركزي
+   // الجديد (stock_ledger في الـWorker) ما كانش يقدر يتتبّع المشتريات. إضافة حقل نصي بس - مفيش
+   // تغيير في الواجهة أو الشكل أو أي سلوك محلي.
+   db.SyncQueue.Add(new SyncQueue{EntityType="Purchase",EntityId=purchase.Id,Operation="Create",Payload=JsonSerializer.Serialize(new{Purchase=purchase,BranchCode=branchCode,WarehouseName=warehouse.Name,Items=purchaseItems})});
    db.SaveChanges();
    transaction.Commit();
 

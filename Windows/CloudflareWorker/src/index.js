@@ -28,6 +28,25 @@ function safeEq(a, b) { if (a.length !== b.length) return false; let r = 0; for 
 
 async function ensureWorkerSchema(env) {
   if (!env?.DB || initializedDbs.has(env.DB)) return;
+  // مخزون مركزي على الخادم (بند B - مراجعة سابعة الحيّة، "مفيش رصيد مخزون مركزي حي يُقفل عليه
+  // لحظة البيع"): قبل كده، المخزون كان بالكامل محسوبًا من كل جهاز لوحده من تراكم الأحداث - فجهازين
+  // باعوا آخر وحدة في نفس اللحظة (تجربة حية أثبتت: وحدة واحدة متاحة + جهازين باعوا 5 كل واحد =
+  // السيرفر قبل الاتنين والمخزون نزل -9). هنا جدول رصيد حقيقي (company_code, branch_code,
+  // warehouse_name, barcode) بيتحدّث بعملية UPDATE ذرّية واحدة تتحقق من كفاية الرصيد وتخصم في نفس
+  // الوقت (WHERE quantity+delta>=0) - فلا يمكن لعمليتين متزامنتين تخصمان من نفس الرصيد تتجاوزان
+  // الكمية المتاحة أبدًا، حتى لو وصلتا للخادم في نفس اللحظة بالظبط. الجدول بيتأسس تدريجيًا:
+  // أول حركة موجبة (مشتريات/مرتجع) لصنف/مخزن معيّن بتنشئ صفه، وأي خصم (بيع/تحويل خارج) قبل
+  // ما يتأسس صف له بيتجاهل الفحص (يسمح بالعملية زي قبل، من غير رفض خاطئ لصنف لسه مش متتبَّع) -
+  // ده قرار متعمّد عشان نشر هذا التغيير لأول مرة ما يرفضش كل عملية بيع بالخطأ قبل ما تتعمل إعادة
+  // بناء الرصيد التاريخي (أداة إدارية منفصلة، غير مربوطة تلقائيًا هنا). ملاحظة صريحة: مسارات
+  // PurchaseEdit والـStockDelta القديم (Legacy) غير مربوطة بهذا الرصيد بعد في هذه الجولة - فقط
+  // Sale وReturn وPurchase وTransfer.
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS stock_ledger (" +
+    "company_code TEXT NOT NULL, branch_code TEXT NOT NULL, warehouse_name TEXT NOT NULL, barcode TEXT NOT NULL, " +
+    "quantity REAL NOT NULL, updated_at TEXT, " +
+    "PRIMARY KEY(company_code,branch_code,warehouse_name,barcode))"
+  ).run();
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS mobile_return_balances (" +
     "company_code TEXT NOT NULL, branch_code TEXT NOT NULL, invoice_no TEXT NOT NULL, barcode TEXT NOT NULL, " +
@@ -478,6 +497,57 @@ async function isCompanyBranchValid(env, auth, rawBranch) {
   return !!row;
 }
 
+function ledgerKeyPart(s) { return String(s ?? "").trim().toUpperCase(); }
+
+// يطبّق مجموعة حركات مخزون (بيع/مرتجع/مشتريات/تحويل) تخص حدثًا واحدًا على stock_ledger بشكل ذرّي.
+// كل حركة = {branchCode, warehouseName, barcode, delta} (دلتا سالبة = خصم، موجبة = إضافة).
+// بيرجع {ok:true} لو كل الحركات اتطبقت، أو {ok:false, insufficientBarcode} لو حركة خصم لقت رصيد
+// غير كافٍ - وفي الحالة دي بيرجّع (يعوّض) كل حركات نفس الحدث اللي كانت اتطبقت قبلها، عشان الحدث
+// كله يُرفض ككتلة واحدة (مفيش نصف فاتورة تتطبق على المخزون ونصها لأ).
+async function applyLedgerMovements(env, companyCode, movements) {
+  const applied = [];
+  for (const m of movements) {
+    const branchCode = ledgerKeyPart(m.branchCode), wh = ledgerKeyPart(m.warehouseName), barcode = ledgerKeyPart(m.barcode);
+    const delta = Number(m.delta);
+    if (!branchCode || !wh || !barcode || !Number.isFinite(delta) || delta === 0) continue;
+    const existing = await env.DB.prepare(
+      "SELECT quantity FROM stock_ledger WHERE company_code=? AND branch_code=? AND warehouse_name=? AND barcode=?"
+    ).bind(companyCode, branchCode, wh, barcode).first();
+    if (!existing) {
+      if (delta > 0) {
+        await env.DB.prepare(
+          "INSERT INTO stock_ledger(company_code,branch_code,warehouse_name,barcode,quantity,updated_at) VALUES(?,?,?,?,?,?) " +
+          "ON CONFLICT(company_code,branch_code,warehouse_name,barcode) DO UPDATE SET quantity=quantity+excluded.quantity,updated_at=excluded.updated_at"
+        ).bind(companyCode, branchCode, wh, barcode, delta, now()).run();
+        applied.push({ branchCode, warehouseName: wh, barcode, delta });
+      }
+      // دلتا سالبة ومفيش صف بعد لهذا الصنف/المخزن - لسه مش متتبَّع مركزيًا، فنسمح بالعملية زي
+      // قبل (لا رفض) بدل ما نخمّن أو نرفض بالخطأ قبل ما يتأسس رصيد حقيقي له.
+      continue;
+    }
+    if (delta < 0) {
+      const upd = await env.DB.prepare(
+        "UPDATE stock_ledger SET quantity=quantity+?,updated_at=? WHERE company_code=? AND branch_code=? AND warehouse_name=? AND barcode=? AND quantity+?>=0"
+      ).bind(delta, now(), companyCode, branchCode, wh, barcode, delta).run();
+      if ((upd.meta?.changes ?? 0) === 0) {
+        for (const a of applied.slice().reverse()) {
+          await env.DB.prepare(
+            "UPDATE stock_ledger SET quantity=quantity-?,updated_at=? WHERE company_code=? AND branch_code=? AND warehouse_name=? AND barcode=?"
+          ).bind(a.delta, now(), companyCode, a.branchCode, a.warehouseName, a.barcode).run();
+        }
+        return { ok: false, insufficientBarcode: m.barcode };
+      }
+      applied.push({ branchCode, warehouseName: wh, barcode, delta });
+    } else {
+      await env.DB.prepare(
+        "UPDATE stock_ledger SET quantity=quantity+?,updated_at=? WHERE company_code=? AND branch_code=? AND warehouse_name=? AND barcode=?"
+      ).bind(delta, now(), companyCode, branchCode, wh, barcode).run();
+      applied.push({ branchCode, warehouseName: wh, barcode, delta });
+    }
+  }
+  return { ok: true };
+}
+
 async function handlePush(req, env, auth) {
   let list;
   try { list = await req.json(); } catch { return { status: 400, body: { error: "JSON غير صالح" } }; }
@@ -631,6 +701,52 @@ async function handlePush(req, env, auth) {
           if (Number.isFinite(startedMs) && (startedMs - Date.now()) > SHIFT_FUTURE_TOLERANCE_MS) {
             rejected.push({ eventId, reason: "لا يمكن بدء شفت بتاريخ مستقبلي - تحقق من ساعة الجهاز وتوقيته" });
             await log(env, upperBranch, "push", type, 1, "blocked", `رفض بدء شفت بتاريخ مستقبلي (${startedAtRaw})`, auth.companyCode);
+            continue;
+          }
+        }
+      }
+    }
+
+    // مخزون مركزي على الخادم (بند B - مراجعة سابعة): خصم/إضافة ذرّية على stock_ledger لأحداث
+    // البيع/المرتجع/المشتريات/التحويل قبل قبول الحدث - لو صنف في فاتورة بيع أو جانب "من" في
+    // تحويل مفيهوش رصيد كافٍ (لصنف ومخزن متتبَّعين فعلًا)، يُرفض الحدث بالكامل هنا ومايتسجلش في
+    // events أصلًا، فمينفعش المخزون ينزل تحت الصفر بسبب عمليتين متزامنتين على نفس الصنف.
+    if (op === "Create" && (type === "Sale" || type === "Return" || type === "Purchase" || type === "Transfer")) {
+      let ledgerPayload = null;
+      try { ledgerPayload = JSON.parse(payload); } catch { ledgerPayload = null; }
+      if (ledgerPayload && typeof ledgerPayload === "object") {
+        let movements = [];
+        if (type === "Transfer") {
+          const fromBranch = ledgerPayload.FromBranchCode ?? ledgerPayload.fromBranchCode ?? upperBranch;
+          const toBranch = ledgerPayload.ToBranchCode ?? ledgerPayload.toBranchCode ?? upperBranch;
+          const fromWh = ledgerPayload.FromWarehouseName ?? ledgerPayload.fromWarehouseName;
+          const toWh = ledgerPayload.ToWarehouseName ?? ledgerPayload.toWarehouseName;
+          const barcode = ledgerPayload.Barcode ?? ledgerPayload.barcode;
+          const qty = Number(ledgerPayload.Quantity ?? ledgerPayload.quantity);
+          if (barcode && Number.isFinite(qty) && qty > 0) {
+            movements = [
+              { branchCode: fromBranch, warehouseName: fromWh, barcode, delta: -qty },
+              { branchCode: toBranch, warehouseName: toWh, barcode, delta: qty }
+            ];
+          }
+        } else {
+          const items = Array.isArray(ledgerPayload.Items) ? ledgerPayload.Items : (Array.isArray(ledgerPayload.items) ? ledgerPayload.items : []);
+          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName;
+          // ملاحظة صريحة: حدث "Purchase" من إصدارات ويندوز أقدم من هذه الجولة ما كانش بيبعت
+          // WarehouseName إطلاقًا - لو ناقص، كل حركاته هتتجاهل هنا (لا رفض، لا تتبُّع) لحد ما
+          // الجهاز يُحدَّث لإصدار بيبعته.
+          const sign = type === "Sale" ? -1 : 1; // بيع = خصم، مرتجع/مشتريات = إضافة
+          movements = items.map(it => ({
+            branchCode: upperBranch, warehouseName,
+            barcode: it.Barcode ?? it.barcode,
+            delta: sign * Number(it.Quantity ?? it.quantity)
+          }));
+        }
+        if (movements.length > 0) {
+          const ledgerResult = await applyLedgerMovements(env, auth.companyCode, movements);
+          if (!ledgerResult.ok) {
+            rejected.push({ eventId, reason: `الرصيد المتاح غير كافٍ للصنف (${ledgerResult.insufficientBarcode}) - راجع المخزون قبل إعادة المحاولة` });
+            await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} لعدم كفاية رصيد المخزون المركزي لصنف ${ledgerResult.insufficientBarcode}`, auth.companyCode);
             continue;
           }
         }
@@ -2128,6 +2244,53 @@ async function handleAdmin(req, url, env, auth) {
     await env.DB.prepare("INSERT INTO companies(code,name,active,created_at) VALUES(?,?,1,?)").bind(code, name, now()).run();
     await log(env, null, "admin", "Company", 1, "ok", "إنشاء شركة " + code, auth.companyCode);
     return { status: 200, body: { code, name, active: true } };
+  }
+
+  // إعادة بناء الرصيد المركزي (بند B - مراجعة سابعة): جدول stock_ledger بيتأسس تدريجيًا من أول
+  // حركة موجبة لكل صنف/مخزن من لحظة نشر هذا الإصلاح فصاعدًا - المخزون التاريخي الموجود بالفعل قبل
+  // النشر (نتيجة سنين من المبيعات/المشتريات/التحويلات) ما بيتعكسش فيه تلقائيًا. هذا المسار بيعيد
+  // حساب الرصيد الحقيقي بالكامل من تاريخ الأحداث المحفوظة فعليًا (events) لكل صنف/مخزن/فرع في
+  // الشركة، ويستبدل كل صفوف stock_ledger بيه - إجراء إداري صريح، مش تلقائي، ومايمسش جدول events
+  // نفسه إطلاقًا (بيقرأ منه بس). مُتعمَّد: مفيش تحديد بفرع واحد (scopeBranch) هنا - حدث "Transfer"
+  // واحد بينه (مش اتنين) بيخص فرعين مختلفين، فأي تحديد جزئي بفرع واحد يقرأ فقط أحداث مخزّنة تحت
+  // كود فرع واحد، فيفوّت التحويلات الواردة لفرع من فرع تاني (مخزَّنة تحت كود الفرع المُرسِل) -
+  // إعادة بناء الشركة بالكامل في كل مرة هي الطريقة الوحيدة المضمونة الصحة والاكتمال هنا.
+  if (path === "/api/admin/stock-ledger/rebuild" && m === "POST") {
+    const rows = (await env.DB.prepare(
+      "SELECT branch_code,entity_type,payload FROM events WHERE company=? AND held=0 AND operation='Create' AND entity_type IN ('Sale','Return','Purchase','Transfer') AND json_valid(payload)"
+    ).bind(auth.companyCode).all()).results || [];
+    const totals = new Map(); // key: branch|warehouse|barcode -> qty
+    const bump = (branchCode, warehouseName, barcode, delta) => {
+      const bc = ledgerKeyPart(branchCode), wh = ledgerKeyPart(warehouseName), bar = ledgerKeyPart(barcode);
+      if (!bc || !wh || !bar || !Number.isFinite(delta) || delta === 0) return;
+      const key = bc + "|" + wh + "|" + bar;
+      totals.set(key, (totals.get(key) || 0) + delta);
+    };
+    for (const row of rows) {
+      let p = null; try { p = JSON.parse(row.payload); } catch { continue; }
+      if (!p || typeof p !== "object") continue;
+      if (row.entity_type === "Transfer") {
+        const fromBranch = p.FromBranchCode ?? p.fromBranchCode, toBranch = p.ToBranchCode ?? p.toBranchCode;
+        const fromWh = p.FromWarehouseName ?? p.fromWarehouseName, toWh = p.ToWarehouseName ?? p.toWarehouseName;
+        const barcode = p.Barcode ?? p.barcode, qty = Number(p.Quantity ?? p.quantity);
+        if (barcode && Number.isFinite(qty) && qty > 0) { bump(fromBranch, fromWh, barcode, -qty); bump(toBranch, toWh, barcode, qty); }
+      } else {
+        const items = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
+        const warehouseName = p.WarehouseName ?? p.warehouseName;
+        const sign = row.entity_type === "Sale" ? -1 : 1;
+        for (const it of items) bump(row.branch_code, warehouseName, it.Barcode ?? it.barcode, sign * Number(it.Quantity ?? it.quantity));
+      }
+    }
+    const stmts = [env.DB.prepare("DELETE FROM stock_ledger WHERE company_code=?").bind(auth.companyCode)];
+    for (const [key, qty] of totals) {
+      const [bc, wh, bar] = key.split("|");
+      stmts.push(env.DB.prepare(
+        "INSERT INTO stock_ledger(company_code,branch_code,warehouse_name,barcode,quantity,updated_at) VALUES(?,?,?,?,?,?)"
+      ).bind(auth.companyCode, bc, wh, bar, qty, now()));
+    }
+    await env.DB.batch(stmts);
+    await log(env, null, "admin", "StockLedger", totals.size, "ok", `إعادة بناء الرصيد المركزي لكل فروع الشركة (${totals.size} صنف/مخزن)`, auth.companyCode);
+    return { status: 200, body: { rebuilt: totals.size } };
   }
 
   if (path === "/api/admin/status" && m === "GET") {
