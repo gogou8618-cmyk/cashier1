@@ -1563,4 +1563,78 @@ ok(ledgerAfterRebuild === 8, "إعادة البناء: بعد الطلب الإ�
 const ledgerBr2AfterRebuild = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR2' AND warehouse_name='MAIN' AND barcode='LEDGER-SKU-1'").get("MAIN").q;
 ok(ledgerBr2AfterRebuild === 1, "إعادة البناء: فرع تاني (BR2) اتعاد حسابه صح كمان ضمن إعادة بناء الشركة بالكامل (1، مطابق للرصيد اللحظي)");
 
+// بند TOCTOU إضافي (مراجعة سابعة، إصلاح ذرّية فحص تكرار الفاتورة): جهازان مختلفان (eventId مختلف
+// تمامًا لكل واحد) يبيعان نفس رقم الفاتورة بالظبط في نفس اللحظة (Promise.all) - قبل الإصلاح، فحص
+// SELECT لتكرار الفاتورة كان ممكن يعدّي بنجاح للاتنين معًا قبل ما أي حد منهم يسجّل، فيتسجّلوا
+// فعليًا كفاتورتين منفصلتين وتُخصم الكمية مرتين من المخزون المركزي. الرصيد الأول (10 وحدات) كافٍ
+// لبيع وحدة واحدة مرتين (لو حصل التكرار الخاطئ)، فده بيعزل اختبار تكرار الفاتورة عن اختبار كفاية
+// المخزون (اللي اتغطى فوق في بند B) - أي رفض هنا لازم يكون بسبب الفاتورة المكررة بس.
+await call("POST", "/api/sync/push", "owner-secret", [env2("TOCTOU-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "TOCTOU-SKU-1", Name: "منتج اختبار سباق الفاتورة", IsActive: true })]);
+await call("POST", "/api/sync/push", "owner-secret", [env2("TOCTOU-PURCHASE-1", "BR1", "Purchase", "Create", {
+  Purchase: { InvoiceNo: "TOCTOU-PURCHASE-INV-1", Total: 100 }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "TOCTOU-SKU-1", Quantity: 10, UnitPrice: 10, Total: 100 }]
+})]);
+const ledgerQtyBeforeToctou = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='TOCTOU-SKU-1'").get("MAIN").q;
+ok(ledgerQtyBeforeToctou === 10, "بند TOCTOU: رصيد مبدئي = 10 قبل اختبار سباق تكرار الفاتورة");
+const [toctouSaleA, toctouSaleB] = await Promise.all([
+  call("POST", "/api/sync/push", "owner-secret", [env2("TOCTOU-SALE-EVENTID-A", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "TOCTOU-SHARED-INV-1", Total: 10, PaymentMethod: "Cash" }, WarehouseName: "MAIN",
+    Items: [{ Barcode: "TOCTOU-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+  })]),
+  call("POST", "/api/sync/push", "owner-secret", [env2("TOCTOU-SALE-EVENTID-B", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "TOCTOU-SHARED-INV-1", Total: 10, PaymentMethod: "Cash" }, WarehouseName: "MAIN",
+    Items: [{ Barcode: "TOCTOU-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+  })])
+]);
+ok(toctouSaleA.s === 200 && toctouSaleB.s === 200, "بند TOCTOU: الطلبان المتزامنان بنفس رقم الفاتورة يرجّعان 200 كلاهما (مش خطأ 500)");
+const toctouStoredCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE company='MAIN' AND entity_type='Sale' AND operation='Create' AND invoice_dedup_key='TOCTOU-SHARED-INV-1'").get().c;
+ok(toctouStoredCount === 1, "بند TOCTOU: رغم eventId مختلف تمامًا للطلبين، فاتورة البيع المشتركة اتسجّلت مرة واحدة بس فعليًا (مش مرتين) بفضل فهرس invoice_dedup_key الذرّي");
+const ledgerQtyAfterToctou = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='TOCTOU-SKU-1'").get("MAIN").q;
+ok(ledgerQtyAfterToctou === 9, "بند TOCTOU: الرصيد المركزي بعد السباق = 9 (خُصمت وحدة واحدة بس، مش اتنين) - إثبات إن حركة المخزون للحدث الخاسر اتراجعت تلقائيًا");
+// الحدث الخاسر (اللي معندوش فاتورة مسجّلة فعليًا) لازم يكون لسه موجود في acceptedEventIds بتاع
+// استجابته (مش rejected) - نفس منطق "idempotent" المستخدم فعلًا لتكرار الفاتورة العادي (بند 8).
+ok(Array.isArray(toctouSaleA.j.acceptedEventIds) && toctouSaleA.j.acceptedEventIds.includes("TOCTOU-SALE-EVENTID-A"), "بند TOCTOU: استجابة الطلب A اعتبرت eventId بتاعها مقبولًا (accepted)");
+ok(Array.isArray(toctouSaleB.j.acceptedEventIds) && toctouSaleB.j.acceptedEventIds.includes("TOCTOU-SALE-EVENTID-B"), "بند TOCTOU: استجابة الطلب B اعتبرت eventId بتاعها مقبولًا هي كمان (idempotent) رغم خسارته للسباق فعليًا");
+
+// بند ربط PurchaseEdit/StockDelta بالرصيد المركزي (كانا مؤجَّلين صراحةً في تعليق commit السابق):
+// نفس الصنف (PE-SKU-1) يتعرّض لمشتريات، تعديل فاتورة مشتريات (Adjustments)، وStockDelta قديم،
+// ونتأكد إن كل واحد فيهم يؤثر على stock_ledger بنفس القيمة والإشارة اللي بيطبّقها جهاز الويندوز
+// محليًا، وإن غياب WarehouseName (توافق مع إصدار أقدم) يُقبل بأمان بلا أي أثر على الرصيد.
+await call("POST", "/api/sync/push", "owner-secret", [env2("PE-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "PE-SKU-1", Name: "منتج اختبار PurchaseEdit/StockDelta", IsActive: true })]);
+await call("POST", "/api/sync/push", "owner-secret", [env2("PE-PURCHASE-1", "BR1", "Purchase", "Create", {
+  Purchase: { InvoiceNo: "PE-PURCHASE-INV-1", Total: 100 }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "PE-SKU-1", Quantity: 10, UnitPrice: 10, Total: 100 }]
+})]);
+const ledgerAfterPePurchase = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
+ok(ledgerAfterPePurchase === 10, "PurchaseEdit/StockDelta: رصيد مبدئي = 10 بعد المشتريات");
+await call("POST", "/api/sync/push", "owner-secret", [env2("PE-EDIT-WITH-WH", "BR1", "PurchaseEdit", "Create", {
+  Purchase: { InvoiceNo: "PE-PURCHASE-INV-1" }, WarehouseName: "MAIN",
+  Adjustments: [{ Barcode: "PE-SKU-1", Delta: 3 }]
+})]);
+const ledgerAfterPeEdit = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
+ok(ledgerAfterPeEdit === 13, "PurchaseEdit (مع WarehouseName): زيادة فرق الكمية (+3) تنعكس فعليًا على الرصيد المركزي (10→13)");
+await call("POST", "/api/sync/push", "owner-secret", [env2("PE-EDIT-NO-WH", "BR1", "PurchaseEdit", "Create", {
+  Purchase: { InvoiceNo: "PE-PURCHASE-INV-1" },
+  Adjustments: [{ Barcode: "PE-SKU-1", Delta: 5 }]
+})]);
+const ledgerAfterPeEditNoWh = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
+ok(ledgerAfterPeEditNoWh === 13, "PurchaseEdit (بدون WarehouseName - توافق مع إصدار أقدم): يُقبل بلا رفض ولا أي أثر على الرصيد (يفضل 13)");
+await call("POST", "/api/sync/push", "owner-secret", [env2("PE-STOCKDELTA-WITH-WH", "BR1", "StockDelta", "Create", {
+  Barcode: "PE-SKU-1", Quantity: -2, WarehouseName: "MAIN"
+})]);
+const ledgerAfterStockDelta = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
+ok(ledgerAfterStockDelta === 11, "StockDelta (مع WarehouseName): فرق سالب (-2) ينعكس فعليًا على الرصيد المركزي (13→11)");
+await call("POST", "/api/sync/push", "owner-secret", [env2("PE-STOCKDELTA-NO-WH", "BR1", "StockDelta", "Create", {
+  Barcode: "PE-SKU-1", Quantity: -100
+})]);
+const ledgerAfterStockDeltaNoWh = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
+ok(ledgerAfterStockDeltaNoWh === 11, "StockDelta (بدون WarehouseName - توافق مع إصدار أقدم): يُقبل بلا رفض ولا أي أثر على الرصيد (يفضل 11)");
+// نتلاعب بالرصيد الحي يدويًا عشان نتأكد إن إعادة البناء بتحسبه من تاريخ الأحداث (Sale/Return/
+// Purchase/Transfer/PurchaseEdit/StockDelta) مش من القيمة الحالية، شاملة الحدثين الجديدين.
+env.DB._db.prepare("UPDATE stock_ledger SET quantity=999 WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").run("MAIN");
+const rebuildPe = await call("POST", "/api/admin/stock-ledger/rebuild", "owner-secret", {});
+ok(rebuildPe.s === 200, "PurchaseEdit/StockDelta: طلب إعادة البناء نجح بعد تلاعب يدوي بالرصيد");
+const ledgerAfterRebuildPe = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
+ok(ledgerAfterRebuildPe === 11, "PurchaseEdit/StockDelta: إعادة البناء رجّعت الرصيد لـ11 الصحيح (10 مشتريات +3 تعديل فاتورة -2 StockDelta)، شاملة تأثير النوعين الجديدين في أداة إعادة البناء");
+
 console.log(`\n${pass} checks passed`);

@@ -668,7 +668,18 @@ public sealed class SyncService
             var settingsNow = AppSettingsStore.Load();
             var bid = Session.CurrentUser?.BranchId ?? db.Branches.FirstOrDefault(b => b.Code.ToUpper() == settingsNow.BranchCode.ToUpper())?.Id;
             if (bid == null) return false;
-            var target = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).OrderBy(w => w.Id).FirstOrDefault();
+            // نفس إصلاح Transfer/StockDelta (مراجعة رابعة/سادسة): كانت ترجع "أول مخزن نشط" (ترتيب
+            // بالـId) لو مفيش اسم مخزن بالحمولة، وده ممكن يوجّه تصحيح المخزون لمخزن غلط. دلوقتي
+            // PurchasesHistory.cs بقى يبعت WarehouseName فعليًا (نفس إضافة فاتورة المشتريات الجديدة)،
+            // فنطابق بالاسم بالظبط ونرجّع false (إعادة محاولة لاحقًا) لو الاسم مش موجود بعد أو غير
+            // متطابق، بدل تخمين مخزن عشوائي. حمولة قديمة من إصدار ويندوز أقدم (بدون WarehouseName)
+            // تفضل تستخدم "أول مخزن نشط" كتوافق رجعي صريح، بنفس مبدأ "تجاهل بأمان" المستخدم في
+            // مكان الليدجر على السيرفر لمشتريات قديمة بلا اسم مخزن.
+            var wantedWarehouseName = p["WarehouseName"]?.ToString() ?? "";
+            var warehousesForBranch = db.Warehouses.Where(w => w.BranchId == bid.Value && w.IsActive).ToList();
+            var target = string.IsNullOrWhiteSpace(wantedWarehouseName)
+                ? warehousesForBranch.OrderBy(w => w.Id).FirstOrDefault()
+                : warehousesForBranch.FirstOrDefault(w => w.Name == wantedWarehouseName);
             if (target == null) return false;
             var invoiceNo = p["Purchase"]?["InvoiceNo"]?.ToString() ?? evt.EventId;
             // نفس مبدأ معالج Purchase: نطابق الفاتورة المحلية بـ(InvoiceNo, BranchId) لأن الـId

@@ -168,6 +168,11 @@ public partial class PurchasesPage
                 Name = line.Name,
                 Delta = line.Quantity - line.Original
             }).ToList();
+            // نفس إضافة PurchasesPage.xaml.cs (فاتورة مشتريات جديدة): كان اسم المخزن غائبًا تمامًا
+            // عن حمولة PurchaseEdit (فقط WarehouseId محلي لا معنى له عبر الأجهزة/الفروع)، فالسيرفر
+            // ما كانش يقدر يربط تعديل الفاتورة برصيد المخزون المركزي (stock_ledger) لأي مخزن. إضافة
+            // صرفة لحقل JSON، بلا أي تغيير في الواجهة أو السلوك المحلي.
+            var warehouseName = db.Warehouses.AsNoTracking().FirstOrDefault(w => w.Id == purchase.WarehouseId)?.Name ?? "";
 
             db.SyncQueue.Add(new SyncQueue
             {
@@ -178,6 +183,7 @@ public partial class PurchasesPage
                 {
                     Purchase = p,
                     BranchCode = branchCode,
+                    WarehouseName = warehouseName,
                     Items = updatedItems,
                     Adjustments = adjustments,
                     EditedAt = DateTime.Now,

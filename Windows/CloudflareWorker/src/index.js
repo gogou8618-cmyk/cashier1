@@ -38,9 +38,11 @@ async function ensureWorkerSchema(env) {
   // أول حركة موجبة (مشتريات/مرتجع) لصنف/مخزن معيّن بتنشئ صفه، وأي خصم (بيع/تحويل خارج) قبل
   // ما يتأسس صف له بيتجاهل الفحص (يسمح بالعملية زي قبل، من غير رفض خاطئ لصنف لسه مش متتبَّع) -
   // ده قرار متعمّد عشان نشر هذا التغيير لأول مرة ما يرفضش كل عملية بيع بالخطأ قبل ما تتعمل إعادة
-  // بناء الرصيد التاريخي (أداة إدارية منفصلة، غير مربوطة تلقائيًا هنا). ملاحظة صريحة: مسارات
-  // PurchaseEdit والـStockDelta القديم (Legacy) غير مربوطة بهذا الرصيد بعد في هذه الجولة - فقط
-  // Sale وReturn وPurchase وTransfer.
+  // بناء الرصيد التاريخي (أداة إدارية منفصلة، غير مربوطة تلقائيًا هنا). تحديث لاحق: Sale/Return/
+  // Purchase/Transfer كانت أول جولة ربط، وبعدها (نفس الجولة اللي فيها إصلاح سباق الفاتورة
+  // TOCTOU) تم ربط PurchaseEdit وStockDelta القديم (Legacy) كمان - وتحديث أداة إعادة البناء
+  // الإدارية لتحسب الأنواع الستة كلها بنفس المنطق، عشان نتيجة إعادة البناء تطابق دايمًا ما كان
+  // سيُحسب لحظيًا.
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS stock_ledger (" +
     "company_code TEXT NOT NULL, branch_code TEXT NOT NULL, warehouse_name TEXT NOT NULL, barcode TEXT NOT NULL, " +
@@ -96,6 +98,21 @@ async function ensureWorkerSchema(env) {
   } catch (err) {
     if (!/duplicate column/i.test(String(err?.message || err))) throw err;
   }
+  try {
+    // مراجعة سابعة الحيّة (بند إضافي): فحص تكرار رقم الفاتورة فوق (حول السطر 623) كان من نوع
+    // "اقرأ ثم اكتب" (SELECT فحص وجود مكرر، ثم INSERT لاحقًا) - فطلبان متزامنان بنفس رقم الفاتورة
+    // لكن بـeventId مختلف (نفس السيناريو اللي أثبت سباق المخزون) كان ممكن الاتنين يعدّوا الفحص
+    // بنجاح قبل ما أي حد منهم يسجّل، فيتسجّلوا الاتنين فعلًا كفاتورتين منفصلتين. هنا عمود
+    // invoice_dedup_key (قيمة رقم الفاتورة بعد UPPER+TRIM، أو NULL لغير Sale/Return/Purchase أو
+    // لفاتورة فاضية) + فهرس UNIQUE جزئي عليه (مع company/branch_code/entity_type) بيخلي قاعدة
+    // البيانات نفسها ترفض ذريًا ثاني إدراج لنفس الفاتورة، حتى لو الاتنين عدّوا فحص SELECT بنجاح.
+    await env.DB.prepare("ALTER TABLE events ADD COLUMN invoice_dedup_key TEXT").run();
+  } catch (err) {
+    if (!/duplicate column/i.test(String(err?.message || err))) throw err;
+  }
+  await env.DB.prepare(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_invoice_dedup ON events(company, branch_code, entity_type, invoice_dedup_key) WHERE invoice_dedup_key IS NOT NULL"
+  ).run();
   initializedDbs.add(env.DB);
 }
 
@@ -620,6 +637,13 @@ async function handlePush(req, env, auth) {
     // نتأكد إن نفس رقم الفاتورة في نفس الفرع والشركة متسجلش قبل كده كحدث "Create" فعلي (held=0)،
     // ولو موجود بالفعل: الحدث الجديد يُعتبر "تم استلامه" (idempotent) من غير ما يتسجل تاني ولا
     // يأثر على المخزون/المبيعات مرة إضافية - بالظبط زي منطق استعادة النسخة الاحتياطية الموجود أصلًا.
+    // ملاحظة (بند TOCTOU الإضافي، مراجعة سابعة): invoiceDedupKey بتتحدد هنا (لو الفاتورة
+    // موجودة) وتتبعت لاحقًا كقيمة لعمود invoice_dedup_key في الإدراج النهائي (حوالي السطر 781)،
+    // عشان فهرس UNIQUE الجزئي على الجدول (المُضاف في ensureWorkerSchema) يرفض ذريًا أي محاولة
+    // ثانية لنفس رقم الفاتورة حتى لو فحص SELECT تحت ده عدّى بنجاح لطلبين متزامنين. فحص الـSELECT
+    // هنا لسه مفيد كمسار سريع (بيرفض من غير ما ينفّذ حركات المخزون أصلًا في الحالة الشائعة غير
+    // المتزامنة)، لكن الفهرس هو الضمانة الحقيقية ضد السباق.
+    let invoiceDedupKey = null;
     if ((type === "Sale" || type === "Return" || type === "Purchase") && op === "Create") {
       let invoiceCheckPayload = null;
       try { invoiceCheckPayload = JSON.parse(payload); } catch { invoiceCheckPayload = null; }
@@ -629,6 +653,7 @@ async function handlePush(req, env, auth) {
           : (invoiceCheckPayload.Sale ?? invoiceCheckPayload.sale ?? invoiceCheckPayload);
         const invoiceNo = String(entity?.InvoiceNo ?? entity?.invoiceNo ?? entity?.InvoiceNumber ?? entity?.invoiceNumber ?? "").trim();
         if (invoiceNo) {
+          invoiceDedupKey = invoiceNo.toUpperCase();
           // مراجعة خارجية سادسة (بند 8): المقارنة كانت حرفية (حساسة لحالة الأحرف وبدون قص مسافات
           // القيمة المخزَّنة)، وما كانتش بتغطي حقل "InvoiceNumber/invoiceNumber" رغم إن استخراج
           // الفاتورة بالـJS فوق بيغطيه فعلًا - فاتورة محفوظة بهذا الحقل بس كانت ممكن متتكتشفش
@@ -711,7 +736,8 @@ async function handlePush(req, env, auth) {
     // البيع/المرتجع/المشتريات/التحويل قبل قبول الحدث - لو صنف في فاتورة بيع أو جانب "من" في
     // تحويل مفيهوش رصيد كافٍ (لصنف ومخزن متتبَّعين فعلًا)، يُرفض الحدث بالكامل هنا ومايتسجلش في
     // events أصلًا، فمينفعش المخزون ينزل تحت الصفر بسبب عمليتين متزامنتين على نفس الصنف.
-    if (op === "Create" && (type === "Sale" || type === "Return" || type === "Purchase" || type === "Transfer")) {
+    let appliedLedgerMovements = null;
+    if (op === "Create" && (type === "Sale" || type === "Return" || type === "Purchase" || type === "Transfer" || type === "PurchaseEdit" || type === "StockDelta")) {
       let ledgerPayload = null;
       try { ledgerPayload = JSON.parse(payload); } catch { ledgerPayload = null; }
       if (ledgerPayload && typeof ledgerPayload === "object") {
@@ -728,6 +754,29 @@ async function handlePush(req, env, auth) {
               { branchCode: fromBranch, warehouseName: fromWh, barcode, delta: -qty },
               { branchCode: toBranch, warehouseName: toWh, barcode, delta: qty }
             ];
+          }
+        } else if (type === "PurchaseEdit") {
+          // تعديل فاتورة مشتريات موجودة (راجع commit d372ba7 اللي وصفها كبند مؤجَّل صراحةً).
+          // الحمولة (PurchasesHistory.cs) بقت تحمل WarehouseName + Adjustments:[{Barcode,Delta}]
+          // (فرق الكمية بعلامته - موجب = زيادة بالفاتورة = زيادة مخزون، سالب = تنقيص). لو
+          // WarehouseName ناقص (إصدار ويندوز أقدم من هذه الجولة)، نتجاهل الحركات بأمان بنفس
+          // مبدأ Purchase القديم - بلا رفض، بلا تتبُّع.
+          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName;
+          const adjustments = Array.isArray(ledgerPayload.Adjustments) ? ledgerPayload.Adjustments : (Array.isArray(ledgerPayload.adjustments) ? ledgerPayload.adjustments : []);
+          if (warehouseName) {
+            movements = adjustments
+              .map(a => ({ branchCode: upperBranch, warehouseName, barcode: a.Barcode ?? a.barcode, delta: Number(a.Delta ?? a.delta) }))
+              .filter(m => m.barcode && Number.isFinite(m.delta) && m.delta !== 0);
+          }
+        } else if (type === "StockDelta") {
+          // حدث قديم/احتياطي (راجع التعليق في AuthAndSyncServices.cs) - حمولة مسطّحة
+          // {Barcode, Quantity, WarehouseName} بلا تغليف. Quantity هنا فرق مباشر بعلامته (مش
+          // "كمية بيع" محتاجة قلب إشارة)، فمطابقة تمامًا لنفس دلالة التطبيق المحلي.
+          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName;
+          const barcode = ledgerPayload.Barcode ?? ledgerPayload.barcode;
+          const qty = Number(ledgerPayload.Quantity ?? ledgerPayload.quantity);
+          if (warehouseName && barcode && Number.isFinite(qty) && qty !== 0) {
+            movements = [{ branchCode: upperBranch, warehouseName, barcode, delta: qty }];
           }
         } else {
           const items = Array.isArray(ledgerPayload.Items) ? ledgerPayload.Items : (Array.isArray(ledgerPayload.items) ? ledgerPayload.items : []);
@@ -749,6 +798,11 @@ async function handlePush(req, env, auth) {
             await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} لعدم كفاية رصيد المخزون المركزي لصنف ${ledgerResult.insufficientBarcode}`, auth.companyCode);
             continue;
           }
+          // بنحتفظ بالحركات اللي اتطبّقت فعلًا هنا عشان لو الإدراج النهائي (تحت) فشل بسبب سباق
+          // على نفس رقم الفاتورة (فهرس invoice_dedup_key) أو نفس event_id، نرجّع أثرها على
+          // المخزون - الحدث ده خسر السباق، فمفروض ميأثرش على المخزون نهائيًا، والنسخة اللي كسبت
+          // السباق هي اللي أثرها يفضل.
+          appliedLedgerMovements = movements;
         }
       }
     }
@@ -778,9 +832,21 @@ async function handlePush(req, env, auth) {
         }
       }
     }
-    const ins = await env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,?)")
-      .bind(storedEventId, auth.companyCode, upperBranch, device ?? null, type, op, payloadToStore, created ?? null, now(), held).run();
+    const ins = await env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held,invoice_dedup_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(storedEventId, auth.companyCode, upperBranch, device ?? null, type, op, payloadToStore, created ?? null, now(), held, invoiceDedupKey).run();
     const fresh = (ins.meta?.changes ?? 0) > 0;
+    if (!fresh && appliedLedgerMovements) {
+      // الإدراج اتجاهل (OR IGNORE) - إما نفس event_id اتسجّل قبل كده (إعادة محاولة عادية) أو
+      // (الحالة اللي بنعالجها هنا تحديدًا) خسر سباقًا على فهرس invoice_dedup_key لصالح حدث آخر
+      // بـevent_id مختلف لنفس رقم الفاتورة وصل وسُجّل أولًا بين لحظة تطبيق حركات المخزون فوق
+      // ولحظة الإدراج هنا. في الحالتين الحدث ده "مش حقيقي" (مكرر)، فلازم نرجّع أثر حركات
+      // المخزون اللي كنا طبّقناها له بالخطأ قبل ما نعرف إنه خسر - وإلا كان هيتخصم/يتضاف مرتين.
+      const reverseMovements = appliedLedgerMovements.map(m => ({ ...m, delta: -m.delta }));
+      const reverseResult = await applyLedgerMovements(env, auth.companyCode, reverseMovements);
+      if (!reverseResult.ok) {
+        await log(env, upperBranch, "push", type, 1, "blocked", `تحذير: فشل تراجع تلقائي عن حركة مخزون لحدث خسر سباق فاتورة مكررة (${storedEventId}) - راجع stock_ledger يدويًا لصنف ${reverseResult.insufficientBarcode}`, auth.companyCode);
+      }
+    }
     if (fresh && priceChange) {
       const row = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(storedEventId, auth.companyCode).first();
       await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,event_row,created_at) VALUES(?,?,?,?,?,?,'pending',?,?)").bind(auth.companyCode, priceChange.barcode, priceChange.name ?? null, priceChange.old, priceChange.nu, upperBranch, row.id, now()).run();
@@ -811,7 +877,12 @@ async function handleRestoreReplay(req, env, auth) {
 
   const acceptedEventIds = [], rejected = [], skipped = [];
   const touchedBranches = new Set();
-  const allowed = new Set(["Product", "Branch", "Sale", "Return", "Purchase", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment", "StockDelta"]);
+  // ملاحظة إضافية (مربوطة ببند PurchaseEdit/StockDelta الحالي): "PurchaseEdit" كان غائبًا عن هذه
+  // القائمة رغم كونه نوع حدث فعلي معتمَد في كل مكان آخر بالكود (CASHIER_READ_TYPES،
+  // MOBILE_READ/WRITE_TYPES، ومعالج الويندوز المحلي) - فأي نسخة احتياطية محلية فيها أحداث تعديل
+  // فواتير مشتريات قديمة كانت تُرفض بالكامل هنا عند إعادة النشر من حساب gold، بصمت تقريبًا (سبب
+  // الرفض "نوع غير مدعوم" لم يكن واضحًا للمستخدم). تمت إضافته هنا ليطابق بقية الكود.
+  const allowed = new Set(["Product", "Branch", "Sale", "Return", "Purchase", "PurchaseEdit", "Expense", "Shift", "Transfer", "StockAdjustment", "ShopPurchase", "TraderPayment", "StockDelta"]);
   for (const e of list) {
     const rawId = String(e?.eventId ?? e?.EventId ?? "").trim();
     const rawBranch = String(e?.branchCode ?? e?.BranchCode ?? "").trim().toUpperCase();
@@ -2257,7 +2328,7 @@ async function handleAdmin(req, url, env, auth) {
   // إعادة بناء الشركة بالكامل في كل مرة هي الطريقة الوحيدة المضمونة الصحة والاكتمال هنا.
   if (path === "/api/admin/stock-ledger/rebuild" && m === "POST") {
     const rows = (await env.DB.prepare(
-      "SELECT branch_code,entity_type,payload FROM events WHERE company=? AND held=0 AND operation='Create' AND entity_type IN ('Sale','Return','Purchase','Transfer') AND json_valid(payload)"
+      "SELECT branch_code,entity_type,payload FROM events WHERE company=? AND held=0 AND operation='Create' AND entity_type IN ('Sale','Return','Purchase','Transfer','PurchaseEdit','StockDelta') AND json_valid(payload)"
     ).bind(auth.companyCode).all()).results || [];
     const totals = new Map(); // key: branch|warehouse|barcode -> qty
     const bump = (branchCode, warehouseName, barcode, delta) => {
@@ -2274,6 +2345,18 @@ async function handleAdmin(req, url, env, auth) {
         const fromWh = p.FromWarehouseName ?? p.fromWarehouseName, toWh = p.ToWarehouseName ?? p.toWarehouseName;
         const barcode = p.Barcode ?? p.barcode, qty = Number(p.Quantity ?? p.quantity);
         if (barcode && Number.isFinite(qty) && qty > 0) { bump(fromBranch, fromWh, barcode, -qty); bump(toBranch, toWh, barcode, qty); }
+      } else if (row.entity_type === "PurchaseEdit") {
+        // لازم يطابق تمامًا نفس استخراج handlePush الحي (راجع commit الحالي) وإلا إعادة البناء
+        // هتنتج رصيدًا مختلفًا عن اللي كان قائمًا فعليًا من المعالجة اللحظية.
+        const warehouseName = p.WarehouseName ?? p.warehouseName;
+        const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : (Array.isArray(p.adjustments) ? p.adjustments : []);
+        if (warehouseName) {
+          for (const a of adjustments) bump(row.branch_code, warehouseName, a.Barcode ?? a.barcode, Number(a.Delta ?? a.delta));
+        }
+      } else if (row.entity_type === "StockDelta") {
+        const warehouseName = p.WarehouseName ?? p.warehouseName;
+        const barcode = p.Barcode ?? p.barcode, qty = Number(p.Quantity ?? p.quantity);
+        if (warehouseName) bump(row.branch_code, warehouseName, barcode, qty);
       } else {
         const items = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
         const warehouseName = p.WarehouseName ?? p.warehouseName;
