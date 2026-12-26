@@ -726,7 +726,15 @@ public sealed class SyncService
                     if (localItem == null)
                     {
                         // الصنف ده أُضيف للفاتورة لأول مرة عبر التعديل (مش موجود في الفاتورة الأصلية محليًا).
-                        db.PurchaseItems.Add(new PurchaseItem { PurchaseId = localPurchase.Id, ProductId = prod.Id, Quantity = Math.Max(0, delta), UnitPrice = prod.PurchasePrice, Total = decimal.Round(Math.Max(0, delta) * prod.PurchasePrice, 2, MidpointRounding.AwayFromZero) });
+                        // تحذير CS8602 (تقرير ثامن، بند 1): نفس "prod" المستخدَم بـ"!" في السطرين فوق
+                        // (720 و725) داخل نفس الـif(localPurchase != null) - منطقيًا مضمون غير-null
+                        // هنا لنفس السبب (لو دخلنا الشرط ده، يبقى prod اتحل فوق ولو كان null كنا
+                        // رجعنا false قبل الوصول هنا)، لكن المحلّل الساكن للـnullable ما بيربطش بين
+                        // الشرطين المنفصلين (!stockAlreadyApplied || localPurchase != null) و
+                        // (localPurchase != null) فيفضل يعتبر "prod" قابل للـnull نظريًا. إضافة "!"
+                        // هنا بس توثّق نفس الضمان المستخدَم فعليًا بالفعل بالسطرين السابقين - بلا أي
+                        // تغيير في السلوك وقت التشغيل (null-forgiving operator لا يولّد أي كود فحص).
+                        db.PurchaseItems.Add(new PurchaseItem { PurchaseId = localPurchase.Id, ProductId = prod!.Id, Quantity = Math.Max(0, delta), UnitPrice = prod.PurchasePrice, Total = decimal.Round(Math.Max(0, delta) * prod.PurchasePrice, 2, MidpointRounding.AwayFromZero) });
                     }
                     else
                     {

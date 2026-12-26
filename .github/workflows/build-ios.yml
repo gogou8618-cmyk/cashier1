@@ -6,7 +6,7 @@ on:
       runner:
         description: 'macOS runner pool'
         required: false
-        default: 'macos-26'
+        default: 'macos-15'
         type: choice
         options:
           - macos-15
@@ -21,7 +21,15 @@ permissions:
 
 jobs:
   build-ios:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    # تقرير ثامن (بند 2): كل تشغيلة push على macos-26 (الافتراضي القديم) كانت بتفشل بعد 15 دقيقة
+    # بالظبط برسالة GitHub نفسها "The job was not acquired by Runner of type hosted even after
+    # multiple attempts" + "Due to capacity constraints, jobs targeting macOS arm64 runners may
+    # experience longer queue times" - يعني المهمة أصلاً ما كانتش بتشتغل، كانت بس بتستنى runner
+    # متاح من pool نادر/جديد لحد ما تنتهي مهلة الـ15 دقيقة. جُرّب يدويًا (workflow_dispatch) بـ
+    # macos-15 ونجح الـbuild فعليًا في أقل من دقيقتين وأنتج IPA غير موقّع فعلي كـartifact - مفيش
+    # أي خطأ compile أو إعداد كان موجودًا من الأساس. الافتراضي بقى macos-15 (نفس الـpool المُثبَت
+    # نجاحه)، وخيار macos-26 فاضل متاح يدويًا لو حد عايز يجرّبه لاحقًا بعد ما سعته تتحسن.
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 35
     steps:
       - name: Checkout repository

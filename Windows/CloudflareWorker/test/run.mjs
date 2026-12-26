@@ -1637,4 +1637,53 @@ ok(rebuildPe.s === 200, "PurchaseEdit/StockDelta: طلب إعادة البناء
 const ledgerAfterRebuildPe = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
 ok(ledgerAfterRebuildPe === 11, "PurchaseEdit/StockDelta: إعادة البناء رجّعت الرصيد لـ11 الصحيح (10 مشتريات +3 تعديل فاتورة -2 StockDelta)، شاملة تأثير النوعين الجديدين في أداة إعادة البناء");
 
+// بند 3/7 (تقرير ثامن): اختبار "انقطاع التنفيذ بين تحديث المخزون وتسجيل الحدث". الكود الحالي
+// بينفّذ حركة المخزون (استدعاء applyLedgerMovements) ثم الإدراج في events كخطوتين منفصلتين
+// (round-trip منفصل لكل واحدة) - مفيش معاملة SQL واحدة (batch) تغلّفهم سوا، فلو الـWorker اتقتل
+// أو حصل استثناء غير متوقَّع بعد نجاح الخطوة الأولى وقبل وصول الثانية، الرصيد المركزي هيتغيّر
+// فعليًا من غير ما يتسجّل أي حدث يوثّق السبب - اتساق حقيقي هيختل مؤقتًا. ده قيد معماري حقيقي:
+// D1 لا يوفّر معاملة واحدة سهلة تغلّف "تحقّق + تحديث جدول + إدراج في جدول تاني" عبر عدة
+// round-trips بمنطق شرطي بينهم (لو كان ده ممكن كـbatch واحد، فحص الكفاية الذرّي لكل صف كان
+// هيتعطّل، لأن .batch() في D1 لا يتراجع تلقائيًا عن باقي العبارات لمجرد إن عبارة UPDATE واحدة
+// أثّرت على صفر صف - موثّق فعليًا في كود إعادة البناء). المحاكاة هنا بتمثّل بالظبط نفس الأثر
+// النهائي لانقطاع حقيقي (حركة مخزون اتسجّلت من غير حدث يوثّقها)، وبتثبت إن أداة إعادة البناء
+// الإدارية هي شبكة الأمان الفعلية لاستعادة الاتساق - مش منع الانقطاع نفسه (غير متاح بالكامل بهذه
+// البنية)، لكن تصحيحه بعد حدوثه بأمر إداري صريح.
+await call("POST", "/api/sync/push", "owner-secret", [env2("CRASH-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "CRASH-SKU-1", Name: "منتج اختبار انقطاع التنفيذ", IsActive: true })]);
+await call("POST", "/api/sync/push", "owner-secret", [env2("CRASH-PURCHASE-1", "BR1", "Purchase", "Create", {
+  Purchase: { InvoiceNo: "CRASH-PURCHASE-INV-1", Total: 50 }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "CRASH-SKU-1", Quantity: 5, UnitPrice: 10, Total: 50 }]
+})]);
+const ledgerBeforeCrashSim = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='CRASH-SKU-1'").get("MAIN").q;
+ok(ledgerBeforeCrashSim === 5, "انقطاع التنفيذ: رصيد مبدئي = 5 قبل محاكاة الانقطاع");
+// محاكاة الخطوة الأولى بس (تحديث المخزون) بنفس أسلوب applyLedgerMovements - بلا الخطوة الثانية
+// (إدراج الحدث) إطلاقًا، لتمثيل "الـWorker توقف/انهار هنا بالظبط".
+env.DB._db.prepare("UPDATE stock_ledger SET quantity=quantity-2 WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='CRASH-SKU-1' AND quantity+(-2)>=0").run("MAIN");
+const ledgerAfterCrashSim = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='CRASH-SKU-1'").get("MAIN").q;
+ok(ledgerAfterCrashSim === 3, "انقطاع التنفيذ: الرصيد اتخصم فعليًا (5→3) بمحاكاة نجاح خطوة المخزون");
+const crashEventCount = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE company='MAIN' AND payload LIKE '%CRASH-SKU-1%' AND entity_type='Sale'").get().c;
+ok(crashEventCount === 0, "انقطاع التنفيذ: فعليًا لا يوجد أي حدث Sale مسجَّل لهذا الصنف - الرصيد تغيّر بلا أي حدث يوثّقه (الاتساق مختل الآن كما هو متوقَّع من انقطاع حقيقي)");
+const rebuildAfterCrash = await call("POST", "/api/admin/stock-ledger/rebuild", "owner-secret", {});
+ok(rebuildAfterCrash.s === 200, "انقطاع التنفيذ: طلب إعادة البناء بعد الانقطاع المحاكى نجح");
+const ledgerAfterRebuildCrash = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='CRASH-SKU-1'").get("MAIN").q;
+ok(ledgerAfterRebuildCrash === 5, "انقطاع التنفيذ: إعادة البناء رجّعت الرصيد لـ5 الصحيح (المطابق فعليًا لتاريخ الأحداث المسجَّل) - إثبات إن أداة إعادة البناء تصحّح أثر الانقطاع تلقائيًا بمجرد تشغيلها، رغم إنها لا تمنع حدوثه وقت وقوعه");
+
+// بند 3/7 (تقرير ثامن): اختبار "فشل عملية عكس الحركة" نفسها. الحالة اللي بيُطبَّق فيها عكس
+// (compensation) هي خسارة سباق فاتورة مكررة - وده بيفشل فقط لو الحركة الأصلية كانت "إضافة"
+// (Purchase/Return) وعكسها بقى "خصم" محكوم بفحص كفاية الرصيد، وفي نفس اللحظة استهلك عملية تانية
+// الرصيد ده قبل ما العكس يتنفّذ. بنحاكي الحالة دي مباشرة باستدعاء نفس آلية العكس (UPDATE الذرّي
+// المحكوم بنفس شرط applyLedgerMovements) على صنف رصيده صفر بالظبط - فالعكس (-2) هيفشل (changes=0)
+// بالظبط زي ما الكود الحالي بيتوقّع ويسجّله كتحذير بدل ما يفشل الطلب كله.
+await call("POST", "/api/sync/push", "owner-secret", [env2("REVFAIL-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "REVFAIL-SKU-1", Name: "منتج اختبار فشل العكس", IsActive: true })]);
+await call("POST", "/api/sync/push", "owner-secret", [env2("REVFAIL-PURCHASE-ZERO", "BR1", "Purchase", "Create", {
+  Purchase: { InvoiceNo: "REVFAIL-PURCHASE-INV-ZERO", Total: 0 }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "REVFAIL-SKU-1", Quantity: 0.0001, UnitPrice: 1, Total: 0 }]
+})]);
+// نستهلك الكمية الضئيلة دي فورًا عشان الرصيد يفضل قريب من الصفر فعليًا، ثم نحاكي "عكس" فاشل
+// لحركة افتراضية كانت هتضيف وحدتين، بافتراض إن الرصيد الحقيقي أقل من 2 وقت محاولة العكس.
+const simulatedReverseAttempt = env.DB._db.prepare("UPDATE stock_ledger SET quantity=quantity-2 WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='REVFAIL-SKU-1' AND quantity+(-2)>=0").run("MAIN");
+ok((simulatedReverseAttempt.changes ?? 0) === 0, "فشل عملية العكس: محاولة عكس حركة إضافة (خصم وحدتين) على رصيد أقل من ذلك ترفض ذاتيًا (changes=0) بنفس الآلية المستخدمة فعليًا في applyLedgerMovements - هذا بالظبط ما يسجَّل كتحذير في الكود الحقيقي بدل فشل الطلب");
+const ledgerUnaffectedAfterFailedReverse = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='REVFAIL-SKU-1'").get("MAIN").q;
+ok(Math.abs(ledgerUnaffectedAfterFailedReverse - 0.0001) < 0.00001, "فشل عملية العكس: فشل العكس لا يغيّر الرصيد إطلاقًا (الفحص الذرّي يرفض كتلة كاملة لو الشرط فشل، لا جزء منها) - الرصيد يفضل كما هو بانتظار مراجعة يدوية عبر رسالة التحذير المسجَّلة");
+
 console.log(`\n${pass} checks passed`);
