@@ -1909,4 +1909,30 @@ ok(noRefreshLogoutRes.status === 200, "بند 12 (مراجعة تاسعة): تس
 const noRefreshWhoamiAfter = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${noRefreshLogin.j.accessToken}` } }), env);
 ok(noRefreshWhoamiAfter.status === 401, "بند 12 (مراجعة تاسعة): رمز الدخول القديم بقى فعليًا مُلغًى فورًا رغم غياب refreshToken من الطلب - قبل الإصلاح كان يفضل صالحًا حتى انتهاء عمره الطبيعي (~30 دقيقة)");
 
+// بند 1 (استكمال): فحص الخصم/الضريبة/الإجمالي السالب كان مُضافًا فقط في مسار الموبايل
+// (handleMobileOperations) - مسار مزامنة الويندوز المباشر (/api/sync/push) ما كانش بيتحقق من صحة
+// الإجمالي إطلاقًا، يعني نفس الاستغلال (خصم أكبر من قيمة الأصناف => إجمالي سالب) كان لسه ممكن عن
+// طريق تطبيق سطح المكتب نفسه. نثبت هنا إنه بقى مرفوضًا من هذا المسار كمان.
+const winNegativeTotalRes = await call("POST", "/api/sync/push", b1, [
+  env2("NINTH9W-SALE-NEGTOTAL-1", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "NINTH9W-SALE-NEGTOTAL-INV-1", Subtotal: 100, Discount: 250, Tax: 0, Total: -150, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "NINTH9W-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((winNegativeTotalRes.j.rejected || []).some(r => r.eventId === "NINTH9W-SALE-NEGTOTAL-1"), "بند 1 (مزامنة ويندوز - استكمال): خصم 250 على فاتورة قيمتها 100 (إجمالي -150) يُرفض من مسار /api/sync/push كمان، مش بس من الموبايل");
+const winNegTaxRes = await call("POST", "/api/sync/push", b1, [
+  env2("NINTH9W-SALE-NEGTAX-1", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "NINTH9W-SALE-NEGTAX-INV-1", Subtotal: 100, Discount: 0, Tax: -250, Total: -150, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "NINTH9W-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((winNegTaxRes.j.rejected || []).some(r => r.eventId === "NINTH9W-SALE-NEGTAX-1"), "بند 1 (مزامنة ويندوز - استكمال): ضريبة سالبة (خصم مقنّع) تُرفض من نفس المسار");
+const winValidSaleRes = await call("POST", "/api/sync/push", b1, [
+  env2("NINTH9W-SALE-VALID-1", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "NINTH9W-SALE-VALID-INV-1", Subtotal: 100, Discount: 10, Tax: 0, Total: 90, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "NINTH9W-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((winValidSaleRes.j.acceptedEventIds || []).includes("NINTH9W-SALE-VALID-1"), "بند 1 (مزامنة ويندوز - استكمال): بيع بخصم منطقي (إجمالي موجب) لسه مقبول عادي بعد الإصلاح");
+
 console.log(`\n${pass} checks passed`);

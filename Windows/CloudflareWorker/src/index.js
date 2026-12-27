@@ -743,6 +743,42 @@ async function handlePush(req, env, auth) {
     // الهوية هنا مأخوذة من داخل حمولة الحدث نفسها (CashierName/UserName) لأن مصادقة هذا المسار
     // العام (مفتاح الفرع من الويندوز) لا تحمل هوية مستخدم محددة زي توكن الموبايل.
     //
+    // ملاحظة إضافية بعد التقرير التاسع: فحص الخصم/الضريبة/الإجمالي السالب (بند 1) كان اتضاف فقط
+    // في مسار الموبايل (handleMobileOperations) - مسار مزامنة الويندوز المباشر (هنا في handlePush)
+    // ما كانش بيتحقق من صحة الإجمالي إطلاقًا، يعني نفس الاستغلال (خصم أكبر من قيمة الأصناف ينتج
+    // إجمالي سالب) كان لسه ممكن عن طريق تطبيق سطح المكتب نفسه أو أي جهاز يحمل مفتاح الفرع. هنا
+    // نطبّق نفس فحص بند 1 بالظبط على هذا المسار كمان (الخصم مايكونش سالب أو أكبر من قيمة الأصناف،
+    // الضريبة مايكونش سالبة، الإجمالي النهائي مايكونش سالب).
+    if (type === "Sale" && op === "Create") {
+      let saleCheckPayload = null;
+      try { saleCheckPayload = JSON.parse(payload); } catch { saleCheckPayload = null; }
+      if (saleCheckPayload && typeof saleCheckPayload === "object") {
+        const saleEntity = saleCheckPayload.Sale ?? saleCheckPayload.sale;
+        const saleItems = Array.isArray(saleCheckPayload.Items) ? saleCheckPayload.Items : (Array.isArray(saleCheckPayload.items) ? saleCheckPayload.items : []);
+        if (saleEntity && typeof saleEntity === "object") {
+          const computedSubtotal = saleItems.reduce((sum, i) => {
+            const qty = Number(i.Quantity ?? i.quantity) || 0;
+            const unitPrice = Number(i.UnitPrice ?? i.unitPrice ?? i.Price ?? i.price);
+            const lineTotal = Number.isFinite(unitPrice) ? qty * unitPrice : (Number(i.Total ?? i.total) || 0);
+            return sum + lineTotal;
+          }, 0);
+          const discount = Number(saleEntity.Discount ?? saleEntity.discount ?? 0) || 0;
+          const tax = Number(saleEntity.Tax ?? saleEntity.tax ?? 0) || 0;
+          const declaredTotal = Number(saleEntity.Total ?? saleEntity.total ?? saleCheckPayload.Total ?? 0) || 0;
+          let saleRejectReason = null;
+          if (discount < 0) saleRejectReason = "الخصم لا يمكن أن يكون سالبًا";
+          else if (discount > computedSubtotal + 0.5) saleRejectReason = `الخصم (${discount}) أكبر من إجمالي الأصناف (${computedSubtotal})`;
+          else if (tax < 0) saleRejectReason = "الضريبة لا يمكن أن تكون سالبة";
+          else if (roundMoney(declaredTotal) < 0) saleRejectReason = "إجمالي الفاتورة لا يمكن أن يكون سالبًا";
+          if (saleRejectReason) {
+            rejected.push({ eventId, reason: saleRejectReason });
+            await log(env, upperBranch, "push", type, 1, "blocked", `رفض بيع (مزامنة ويندوز) بخصم/ضريبة/إجمالي غير منطقي: ${saleRejectReason}`, auth.companyCode);
+            continue;
+          }
+        }
+      }
+    }
+
     // مراجعة خارجية تاسعة (تجربة حية، بندين 3 و5): هذا الفحص كان (أ) مقصورًا على Sale/Return بس -
     // المصروف ومشتريات المحل ومدفوعات التجار كانت تهرب منه بالكامل بتاريخ قديم، و(ب) كان بيعتمد
     // كليًا على اسم الكاشير المذكور داخل الحدث - اسم فاضي، أو اسم شخص (مدير مثلًا) ملوش شفت مفتوح
