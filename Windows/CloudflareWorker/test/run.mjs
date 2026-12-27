@@ -939,6 +939,18 @@ const shiftStartRes = await worker.fetch(new Request("https://x/api/mobile/opera
 }), env);
 ok(shiftStartRes.status === 201, "الكاشير يفتح شفت للتحقق من نطاق المرتجعات والمصاريف");
 
+// مراجعة خارجية تاسعة (بند 2): حماية البيع فوق الموجود صارت فعلية لمبيعات الموبايل أيضًا (مش
+// الويندوز بس كما كان سابقًا) - لازم رصيد حقيقي كافٍ لـ SKU-BR1 في BR1 قبل تشغيل سلسلة اختبارات
+// شفت الكاشير وما بعدها في هذا الملف، اللي تبيع وترجّع نفس الصنف أكتر من مرة.
+const stockTopUpPush = await call("POST", "/api/sync/push", b1, [
+  env2("SHIFT-BLOCK-STOCK-TOPUP-1", "BR1", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "SHIFT-BLOCK-TOPUP-1", CreatedAt: today + "T08:00:00", Total: 1 },
+    BranchCode: "BR1",
+    Items: [{ Barcode: "SKU-BR1", Name: "Product BR1", Quantity: 100000, UnitPrice: 0.00001, Total: 1 }]
+  })
+]);
+ok(stockTopUpPush.s === 200 && stockTopUpPush.j.acceptedEventIds?.includes("SHIFT-BLOCK-STOCK-TOPUP-1"), "تجهيز رصيد كافٍ لصنف SKU-BR1 قبل اختبارات شفت الكاشير (حماية البيع فوق الموجود صارت فعلية لمبيعات الموبايل - مراجعة تاسعة بند 2)");
+
 const cashierSaleRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
   method: "POST", headers: { Authorization: `Bearer ${br1CashierToken}`, "content-type": "application/json" },
   body: JSON.stringify({ requestId: "sale-shift-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "SHIFT-SALE-1", Subtotal: 120, Discount: 20, Total: 100, PaymentMethod: "Cash", CashierName: "cashier-br1", CreatedAt: afterShiftStart(5) }, UserName: "cashier-br1", Items: [{ Barcode: "SKU-BR1", Quantity: 2, UnitPrice: 60, Total: 120 }] } })
@@ -1507,7 +1519,8 @@ const ledgerReturn = await call("POST", "/api/sync/push", "owner-secret", [env2(
 ok(Array.isArray(ledgerReturn.j.acceptedEventIds) && ledgerReturn.j.acceptedEventIds.includes("LEDGER-RETURN-1"), "بند B: حدث مرتجع يُقبل ويعيد الرصيد المركزي");
 const ledgerQtyAfterReturn = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='LEDGER-SKU-1'").get("MAIN").q;
 ok(ledgerQtyAfterReturn === 1, "بند B: الرصيد المركزي = 1 فعليًا بعد المرتجع");
-// مشتريات بدون WarehouseName (إصدار ويندوز أقدم من هذه الجولة) - تفضل تُقبل عادي بدون أي تتبُّع مركزي (تجاهل آمن).
+// مشتريات بدون WarehouseName (إصدار ويندوز أقدم من هذه الجولة) - تفضل تُقبل عادي بلا رفض (مجرد فحص
+// عدم الرفض هنا؛ أثرها الفعلي على الدفتر المركزي عبر استنتاج مخزن افتراضي مُثبَت بشكل معزول ومحدد في بند 9 أسفل الملف).
 const purchaseNoWarehouse = await call("POST", "/api/sync/push", "owner-secret", [env2("LEDGER-PURCHASE-NOWH-1", "BR1", "Purchase", "Create", {
   Purchase: { InvoiceNo: "LEDGER-PURCHASE-NOWH-INV-1", Total: 10 },
   Items: [{ Barcode: "LEDGER-SKU-1", Quantity: 3, UnitPrice: 10, Total: 30 }]
@@ -1613,29 +1626,34 @@ await call("POST", "/api/sync/push", "owner-secret", [env2("PE-EDIT-WITH-WH", "B
 })]);
 const ledgerAfterPeEdit = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
 ok(ledgerAfterPeEdit === 13, "PurchaseEdit (مع WarehouseName): زيادة فرق الكمية (+3) تنعكس فعليًا على الرصيد المركزي (10→13)");
+// مراجعة خارجية تاسعة (تجربة حية، بند 2): قبل هذا الإصلاح كان غياب WarehouseName يعني تجاهلًا
+// كاملًا للحركة (لا رفض ولا تتبُّع) - وهو بالظبط الباب اللي استغلّه الفحص الخارجي لحقن مخزون من
+// الموبايل/الويب. دلوقتي: نفس الحركة من غير اسم مخزن تُستنتج لها مخزن افتراضي (هنا "MAIN"، لأنه
+// الاسم الوحيد المسجَّل فعليًا لهذا الفرع) وتؤثر على الرصيد فعليًا بدل التجاهل.
 await call("POST", "/api/sync/push", "owner-secret", [env2("PE-EDIT-NO-WH", "BR1", "PurchaseEdit", "Create", {
   Purchase: { InvoiceNo: "PE-PURCHASE-INV-1" },
   Adjustments: [{ Barcode: "PE-SKU-1", Delta: 5 }]
 })]);
 const ledgerAfterPeEditNoWh = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
-ok(ledgerAfterPeEditNoWh === 13, "PurchaseEdit (بدون WarehouseName - توافق مع إصدار أقدم): يُقبل بلا رفض ولا أي أثر على الرصيد (يفضل 13)");
+ok(ledgerAfterPeEditNoWh === 18, "PurchaseEdit (بدون WarehouseName - مراجعة تاسعة بند 2): يُستنتج له مخزن افتراضي بدل التجاهل الكامل، فيؤثر فعليًا على الرصيد (13→18)");
 await call("POST", "/api/sync/push", "owner-secret", [env2("PE-STOCKDELTA-WITH-WH", "BR1", "StockDelta", "Create", {
   Barcode: "PE-SKU-1", Quantity: -2, WarehouseName: "MAIN"
 })]);
 const ledgerAfterStockDelta = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
-ok(ledgerAfterStockDelta === 11, "StockDelta (مع WarehouseName): فرق سالب (-2) ينعكس فعليًا على الرصيد المركزي (13→11)");
+ok(ledgerAfterStockDelta === 16, "StockDelta (مع WarehouseName): فرق سالب (-2) ينعكس فعليًا على الرصيد المركزي (18→16)");
 await call("POST", "/api/sync/push", "owner-secret", [env2("PE-STOCKDELTA-NO-WH", "BR1", "StockDelta", "Create", {
-  Barcode: "PE-SKU-1", Quantity: -100
+  Barcode: "PE-SKU-1", Quantity: -1
 })]);
 const ledgerAfterStockDeltaNoWh = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
-ok(ledgerAfterStockDeltaNoWh === 11, "StockDelta (بدون WarehouseName - توافق مع إصدار أقدم): يُقبل بلا رفض ولا أي أثر على الرصيد (يفضل 11)");
+ok(ledgerAfterStockDeltaNoWh === 15, "StockDelta (بدون WarehouseName - مراجعة تاسعة بند 2): يُستنتج له مخزن افتراضي أيضًا، فيؤثر فعليًا على الرصيد (16→15)");
 // نتلاعب بالرصيد الحي يدويًا عشان نتأكد إن إعادة البناء بتحسبه من تاريخ الأحداث (Sale/Return/
-// Purchase/Transfer/PurchaseEdit/StockDelta) مش من القيمة الحالية، شاملة الحدثين الجديدين.
+// Purchase/Transfer/PurchaseEdit/StockDelta) مش من القيمة الحالية، شاملة كل الحركات الأربعة
+// (بالاسم الصريح وبالمخزن المُستنتَج) اللي طُبّقت على PE-SKU-1 أعلاه.
 env.DB._db.prepare("UPDATE stock_ledger SET quantity=999 WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").run("MAIN");
 const rebuildPe = await call("POST", "/api/admin/stock-ledger/rebuild", "owner-secret", {});
 ok(rebuildPe.s === 200, "PurchaseEdit/StockDelta: طلب إعادة البناء نجح بعد تلاعب يدوي بالرصيد");
 const ledgerAfterRebuildPe = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='PE-SKU-1'").get("MAIN").q;
-ok(ledgerAfterRebuildPe === 11, "PurchaseEdit/StockDelta: إعادة البناء رجّعت الرصيد لـ11 الصحيح (10 مشتريات +3 تعديل فاتورة -2 StockDelta)، شاملة تأثير النوعين الجديدين في أداة إعادة البناء");
+ok(ledgerAfterRebuildPe === 15, "PurchaseEdit/StockDelta: إعادة البناء رجّعت الرصيد لـ15 الصحيح (10 مشتريات +3 +5 تعديل فاتورة -2 -1 StockDelta)، شاملة الحركتين المُستنتَج لهما مخزن افتراضي");
 
 // بند 3/7 (تقرير ثامن): اختبار "انقطاع التنفيذ بين تحديث المخزون وتسجيل الحدث". الكود الحالي
 // بينفّذ حركة المخزون (استدعاء applyLedgerMovements) ثم الإدراج في events كخطوتين منفصلتين
@@ -1685,5 +1703,210 @@ const simulatedReverseAttempt = env.DB._db.prepare("UPDATE stock_ledger SET quan
 ok((simulatedReverseAttempt.changes ?? 0) === 0, "فشل عملية العكس: محاولة عكس حركة إضافة (خصم وحدتين) على رصيد أقل من ذلك ترفض ذاتيًا (changes=0) بنفس الآلية المستخدمة فعليًا في applyLedgerMovements - هذا بالظبط ما يسجَّل كتحذير في الكود الحقيقي بدل فشل الطلب");
 const ledgerUnaffectedAfterFailedReverse = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='REVFAIL-SKU-1'").get("MAIN").q;
 ok(Math.abs(ledgerUnaffectedAfterFailedReverse - 0.0001) < 0.00001, "فشل عملية العكس: فشل العكس لا يغيّر الرصيد إطلاقًا (الفحص الذرّي يرفض كتلة كاملة لو الشرط فشل، لا جزء منها) - الرصيد يفضل كما هو بانتظار مراجعة يدوية عبر رسالة التحذير المسجَّلة");
+
+// ============================================================================
+// مراجعة خارجية تاسعة (تجربة حية ضد commit 699578a - 12 خطأ، أغلبها مالي/مخزون خطير).
+// كل بند هنا يعيد إنتاج نفس خطوات الفحص الموصوفة في التقرير، ثم يثبت إن الإصلاح فعليًا منع
+// الاستغلال (مش مجرد تعديل كود بلا دليل).
+// ============================================================================
+
+// بند 1 (الأخطر): خصم/ضريبة سالبة بتقلب الإجمالي سالبًا - باب اختلاس كامل (الدرج يدفع للعميل
+// والتقرير يقول العكس). نعيد بالظبط سيناريو التقرير: بضاعة بـ100 وخصم 250.
+await call("POST", "/api/sync/push", "owner-secret", [env2("NINTH-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "NINTH-SKU-1", Name: "منتج مراجعة تاسعة", IsActive: true })]);
+const ninthShiftStartedAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+const ninthShiftStartRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-mgr-shift-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: ninthShiftStartedAt }, UserName: "desktopmgr" } })
+}), env);
+ok(ninthShiftStartRes.status === 201, "بند 1 (مراجعة تاسعة): فتح شفت المدير لتشغيل كل اختبارات هذه المراجعة");
+const negTotalRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-neg-total-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "NINTH-NEG-TOTAL-1", Subtotal: 100, Discount: 250, Total: -150, PaymentMethod: "Cash" }, Items: [{ Barcode: "NINTH-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }] } })
+}), env);
+ok(negTotalRes.status === 400, "بند 1 (مراجعة تاسعة): فاتورة بخصم (250) أكبر من قيمة الأصناف (100) تُرفض بدل ما تتقبّل بإجمالي سالب (-150)");
+const negTaxRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-neg-tax-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "NINTH-NEG-TAX-1", Subtotal: 100, Tax: -250, Total: -150, PaymentMethod: "Cash" }, Items: [{ Barcode: "NINTH-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }] } })
+}), env);
+ok(negTaxRes.status === 400, "بند 1 (مراجعة تاسعة): ضريبة سالبة (-250) تُرفض كمان (خصم مقنَّع بيتفادى فحص الخصم)");
+const negTotalStored = env.DB._db.prepare("SELECT COUNT(*) c FROM events WHERE entity_type='Sale' AND payload LIKE '%NINTH-NEG-TOTAL-1%'").get().c;
+ok(negTotalStored === 0, "بند 1 (مراجعة تاسعة): الفاتورة السالبة لم تُخزَّن فعليًا على الخادم");
+
+// بند 2: مبيعات الموبايل/الويب ما بتبعتش WarehouseName - قبل الإصلاح كانت تتجاهَل بالكامل في
+// الدفتر المركزي (لا رفض عند نقص الرصيد، ولا تسجيل). نثبت هنا إنها بقت فعليًا محمية ومتتبَّعة.
+await call("POST", "/api/sync/push", "owner-secret", [env2("NINTH-LEDGER-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "NINTH-LEDGER-SKU-1", Name: "صنف دفتر مراجعة تاسعة", IsActive: true })]);
+// شراء حقيقي (بـWarehouseName صريح) يؤسس رصيدًا = 2 فقط.
+await call("POST", "/api/sync/push", "owner-secret", [env2("NINTH-LEDGER-PURCHASE-1", "BR1", "Purchase", "Create", {
+  Purchase: { InvoiceNo: "NINTH-LEDGER-PURCHASE-INV-1", Total: 20 }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "NINTH-LEDGER-SKU-1", Quantity: 2, UnitPrice: 10, Total: 20 }]
+})]);
+// بيع من الموبايل (بلا WarehouseName إطلاقًا - نفس واجهة الموبايل الحقيقية) بكمية 5 أكبر من
+// الرصيد الفعلي (2) - المفروض يُرفض دلوقتي بدل ما يتقبّل وينزل الرصيد تحت الصفر بصمت.
+const mobileOversellRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-mobile-oversell-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "NINTH-MOBILE-OVERSELL-1", Total: 50, PaymentMethod: "Cash" }, Items: [{ Barcode: "NINTH-LEDGER-SKU-1", Quantity: 5, UnitPrice: 10, Total: 50 }] } })
+}), env);
+const mobileOversellJson = await mobileOversellRes.json().catch(() => null);
+const mobileOversellRejectedProperly = mobileOversellRes.status === 400 || mobileOversellRes.status === 409 || (mobileOversellRes.status === 201 && Array.isArray(mobileOversellJson?.rejected) && mobileOversellJson.rejected.length > 0);
+ok(mobileOversellRejectedProperly, "بند 2 (مراجعة تاسعة - أخطر بند بعد الخصم السالب): بيع من الموبايل بكمية (5) أكبر من الرصيد الفعلي (2) يُرفض دلوقتي بدل ما يتقبّل بصمت بسبب غياب WarehouseName");
+const ledgerAfterMobileOversellAttempt = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='NINTH-LEDGER-SKU-1'").get("MAIN").q;
+ok(ledgerAfterMobileOversellAttempt === 2, "بند 2 (مراجعة تاسعة): الرصيد يفضل 2 بعد محاولة البيع فوق الموجود من الموبايل (لم ينزل تحت الصفر)");
+// بيع من الموبايل بكمية ضمن الرصيد الفعلي (2) - لازم يُقبل ويُخصَم فعليًا من نفس الدفتر.
+const mobileWithinStockRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-mobile-within-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "NINTH-MOBILE-WITHIN-1", Total: 10, PaymentMethod: "Cash" }, Items: [{ Barcode: "NINTH-LEDGER-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }] } })
+}), env);
+ok(mobileWithinStockRes.status === 201, "بند 2 (مراجعة تاسعة): بيع موبايل ضمن الرصيد المتاح يُقبل عادي");
+const ledgerAfterMobileWithinStock = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='NINTH-LEDGER-SKU-1'").get("MAIN").q;
+ok(ledgerAfterMobileWithinStock === 1, "بند 2 (مراجعة تاسعة): بيع الموبايل الناجح اتسجَّل فعليًا في الدفتر المركزي (2→1) - دليل إن مبيعات الموبايل بقت متتبَّعة مش متجاهَلة");
+
+// بند 3: المصروف/مشتريات المحل/مدفوعات التجار كانت بتهرب من فحص التاريخ القديم (بتاريخ أمس).
+// (مدير BR1 عنده شفت مفتوح بالفعل من بند 1 أعلاه - نفس الشفت يُستخدم هنا كخط أساس.)
+const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+const backdatedExpenseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-backdated-expense-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Category: "General", Amount: 200, Description: "مصروف بتاريخ قديم", CreatedAt: yesterday }, UserName: "desktopmgr" } })
+}), env);
+const backdatedExpenseJson = await backdatedExpenseRes.json().catch(() => null);
+const backdatedExpenseRejected = backdatedExpenseRes.status === 400 || backdatedExpenseRes.status === 409 || (backdatedExpenseRes.status === 201 && Array.isArray(backdatedExpenseJson?.rejected) && backdatedExpenseJson.rejected.length > 0);
+ok(backdatedExpenseRejected, "بند 3 (مراجعة تاسعة): مصروف بتاريخ أمس (قبل بدء الشفت الحالي) يُرفض دلوقتي - قبل الإصلاح كان فحص التاريخ القديم مقصورًا على Sale/Return بس");
+
+// بند 5: فحص تاريخ الويندوز كان بيعتمد كليًا على اسم كاشير اختياري داخل الفاتورة - فاتورة بتاريخ
+// قديم بلا اسم، أو باسم شخص ملوش شفت مفتوح، كانت تتقبّل. نعيد الحالتين عبر مزامنة الويندوز
+// (مفتاح الفرع) بعد ما فتحنا شفت فعلي أحدث (عشان يبقى فيه خط أساس نقيس عليه).
+const windowsBackdateNoNameRes = await call("POST", "/api/sync/push", b1, [
+  env2("NINTH-WIN-BACKDATE-NONAME-1", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "NINTH-WIN-BACKDATE-NONAME-1", Total: 10, PaymentMethod: "Cash", CreatedAt: yesterday },
+    Items: [{ Barcode: "NINTH-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+  })
+]);
+ok(!(windowsBackdateNoNameRes.j.acceptedEventIds || []).includes("NINTH-WIN-BACKDATE-NONAME-1"), "بند 5 (مراجعة تاسعة): فاتورة ويندوز بتاريخ أمس وبلا أي اسم كاشير تُرفض دلوقتي بدل ما تتخطى الفحص بصمت");
+const windowsBackdateGhostNameRes = await call("POST", "/api/sync/push", b1, [
+  env2("NINTH-WIN-BACKDATE-GHOST-1", "BR1", "Sale", "Create", {
+    Sale: { InvoiceNo: "NINTH-WIN-BACKDATE-GHOST-1", Total: 10, PaymentMethod: "Cash", CreatedAt: yesterday, CashierName: "موظف-لا-يملك-شفت-مفتوح" },
+    Items: [{ Barcode: "NINTH-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+  })
+]);
+ok(!(windowsBackdateGhostNameRes.j.acceptedEventIds || []).includes("NINTH-WIN-BACKDATE-GHOST-1"), "بند 5 (مراجعة تاسعة): فاتورة ويندوز بتاريخ أمس باسم شخص ملوش شفت مفتوح أصلًا تُرفض دلوقتي كمان (خط الدفاع الاحتياطي: أقرب شفت مفتوح في الفرع ككل)");
+
+// بند 4 (الطريق الأول): تعديل مشتريات لفاتورة أصلية مش موجودة أصلًا - حقن مخزون مجاني.
+const ghostInvoiceEditRes = await call("POST", "/api/sync/push", b1, [
+  env2("NINTH-GHOST-INVOICE-EDIT-1", "BR1", "PurchaseEdit", "Create", {
+    Purchase: { InvoiceNo: "NO-SUCH-INVOICE-EXISTS-9999" },
+    Adjustments: [{ Barcode: "NINTH-SKU-1", Delta: 100 }]
+  })
+]);
+ok(!(ghostInvoiceEditRes.j.acceptedEventIds || []).includes("NINTH-GHOST-INVOICE-EDIT-1"), "بند 4 (مراجعة تاسعة): تعديل فاتورة مشتريات لرقم فاتورة مش موجود أصلًا يُرفض دلوقتي (كان بيحقن مخزون مجاني بلا أي تحقق)");
+const ledgerAfterGhostInvoiceEdit = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='NINTH-SKU-1'").get("MAIN");
+ok(!ledgerAfterGhostInvoiceEdit || ledgerAfterGhostInvoiceEdit.q !== 100, "بند 4 (مراجعة تاسعة): محاولة الحقن لم تؤثر فعليًا على الدفتر المركزي");
+
+// بند 4 (الطريق الثاني): StockDelta من جهاز عادي بالفرع (مفتاح الفرع - بلا صلاحية مالك/مدير نظام
+// إضافية) - كان بيتقبل بلا أي قيد صلاحية ويزيد المخزون مباشرة.
+const unauthorizedStockDeltaRes = await call("POST", "/api/sync/push", b1, [
+  env2("NINTH-UNAUTH-STOCKDELTA-1", "BR1", "StockDelta", "Create", { Barcode: "NINTH-SKU-1", Quantity: 70, WarehouseName: "MAIN" })
+]);
+ok(!(unauthorizedStockDeltaRes.j.acceptedEventIds || []).includes("NINTH-UNAUTH-STOCKDELTA-1"), "بند 4 (مراجعة تاسعة): StockDelta من مفتاح فرع عادي (بلا صلاحية صاحب شركة/مدير نظام) يُرفض دلوقتي");
+
+// بند 8: الجرد (StockAdjustment) ما كان متوصّل بالدفتر المركزي - تصحيح كمية بالجرد ما كانش بيغيّر
+// الرصيد، فحماية البيع فوق الموجود كانت تشتغل برقم قديم.
+await call("POST", "/api/sync/push", "owner-secret", [env2("NINTH-ADJ-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "NINTH-ADJ-SKU-1", Name: "صنف جرد مراجعة تاسعة", IsActive: true })]);
+const stockAdjustmentRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-stockadj-1", branchCode: "BR1", entityType: "StockAdjustment", operation: "Create", payload: { Barcode: "NINTH-ADJ-SKU-1", delta: 50 } })
+}), env);
+ok(stockAdjustmentRes.status === 201, "بند 8 (مراجعة تاسعة): تسوية مخزون (جرد) بفرق +50 تُقبل");
+const ledgerAfterStockAdjustment = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='NINTH-ADJ-SKU-1'").get("MAIN").q;
+ok(ledgerAfterStockAdjustment === 50, "بند 8 (مراجعة تاسعة): الجرد بقى فعليًا متوصّلًا بالدفتر المركزي (الرصيد = 50 مش صفر أو متجاهَل)");
+
+// بند 10: مصروف بمبلغ غير منطقي (مليار) - غلطة كتابة وحدة كانت كفيلة تبوّظ تقرير الشفت كله.
+const hugeExpenseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-huge-expense-1", branchCode: "BR1", entityType: "Expense", operation: "Create", payload: { Expense: { Category: "General", Amount: 1_000_000_000, Description: "غلطة كتابة" }, UserName: "desktopmgr" } })
+}), env);
+const hugeExpenseJson = await hugeExpenseRes.json().catch(() => null);
+const hugeExpenseRejected = hugeExpenseRes.status === 400 || hugeExpenseRes.status === 409 || (hugeExpenseRes.status === 201 && Array.isArray(hugeExpenseJson?.rejected) && hugeExpenseJson.rejected.length > 0);
+ok(hugeExpenseRejected, "بند 10 (مراجعة تاسعة): مصروف بمبلغ مليار (غلطة كتابة واضحة) يُرفض دلوقتي بدل ما يتقبّل بلا أي حد أقصى");
+
+// بند 6: ازدواج محاسبي - بيع حصل قبل إغلاق شفت، وقفل/فتح شفت جديد في نفس الثانية، كان بيتحسب في
+// الشفتين الاتنين لأن المقارنة كانت بالطابع الزمني المقرَّب لأقرب ثانية. دلوقتي بتعتمد على id الصف
+// (ترقيم أحادي الاتجاه بلا تعادل) كفاصل حقيقي. (نقفل أولًا شفت "desktopmgr" المفتوح من بند 1 أعلاه
+// عشان نقدر نفتح له سلسلة شفتات جديدة بنفس الهوية المصادَق عليها فعليًا.)
+const closePriorShiftRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-close-prior-shift-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", StartedAt: ninthShiftStartedAt, ClosedAt: new Date().toISOString() }, UserName: "desktopmgr" } })
+}), env);
+ok(closePriorShiftRes.status === 201, "بند 6 (مراجعة تاسعة): إقفال شفت بند 1 تمهيدًا لاختبار الازدواج المحاسبي");
+const dupShiftOpenRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-dup-shift-open-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: new Date().toISOString() }, UserName: "desktopmgr" } })
+}), env);
+ok(dupShiftOpenRes.status === 201, "بند 6 (مراجعة تاسعة): فتح شفت أول لاختبار الازدواج المحاسبي");
+const saleBeforeCloseTime = new Date().toISOString();
+const saleBeforeCloseRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-dup-sale-1", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "NINTH-DUP-SALE-1", Total: 300, PaymentMethod: "Cash", CreatedAt: saleBeforeCloseTime }, UserName: "desktopmgr", Items: [{ Barcode: "NINTH-SKU-1", Quantity: 1, UnitPrice: 300, Total: 300 }] } })
+}), env);
+ok(saleBeforeCloseRes.status === 201, "بند 6 (مراجعة تاسعة): بيع 300 قبل إقفال الشفت الأول");
+const closeThenReopenSameSecondTime = new Date().toISOString();
+const closeShiftRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-dup-shift-close-1", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", StartedAt: new Date().toISOString(), ClosedAt: closeThenReopenSameSecondTime }, UserName: "desktopmgr" } })
+}), env);
+ok(closeShiftRes.status === 201, "بند 6 (مراجعة تاسعة): إقفال الشفت الأول ينجح، ويحتسب صافيه (300) بشكل سليم");
+const reopenSameSecondRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-dup-shift-reopen-1", branchCode: "BR1", entityType: "Shift", operation: "Start", payload: { Shift: { Status: "Open", StartedAt: closeThenReopenSameSecondTime }, UserName: "desktopmgr" } })
+}), env);
+ok(reopenSameSecondRes.status === 201, "بند 6 (مراجعة تاسعة): فتح شفت ثانٍ لنفس الشخص في نفس الثانية بالضبط اللي اتقفل فيها الأول");
+const saleAfterReopenRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-dup-sale-2", branchCode: "BR1", entityType: "Sale", operation: "Create", payload: { Sale: { InvoiceNo: "NINTH-DUP-SALE-2", Total: 400, PaymentMethod: "Cash", CreatedAt: new Date().toISOString() }, UserName: "desktopmgr", Items: [{ Barcode: "NINTH-SKU-1", Quantity: 1, UnitPrice: 400, Total: 400 }] } })
+}), env);
+ok(saleAfterReopenRes.status === 201, "بند 6 (مراجعة تاسعة): بيع 400 بعد إعادة فتح الشفت");
+const closeSecondShiftRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${br1MgrToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "ninth-dup-shift-close-2", branchCode: "BR1", entityType: "Shift", operation: "Close", payload: { Shift: { Status: "Closed", StartedAt: closeThenReopenSameSecondTime, ClosedAt: new Date().toISOString() }, UserName: "desktopmgr" } })
+}), env);
+ok(closeSecondShiftRes.status === 201, "بند 6 (مراجعة تاسعة): إقفال الشفت الثاني ينجح");
+const secondShiftClosedRow = await env.DB.prepare("SELECT payload FROM events WHERE company='MAIN' AND UPPER(branch_code)='BR1' AND entity_type='Shift' AND operation='Close' ORDER BY id DESC LIMIT 1").first();
+const secondShiftClosedPayload = JSON.parse(secondShiftClosedRow.payload).Shift;
+const secondShiftCashSales = Number(secondShiftClosedPayload?.CashSales ?? NaN);
+ok(Number.isFinite(secondShiftCashSales) && Math.abs(secondShiftCashSales - 400) < 0.5, `بند 6 (مراجعة تاسعة): صافي الشفت الثاني يحسب 400 فقط (البيع اللي حصل بعده) مش 700 (بيع الشفت الأول + الثاني) - إثبات منع الازدواج المحاسبي عبر حد الشفتين (الصافي الفعلي: ${secondShiftCashSales})`);
+
+// بند 9: بيع الويندوز (مزامنة مفتاح الفرع) بلا WarehouseName إطلاقًا - قبل بند 2 كان بيتجاهَل بالكامل
+// في الدفتر المركزي (نفس السبب الجذري، لكن من جانب الويندوز لا الموبايل). نثبت هنا إنه بقى متتبَّعًا
+// فعليًا، عبر فرع/صنف جديدين كليًا بحيث يكون "المخزن الافتراضي" المُستنتَج محددًا بلا لبس (اسم واحد بس).
+await call("POST", "/api/sync/push", "owner-secret", [env2("NINTH9-PRODUCT-1", "BR1", "Product", "Upsert", { Barcode: "NINTH9-SKU-1", Name: "صنف بند 9 مراجعة تاسعة", IsActive: true })]);
+// شراء أول بـWarehouseName صريح ("MAIN") عشان يبقى فيه اسم واحد مسجَّل فعليًا لهذا الفرع وقت حساب البديل.
+await call("POST", "/api/sync/push", "owner-secret", [env2("NINTH9-PURCHASE-SEED-1", "BR1", "Purchase", "Create", {
+  Purchase: { InvoiceNo: "NINTH9-PURCHASE-SEED-INV-1", Total: 10 }, WarehouseName: "MAIN",
+  Items: [{ Barcode: "NINTH9-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+})]);
+const ledgerBeforeWinNoWarehousePurchase = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='NINTH9-SKU-1'").get("MAIN").q;
+ok(ledgerBeforeWinNoWarehousePurchase === 1, "بند 9 (مراجعة تاسعة): رصيد مبدئي = 1 بعد شراء أول بـWarehouseName صريح");
+// شراء ثانٍ (مزامنة ويندوز بمفتاح الفرع - نفس واجهة الإصدار الأقدم) بلا WarehouseName إطلاقًا.
+const winNoWarehousePurchaseRes = await call("POST", "/api/sync/push", b1, [
+  env2("NINTH9-PURCHASE-NOWH-1", "BR1", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "NINTH9-PURCHASE-NOWH-INV-1", Total: 40 },
+    Items: [{ Barcode: "NINTH9-SKU-1", Quantity: 4, UnitPrice: 10, Total: 40 }]
+  })
+]);
+ok((winNoWarehousePurchaseRes.j.acceptedEventIds || []).includes("NINTH9-PURCHASE-NOWH-1"), "بند 9 (مراجعة تاسعة): شراء ويندوز بلا WarehouseName يُقبل عادي");
+const ledgerAfterWinNoWarehousePurchase = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR1' AND warehouse_name='MAIN' AND barcode='NINTH9-SKU-1'").get("MAIN").q;
+ok(ledgerAfterWinNoWarehousePurchase === 5, "بند 9 (مراجعة تاسعة): الرصيد اتحدَّث فعليًا (1→5) رغم غياب WarehouseName من جانب الويندوز - قبل الإصلاح كان هذا الحدث يُتجاهَل كليًا في الدفتر المركزي (نفس جذر بند 2، لكن من مسار الويندوز)");
+
+// بند 12: تسجيل الخروج بلا refreshToken كان no-op صامت يرجّع "success" بدون أي إلغاء فعلي - التوكن
+// القديم يفضل صالحًا حتى نهاية عمره الطبيعي. نثبت هنا إنه بقى بيُلغي رمز الدخول فعليًا حتى لو الطلب
+// جه بلا refreshToken إطلاقًا، طالما فيه Authorization: Bearer في الهيدر.
+await call("POST", "/api/admin/users/upsert", "owner-secret", { username: "ninth-logout-noreftoken", passwordHash: hash100k, role: "Manager", displayName: "Ninth Logout No RefreshToken", branchCode: "BR1", active: true });
+const noRefreshLogin = await call("POST", "/api/auth/login", "", { username: "ninth-logout-noreftoken", password });
+const noRefreshWhoamiBefore = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${noRefreshLogin.j.accessToken}` } }), env);
+ok(noRefreshWhoamiBefore.status === 200, "بند 12 (مراجعة تاسعة): جلسة جديدة صالحة قبل تسجيل الخروج بلا refreshToken");
+const noRefreshLogoutRes = await worker.fetch(new Request("https://x/api/auth/logout", {
+  method: "POST", headers: { Authorization: `Bearer ${noRefreshLogin.j.accessToken}`, "content-type": "application/json" }, body: JSON.stringify({})
+}), env);
+ok(noRefreshLogoutRes.status === 200, "بند 12 (مراجعة تاسعة): تسجيل الخروج بلا refreshToken يرجّع نجاحًا عاديًا (توافقًا مع العملاء الحاليين)");
+const noRefreshWhoamiAfter = await worker.fetch(new Request("https://x/api/whoami", { headers: { Authorization: `Bearer ${noRefreshLogin.j.accessToken}` } }), env);
+ok(noRefreshWhoamiAfter.status === 401, "بند 12 (مراجعة تاسعة): رمز الدخول القديم بقى فعليًا مُلغًى فورًا رغم غياب refreshToken من الطلب - قبل الإصلاح كان يفضل صالحًا حتى انتهاء عمره الطبيعي (~30 دقيقة)");
 
 console.log(`\n${pass} checks passed`);

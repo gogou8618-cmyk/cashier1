@@ -14,6 +14,11 @@ const initializedDbs = new WeakSet();
 // field) before it is accepted and synced everywhere as real stock/sales data — not as a
 // real-world ceiling on legitimate business volume.
 const MAX_REASONABLE_QUANTITY = 1_000_000;
+// مراجعة خارجية تاسعة (تجربة حية، بند 10): مصروف بمبلغ مليار كان يُقبل بلا أي فحص - غلطة كتابة
+// واحدة (999999 بدل 999.99) كانت كفيلة تبوّظ تقرير الشفت كله. سقف معقول (خمسة ملايين) يسمح بأي
+// عملية تجارية حقيقية (حتى معاملات ذهب كبيرة) مع رفض أي مبلغ بهذا الحجم غير الواقعي - نفس مبدأ
+// MAX_REASONABLE_QUANTITY أعلاه، مش سقف تشغيلي حقيقي.
+const MAX_REASONABLE_MONEY_AMOUNT = 5_000_000;
 // مراجعة خارجية خامسة أكّدت إن بدء شفت بتاريخ مستقبلي كان يُقبل من الخادم بلا أي رفض (لو ساعة
 // الجهاز متقدمة بالخطأ، كل حسابات الشفت/المبيعات/المصاريف المرتبطة بيه تتبوّظ). نسمح بفارق بسيط
 // (دقيقتين) لاختلاف ساعات الأجهزة الطبيعي، ونرفض أي بداية شفت أبعد من كده في المستقبل.
@@ -395,6 +400,7 @@ async function handleAuthRefresh(req, env) {
 async function handleAuthLogout(req, env) {
   const b = await req.json().catch(() => ({}));
   const refreshToken = String(b.refreshToken || "");
+  let epochBumped = false;
   if (refreshToken) {
     const hash = await sha256(refreshToken);
     const tokenRow = await env.DB.prepare("SELECT username,company_code FROM refresh_tokens WHERE token_hash=?").bind(hash).first();
@@ -425,6 +431,27 @@ async function handleAuthLogout(req, env) {
       if (ownerRow) {
         await env.DB.prepare("UPDATE owner_users SET token_epoch=token_epoch+1 WHERE lower(username)=lower(?) AND company_code=?")
           .bind(ownerRow.username, ownerRow.company_code).run();
+        epochBumped = true;
+      }
+    }
+  }
+  // مراجعة خارجية تاسعة (بند 12): تسجيل الخروج بلا refreshToken (مثلًا عميل أرسل الطلب بدونه، أو
+  // فقد الـرifresh توكن محليًا) كان يرجّع "success" بصمت دون أي إلغاء فعلي - التوكن القديم يفضل
+  // صالحًا حتى نهاية عمره الطبيعي (~30 دقيقة). إذا لسه ما تم إلغاء أي epoch (مفيش refreshToken، أو
+  // معاملته فشلت)، نحاول نستخرج هوية المستخدم من نفس الـAccess Token المُرسَل في الـHeader (حتى لو
+  // كان صالحًا وقت الطلب) ونُلغيه بنفس آلية رفع الـepoch - فيبقى تسجيل الخروج فعّالًا دايمًا بغض
+  // النظر عمّا أرسله العميل في جسم الطلب.
+  if (!epochBumped) {
+    const authHeader = req.headers.get("Authorization") || "";
+    if (authHeader.startsWith("Bearer ")) {
+      const payload = await verifyToken(env, authHeader.slice(7).trim());
+      if (payload && payload.sub) {
+        const companyCode = String(payload.companyCode || "MAIN").toUpperCase();
+        const ownerRow = await lookupUserForCompany(env, payload.sub, companyCode);
+        if (ownerRow) {
+          await env.DB.prepare("UPDATE owner_users SET token_epoch=token_epoch+1 WHERE lower(username)=lower(?) AND company_code=?")
+            .bind(ownerRow.username, ownerRow.company_code).run();
+        }
       }
     }
   }
@@ -515,6 +542,31 @@ async function isCompanyBranchValid(env, auth, rawBranch) {
 }
 
 function ledgerKeyPart(s) { return String(s ?? "").trim().toUpperCase(); }
+
+// مراجعة خارجية تاسعة (تجربة حية، بند 2 - أخطر بند بعد الخصم السالب): حركات المخزون (بيع/مرتجع/
+// مشتريات/تعديل مشتريات) كانت بتتجاهل بالكامل (لا رفض، لا تسجيل) لو الحدث مفيهوش "WarehouseName" -
+// وده بالظبط شكل كل مبيعات الموبايل/الويب (واجهتهم مبتبعتش اسم مخزن أصلًا). النتيجة: مبيعات
+// الموبايل (أ) ما كانتش بترفض حتى لو الرصيد صفر، و(ب) ما كانتش بتتسجل في الدفتر خالص - فحتى حماية
+// الويندوز بتشتغل بعدها على رقم رصيد غلط (الدفتر مش شايف مبيعات الموبايل). الحل: لو اسم المخزن غايب
+// من الحدث، نستنتج "مخزن افتراضي" للفرع من stock_ledger نفسه بدل ما نتجاهل الحركة تمامًا:
+//  - لو فيه اسم مخزن واحد بس مسجّل لهذا الفرع فعلًا → نستخدمه (الحالة الشائعة: فرع بمخزن واحد).
+//  - لو مفيش أي اسم مسجّل لسه (فرع جديد كليًا) → نستخدم اسمًا ثابتًا معروفًا كمخزن افتراضي.
+//  - لو فيه أكتر من اسم (فرع متعدد المخازن فعليًا) → تخمين (الأكبر رصيدًا إجماليًا، الأرجح يكون هو
+//    الرئيسي) - حالة نادرة ومحدودة، تحسين كبير عن التجاهل الكامل السابق لكنه مش حل نهائي 100% لهذه
+//    الحالة تحديدًا (تحتاج الموبايل يبعت اسم مخزن صريح مستقبلًا لحسمها بدقة كاملة).
+const DEFAULT_FALLBACK_WAREHOUSE_NAME = "الرئيسي";
+async function resolveFallbackWarehouseName(env, companyCode, branchCode) {
+  const bc = ledgerKeyPart(branchCode);
+  const rows = await env.DB.prepare(
+    "SELECT warehouse_name, SUM(quantity) qty FROM stock_ledger WHERE company_code=? AND branch_code=? GROUP BY warehouse_name"
+  ).bind(companyCode, bc).all();
+  const results = rows.results || [];
+  if (results.length === 0) return DEFAULT_FALLBACK_WAREHOUSE_NAME;
+  if (results.length === 1) return results[0].warehouse_name;
+  let best = results[0].warehouse_name, bestQty = -Infinity;
+  for (const r of results) { const q = Number(r.qty) || 0; if (q > bestQty) { bestQty = q; best = r.warehouse_name; } }
+  return best;
+}
 
 // يطبّق مجموعة حركات مخزون (بيع/مرتجع/مشتريات/تحويل) تخص حدثًا واحدًا على stock_ledger بشكل ذرّي.
 // كل حركة = {branchCode, warehouseName, barcode, delta} (دلتا سالبة = خصم، موجبة = إضافة).
@@ -623,6 +675,17 @@ async function handlePush(req, env, auth) {
       continue;
     }
 
+    // مراجعة خارجية تاسعة (تجربة حية، بند 4 - حقن مخزون مجاني): حدث "StockDelta" (مسار احتياطي/
+    // قديم بحمولة مسطّحة) كان يُقبل من أي جهاز يحمل مفتاح الفرع، بدون أي قيد صلاحية، ويزيد/ينقص
+    // الدفتر المركزي مباشرة بأي كمية - أي جهاز بالفرع كان يقدر يخترع مخزون بلا حدود. نفس القيد
+    // المطبَّق أصلًا على Transfer (صاحب الشركة/مدير النظام فقط) - التعديلات العادية للمخزون المفروض
+    // تمر عبر Purchase/PurchaseEdit/StockAdjustment الموثّقة، لا عبر هذا المسار الاحتياطي.
+    if (type === "StockDelta" && !ownerOrAdmin) {
+      rejected.push({ eventId, reason: "تعديل المخزون المباشر غير متاح إلا لصاحب الشركة أو مدير النظام" });
+      await log(env, upperBranch, "push", type, 1, "blocked", "محاولة StockDelta بدون صلاحية المالك/المدير", auth.companyCode);
+      continue;
+    }
+
     if (type === "Transfer" && !ownerOrAdmin) {
       rejected.push({ eventId, reason: "التحويل بين الفروع متاح لصاحب الشركة أو مدير النظام فقط" });
       await log(env, upperBranch, "push", type, 1, "blocked", "محاولة تحويل بين الفروع بدون صلاحية المالك", auth.companyCode);
@@ -679,30 +742,63 @@ async function handlePush(req, env, auth) {
     // المفتوح حاليًا (بهامش بسيط لاختلاف ساعات الأجهزة)، ولا يلمس تاريخًا مستقبليًا إطلاقًا.
     // الهوية هنا مأخوذة من داخل حمولة الحدث نفسها (CashierName/UserName) لأن مصادقة هذا المسار
     // العام (مفتاح الفرع من الويندوز) لا تحمل هوية مستخدم محددة زي توكن الموبايل.
-    if ((type === "Sale" || type === "Return") && op === "Create") {
+    //
+    // مراجعة خارجية تاسعة (تجربة حية، بندين 3 و5): هذا الفحص كان (أ) مقصورًا على Sale/Return بس -
+    // المصروف ومشتريات المحل ومدفوعات التجار كانت تهرب منه بالكامل بتاريخ قديم، و(ب) كان بيعتمد
+    // كليًا على اسم الكاشير المذكور داخل الحدث - اسم فاضي، أو اسم شخص (مدير مثلًا) ملوش شفت مفتوح
+    // أصلًا، كانا الاتنين بيخلّوا الفحص يتخطّى بالكامل (مفيش حتى رفض). دلوقتي: (أ) الفحص بيغطي
+    // Expense/ShopPurchase/TraderPayment كمان بنفس المنطق، و(ب) لو مفيش اسم أو الاسم المذكور ملوش
+    // شفت مفتوح، بنستخدم أقرب (أبكر) شفت مفتوح في الفرع ككل كخط دفاع احتياطي (getEarliestOpenShiftStartForBranch)
+    // بدل ما نسيب الفحص يتخطّى بصمت.
+    if ((type === "Sale" || type === "Return" || type === "Expense" || type === "ShopPurchase" || type === "TraderPayment") && op === "Create") {
       let dateCheckPayload = null;
       try { dateCheckPayload = JSON.parse(payload); } catch { dateCheckPayload = null; }
       if (dateCheckPayload && typeof dateCheckPayload === "object") {
-        const entity = dateCheckPayload.Sale ?? dateCheckPayload.sale ?? dateCheckPayload;
-        const createdAtRaw = String(entity?.CreatedAt ?? entity?.createdAt ?? "");
-        const actorName = String(
-          entity?.CashierName ?? entity?.cashierName ?? entity?.EmployeeName ?? entity?.employeeName ??
-          entity?.UserName ?? entity?.userName ?? dateCheckPayload?.UserName ?? dateCheckPayload?.userName ?? ""
-        ).trim();
-        if (createdAtRaw && actorName) {
+        const createdAtRaw = extractEventTimestamp(type, dateCheckPayload, null);
+        const actorName = extractEventActor({ device_id: device }, dateCheckPayload);
+        if (createdAtRaw) {
           const createdMs = Date.parse(createdAtRaw);
           if (Number.isFinite(createdMs)) {
-            const pseudoAuth = { companyCode: auth.companyCode, username: actorName, displayName: actorName };
-            const openShift = await getOpenShiftForUser(env, pseudoAuth, upperBranch);
-            if (openShift) {
-              const startedMs = Date.parse(openShift.startedAt);
-              if (Number.isFinite(startedMs) && (startedMs - createdMs) > SHIFT_FUTURE_TOLERANCE_MS) {
-                rejected.push({ eventId, reason: "لا يمكن تسجيل عملية بتاريخ سابق على بدء الشفت الحالي - تحقق من ساعة الجهاز وتوقيته" });
-                await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} بتاريخ سابق على بدء شفت ${actorName} (${createdAtRaw} قبل ${openShift.startedAtRaw})`, auth.companyCode);
-                continue;
+            let startedMs = null, startedAtRawForLog = null, baselineKind = null;
+            if (actorName) {
+              const pseudoAuth = { companyCode: auth.companyCode, username: actorName, displayName: actorName };
+              const openShift = await getOpenShiftForUser(env, pseudoAuth, upperBranch);
+              if (openShift) {
+                startedMs = Date.parse(openShift.startedAt);
+                startedAtRawForLog = openShift.startedAtRaw;
+                baselineKind = `شفت ${actorName}`;
               }
             }
+            if (startedMs === null || !Number.isFinite(startedMs)) {
+              const branchBaseline = await getEarliestOpenShiftStartForBranch(env, auth.companyCode, upperBranch);
+              if (branchBaseline) {
+                startedMs = branchBaseline.startedAtMs;
+                startedAtRawForLog = new Date(branchBaseline.startedAtMs).toISOString();
+                baselineKind = "أقرب شفت مفتوح في الفرع (لا يوجد اسم كاشير صالح أو شفت مفتوح له)";
+              }
+            }
+            if (startedMs !== null && Number.isFinite(startedMs) && (startedMs - createdMs) > SHIFT_FUTURE_TOLERANCE_MS) {
+              rejected.push({ eventId, reason: "لا يمكن تسجيل عملية بتاريخ سابق على بدء الشفت الحالي - تحقق من ساعة الجهاز وتوقيته" });
+              await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} بتاريخ سابق على بدء ${baselineKind} (${createdAtRaw} قبل ${startedAtRawForLog})`, auth.companyCode);
+              continue;
+            }
           }
+        }
+      }
+    }
+
+    // مراجعة خارجية تاسعة (تجربة حية، بند 10): سقف منطقي أعلى لمبلغ المصروف/مشتريات المحل/مدفوعات
+    // التجار - كان مفيش أي حد أقصى، فمصروف بمليار كان يُقبل ويبوّظ تقرير الشفت كله بمجرد غلطة كتابة.
+    if (op === "Create" && (type === "Expense" || type === "ShopPurchase" || type === "TraderPayment")) {
+      let amtPayload = null;
+      try { amtPayload = JSON.parse(payload); } catch { amtPayload = null; }
+      if (amtPayload && typeof amtPayload === "object") {
+        const expense = amtPayload.Expense ?? amtPayload.expense ?? amtPayload;
+        const amount = Number(expense.Amount ?? expense.amount ?? amtPayload.Amount ?? amtPayload.amount ?? amtPayload.Total ?? amtPayload.total ?? amtPayload.Price ?? amtPayload.price ?? 0);
+        if (Number.isFinite(amount) && Math.abs(amount) > MAX_REASONABLE_MONEY_AMOUNT) {
+          rejected.push({ eventId, reason: `المبلغ (${amount}) أكبر من الحد المنطقي المسموح به` });
+          await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} بمبلغ غير منطقي (${amount})`, auth.companyCode);
+          continue;
         }
       }
     }
@@ -737,7 +833,11 @@ async function handlePush(req, env, auth) {
     // تحويل مفيهوش رصيد كافٍ (لصنف ومخزن متتبَّعين فعلًا)، يُرفض الحدث بالكامل هنا ومايتسجلش في
     // events أصلًا، فمينفعش المخزون ينزل تحت الصفر بسبب عمليتين متزامنتين على نفس الصنف.
     let appliedLedgerMovements = null;
-    if (op === "Create" && (type === "Sale" || type === "Return" || type === "Purchase" || type === "Transfer" || type === "PurchaseEdit" || type === "StockDelta")) {
+    // مراجعة خارجية تاسعة (تجربة حية، بند 8): الجرد (StockAdjustment) ما كانش متوصّل بالدفتر
+    // المركزي إطلاقًا - لما مدير يصحّح كمية بالجرد، الدفتر كان فاضل على رقمه القديم، فحماية
+    // البيع-فوق-الموجود كانت بتشتغل برقم غلط. دلوقتي StockAdjustment بيتوصّل بنفس طريقة بقية
+    // الأنواع (راجع فرعه تحت).
+    if (op === "Create" && (type === "Sale" || type === "Return" || type === "Purchase" || type === "Transfer" || type === "PurchaseEdit" || type === "StockDelta" || type === "StockAdjustment")) {
       let ledgerPayload = null;
       try { ledgerPayload = JSON.parse(payload); } catch { ledgerPayload = null; }
       if (ledgerPayload && typeof ledgerPayload === "object") {
@@ -756,12 +856,30 @@ async function handlePush(req, env, auth) {
             ];
           }
         } else if (type === "PurchaseEdit") {
-          // تعديل فاتورة مشتريات موجودة (راجع commit d372ba7 اللي وصفها كبند مؤجَّل صراحةً).
+          // مراجعة خارجية تاسعة (تجربة حية، بند 4 - حقن مخزون مجاني، الطريق الأول): تعديل فاتورة
+          // مشتريات برقم فاتورة مش موجود أصلًا كان يُقبل ويزيد الدفتر مباشرة من غير أي تحقق - أي
+          // جهاز بمفتاح الفرع يقدر يخترع مخزون بلا حدود. لازم نتأكد إن الفاتورة الأصلية (حدث
+          // Purchase/Create حقيقي بنفس الرقم في نفس الفرع) موجودة فعلًا قبل قبول أي تعديل عليها.
+          const peInvoiceEntity = ledgerPayload.Purchase ?? ledgerPayload.purchase ?? ledgerPayload;
+          const peInvoiceNo = String(peInvoiceEntity?.InvoiceNo ?? peInvoiceEntity?.invoiceNo ?? peInvoiceEntity?.InvoiceNumber ?? peInvoiceEntity?.invoiceNumber ?? "").trim();
+          if (!peInvoiceNo) {
+            rejected.push({ eventId, reason: "رقم فاتورة المشتريات الأصلية مطلوب لتعديلها" });
+            await log(env, upperBranch, "push", type, 1, "blocked", "رفض PurchaseEdit بلا رقم فاتورة أصلية", auth.companyCode);
+            continue;
+          }
+          const originalPurchase = await env.DB.prepare(
+            "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Purchase' AND operation='Create' AND held=0 AND json_valid(payload) AND UPPER(TRIM(COALESCE(json_extract(payload,'$.Purchase.InvoiceNo'),json_extract(payload,'$.purchase.invoiceNo'),json_extract(payload,'$.Purchase.InvoiceNumber'),json_extract(payload,'$.purchase.invoiceNumber'),json_extract(payload,'$.InvoiceNo'),json_extract(payload,'$.invoiceNo'))))=UPPER(TRIM(?)) LIMIT 1"
+          ).bind(auth.companyCode, upperBranch, peInvoiceNo).first();
+          if (!originalPurchase) {
+            rejected.push({ eventId, reason: `فاتورة المشتريات الأصلية "${peInvoiceNo}" غير موجودة - لا يمكن تعديل فاتورة غير مسجَّلة` });
+            await log(env, upperBranch, "push", type, 1, "blocked", `رفض PurchaseEdit لفاتورة غير موجودة (${peInvoiceNo})`, auth.companyCode);
+            continue;
+          }
           // الحمولة (PurchasesHistory.cs) بقت تحمل WarehouseName + Adjustments:[{Barcode,Delta}]
           // (فرق الكمية بعلامته - موجب = زيادة بالفاتورة = زيادة مخزون، سالب = تنقيص). لو
-          // WarehouseName ناقص (إصدار ويندوز أقدم من هذه الجولة)، نتجاهل الحركات بأمان بنفس
-          // مبدأ Purchase القديم - بلا رفض، بلا تتبُّع.
-          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName;
+          // WarehouseName ناقص (موبايل/ويب، أو إصدار ويندوز أقدم)، نستنتج مخزنًا افتراضيًا بدل
+          // التجاهل الكامل (مراجعة تاسعة - بند 2).
+          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
           const adjustments = Array.isArray(ledgerPayload.Adjustments) ? ledgerPayload.Adjustments : (Array.isArray(ledgerPayload.adjustments) ? ledgerPayload.adjustments : []);
           if (warehouseName) {
             movements = adjustments
@@ -771,19 +889,29 @@ async function handlePush(req, env, auth) {
         } else if (type === "StockDelta") {
           // حدث قديم/احتياطي (راجع التعليق في AuthAndSyncServices.cs) - حمولة مسطّحة
           // {Barcode, Quantity, WarehouseName} بلا تغليف. Quantity هنا فرق مباشر بعلامته (مش
-          // "كمية بيع" محتاجة قلب إشارة)، فمطابقة تمامًا لنفس دلالة التطبيق المحلي.
-          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName;
+          // "كمية بيع" محتاجة قلب إشارة)، فمطابقة تمامًا لنفس دلالة التطبيق المحلي. (تقييد الصلاحية
+          // لهذا النوع - بند 4، مراجعة تاسعة - مفروض فوق في فحص mallWriteOps/isOwnerOrAdminActor.)
+          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
           const barcode = ledgerPayload.Barcode ?? ledgerPayload.barcode;
           const qty = Number(ledgerPayload.Quantity ?? ledgerPayload.quantity);
           if (warehouseName && barcode && Number.isFinite(qty) && qty !== 0) {
             movements = [{ branchCode: upperBranch, warehouseName, barcode, delta: qty }];
           }
+        } else if (type === "StockAdjustment") {
+          // الجرد (تسوية المخزون - بند 8، مراجعة تاسعة): حمولة مسطّحة {Barcode, delta} بلا اسم
+          // مخزن إطلاقًا (الواجهة الحالية ما بتبعتوش) - نفس مبدأ resolveFallbackWarehouseName.
+          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
+          const barcode = ledgerPayload.Barcode ?? ledgerPayload.barcode;
+          const qty = Number(ledgerPayload.delta ?? ledgerPayload.Delta);
+          if (warehouseName && barcode && Number.isFinite(qty) && qty !== 0) {
+            movements = [{ branchCode: upperBranch, warehouseName, barcode, delta: qty }];
+          }
         } else {
           const items = Array.isArray(ledgerPayload.Items) ? ledgerPayload.Items : (Array.isArray(ledgerPayload.items) ? ledgerPayload.items : []);
-          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName;
-          // ملاحظة صريحة: حدث "Purchase" من إصدارات ويندوز أقدم من هذه الجولة ما كانش بيبعت
-          // WarehouseName إطلاقًا - لو ناقص، كل حركاته هتتجاهل هنا (لا رفض، لا تتبُّع) لحد ما
-          // الجهاز يُحدَّث لإصدار بيبعته.
+          // مراجعة خارجية تاسعة (تجربة حية، أخطر بند بعد الخصم السالب - بند 2): واجهة الموبايل/الويب
+          // لا ترسل WarehouseName إطلاقًا، فكل مبيعاتها كانت تتجاهل هنا بالكامل (لا رفض عند نقص
+          // الرصيد، ولا تسجيل في الدفتر) - راجع resolveFallbackWarehouseName أعلاه لتفاصيل الاستنتاج.
+          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
           const sign = type === "Sale" ? -1 : 1; // بيع = خصم، مرتجع/مشتريات = إضافة
           movements = items.map(it => ({
             branchCode: upperBranch, warehouseName,
@@ -1544,7 +1672,9 @@ async function getOpenShiftForUser(env, auth, branch) {
       const isOpenRow = (row.operation === "Start" || row.operation === "Upsert") && status !== "closed";
       if (isOpenRow) {
         const startedAtRaw = String(shift.StartedAt || shift.startedAt || row.created_at || "");
-        return { startedAt: normalizeIsoComparable(startedAtRaw), startedAtRaw };
+        // id الصف نفسه (ترقيم events التلقائي أحادي الاتجاه وبلا تعادل) بيتبعت مع النتيجة - بند 6،
+        // مراجعة تاسعة، تفاصيل الاستخدام في calculateShiftTotalsForUser تحت.
+        return { id: row.id, startedAt: normalizeIsoComparable(startedAtRaw), startedAtRaw };
       }
       return null;
     }
@@ -1555,9 +1685,63 @@ async function getOpenShiftForUser(env, auth, branch) {
   return null;
 }
 
-async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
+// مراجعة خارجية تاسعة (تجربة حية، بند 5): فحص التاريخ القديم للويندوز (أسفل، في handlePush) كان
+// بيعتمد بالكامل على اسم كاشير اختياري داخل الفاتورة/الحدث نفسه - لو الاسم فاضي، أو كان اسم شخص
+// ملوش شفت مفتوح أصلًا (مدير مثلًا)، الفحص كان بيتخطّى بالكامل (لا رفض). هنا بنوفّر خط دفاع احتياطي:
+// أقرب (أبكر) وقت بدء بين كل الشفتات المفتوحة حاليًا في الفرع ككل، بغضّ النظر عن صاحبها - يُستخدم
+// كخط أساس للمقارنة لما مفيش اسم مذكور أو الاسم المذكور ملوش شفت مفتوح نقدر نلاقيه. المنطق: لو
+// الحدث بتاريخ أقدم من بداية أقدم شفت مفتوح حاليًا في الفرع، فهو بالتأكيد قبل بداية أي شفت نشط الآن.
+async function getEarliestOpenShiftStartForBranch(env, companyCode, branch) {
+  if (!branch || branch === "ALL") return null;
+  const PAGE_SIZE = SHIFT_SCAN_LIMIT;
+  const MAX_PAGES = 200;
+  let cursorId = null;
+  const seenUsers = new Set();
+  let earliestMs = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const rs = cursorId == null
+      ? await env.DB.prepare(
+          "SELECT id,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 ORDER BY id DESC LIMIT ?"
+        ).bind(companyCode, branch, PAGE_SIZE).all()
+      : await env.DB.prepare(
+          "SELECT id,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 AND id<? ORDER BY id DESC LIMIT ?"
+        ).bind(companyCode, branch, cursorId, PAGE_SIZE).all();
+    const rows = rs.results || [];
+    if (rows.length === 0) break;
+    for (const row of rows) {
+      const p = eventPayload(row.payload);
+      const shift = p?.Shift || p?.shift || {};
+      const deviceActor = String(row.device_id || "").startsWith("android:") ? String(row.device_id).slice(8).trim() : "";
+      const shiftUser = (String(p?.UserName || p?.userName || "").trim() || deviceActor || `#${row.id}`).toLowerCase();
+      // أحدث حدث Shift لكل مستخدم (بترتيب id تنازلي) هو اللي يحدد حالته الحالية - أي حدث أقدم لنفس
+      // المستخدم يُتجاهل حتى لا نخطئ شفتًا مُغلقًا فعلًا كأنه ما زال مفتوحًا.
+      if (seenUsers.has(shiftUser)) continue;
+      seenUsers.add(shiftUser);
+      const status = String(shift.Status || shift.status || "").trim().toLowerCase();
+      const isOpenRow = (row.operation === "Start" || row.operation === "Upsert") && status !== "closed";
+      if (isOpenRow) {
+        const startedAtRaw = String(shift.StartedAt || shift.startedAt || row.created_at || "");
+        const startedMs = Date.parse(normalizeIsoComparable(startedAtRaw));
+        if (Number.isFinite(startedMs) && (earliestMs === null || startedMs < earliestMs)) earliestMs = startedMs;
+      }
+    }
+    if (rows.length < PAGE_SIZE) break;
+    cursorId = rows[rows.length - 1].id;
+  }
+  return earliestMs === null ? null : { startedAtMs: earliestMs };
+}
+
+async function calculateShiftTotalsForUser(env, auth, branch, startedAt, startRowId) {
   const startMs = new Date(startedAt || "").getTime();
   if (!Number.isFinite(startMs)) return { cashSales: 0, cardSales: 0, traderPayments: 0, shopPurchases: 0, generalExpenses: 0, otherExpenses: 0, totalExpenses: 0 };
+  // مراجعة خارجية تاسعة (تجربة حية، بند 6 - ازدواج محاسبي): المقارنة الأصلية كانت تعتمد بالكامل على
+  // الطابع الزمني (مقرَّب لأقرب ثانية كاملة عمدًا - راجع التعليق تحت)، فلما شفت بيتقفل وواحد جديد
+  // بيتفتح في نفس الثانية بالظبط، بيع حصل فعلًا *قبل* الإقفال (واتحسب في تقرير الشفت القديم) كان
+  // بيتحسب *تاني* في تقرير الشفت الجديد لأن طابعه الزمني المقرَّب بيقع في نفس الثانية اللي بدأ فيها
+  // الشفت الجديد. الحل: id الصف في events ترقيم تلقائي أحادي الاتجاه وبلا تعادل أبدًا (على عكس
+  // الطابع الزمني)، فهو حد فاصل حقيقي 100% بين "قبل بداية هذا الشفت" و"بعدها" - نستخدمه كفاصل أساسي
+  // (id > startRowId) لما يكون متاحًا، بدل الاعتماد على الطابع الزمني المقرَّب وحده.
+  const useRowIdBoundary = Number.isFinite(startRowId);
   // Event timestamps go through normalizeIsoComparable, which truncates to whole-second
   // precision (no milliseconds). startMs above keeps full millisecond precision from the
   // shift's raw StartedAt. Comparing them directly would wrongly exclude a legitimate
@@ -1597,9 +1781,17 @@ async function calculateShiftTotalsForUser(env, auth, branch, startedAt) {
     totalScanned += rows.length;
     for (const row of rows) {
       const p = eventPayload(row.payload);
-      const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
-      const eventMs = new Date(stamp || row.created_at || "").getTime();
-      if (!Number.isFinite(eventMs) || eventMs < startMsFloored) continue;
+      if (useRowIdBoundary) {
+        // الفاصل الدقيق (بند 6 أعلاه): أي حدث بـid أقل من أو يساوي id حدث بداية هذا الشفت نفسه
+        // يخص بالتأكيد ما قبله (شفت سابق أو نقطة زمنية قبل البدء)، بغضّ النظر عن تطابق الطابع
+        // الزمني المقرَّب. هذا يمنع احتساب نفس الحدث مرتين عبر حدي شفتين متتاليين فتحا/أُغلقا في
+        // نفس الثانية.
+        if (row.id <= startRowId) continue;
+      } else {
+        const stamp = extractEventTimestamp(row.entity_type, p, row.created_at);
+        const eventMs = new Date(stamp || row.created_at || "").getTime();
+        if (!Number.isFinite(eventMs) || eventMs < startMsFloored) continue;
+      }
       const actor = extractEventActor(row, p);
       if (!actorMatchesUser(actor, auth.username, auth.displayName)) continue;
 
@@ -1911,11 +2103,33 @@ async function handleMobileOperations(req, url, env, auth) {
       const discount = Number(sale.Discount ?? sale.discount ?? 0) || 0;
       const tax = Number(sale.Tax ?? sale.tax ?? 0) || 0;
       const declaredTotal = Number(sale.Total ?? sale.total ?? b.payload.Total ?? 0) || 0;
+      // مراجعة خارجية تاسعة (تجربة حية، أخطر بند): الفحص السابق كان بيتأكد إن الإجمالي المُدخل
+      // بيطابق "الأصناف - الخصم + الضريبة" حسابيًا بس - من غير ما يتأكد إن الخصم أو الضريبة نفسهم
+      // منطقيين. فاتورة بأصناف قيمتها 100 وخصم 250 بتطلع إجمالي -150، وده بيطابق المعادلة حسابيًا
+      // فكان بيتقبل. النتيجة: كاشير يقدر "يبيع" بإجمالي سالب، الدرج يدفع للعميل فعليًا، وتقرير
+      // الشفت (اللي بيجمع إجمالي الفواتير) بيطلع عكس اللي حصل في الدرج تمامًا - باب اختلاس. لازم:
+      // (أ) الخصم ما يتعديش قيمة الأصناف (مينفعش خصم أكبر من السعر يقلب الإجمالي سالب)، (ب) الضريبة
+      // ما تكونش سالبة (ضريبة سالبة = خصم مقنّع بيتفادى فحص الخصم)، (ج) الإجمالي النهائي لازم يكون
+      // أكبر من صفر - بيع بإجمالي صفر أو سالب مالوش معنى تجاري حقيقي.
+      if (discount < 0) {
+        return { status: 400, body: { error: "الخصم لا يمكن أن يكون سالبًا" } };
+      }
+      if (discount > computedSubtotal + 0.5) {
+        return { status: 400, body: { error: `الخصم (${discount}) أكبر من إجمالي الأصناف (${computedSubtotal})` } };
+      }
+      if (tax < 0) {
+        return { status: 400, body: { error: "الضريبة لا يمكن أن تكون سالبة" } };
+      }
       const expectedTotal = roundMoney(computedSubtotal - discount + tax);
       // Small tolerance for legitimate floating-point/rounding drift across client
       // implementations, not a loophole wide enough to hide a real discrepancy.
       if (Math.abs(expectedTotal - roundMoney(declaredTotal)) > 0.5) {
         return { status: 400, body: { error: `إجمالي الفاتورة (${declaredTotal}) لا يطابق مجموع الأصناف بعد الخصم والضريبة (المتوقع ${expectedTotal})` } };
+      }
+      // ملحوظة: صفر مقبول عمدًا (صنف مجاني/هدية - حالة مدعومة أصلًا ومُختبرة في هذا الملف)؛
+      // الرفض هنا على السالب فقط، وهو ما لا معنى تجاريًا له إطلاقًا.
+      if (roundMoney(declaredTotal) < 0) {
+        return { status: 400, body: { error: "إجمالي الفاتورة لا يمكن أن يكون سالبًا" } };
       }
     }
   }
@@ -1994,7 +2208,7 @@ async function handleMobileOperations(req, url, env, auth) {
     if (operation === "Close") {
       const openShift = await getOpenShiftForUser(env, auth, branch);
       if (openShift) {
-        const totals = await calculateShiftTotalsForUser(env, auth, branch, openShift.startedAtRaw || openShift.startedAt);
+        const totals = await calculateShiftTotalsForUser(env, auth, branch, openShift.startedAtRaw || openShift.startedAt, openShift.id);
         const shift = (b.payload.Shift ?? b.payload.shift ?? {}) ;
         shift.Status = "Closed";
         shift.StartedAt = openShift.startedAtRaw || openShift.startedAt;
@@ -2328,7 +2542,7 @@ async function handleAdmin(req, url, env, auth) {
   // إعادة بناء الشركة بالكامل في كل مرة هي الطريقة الوحيدة المضمونة الصحة والاكتمال هنا.
   if (path === "/api/admin/stock-ledger/rebuild" && m === "POST") {
     const rows = (await env.DB.prepare(
-      "SELECT branch_code,entity_type,payload FROM events WHERE company=? AND held=0 AND operation='Create' AND entity_type IN ('Sale','Return','Purchase','Transfer','PurchaseEdit','StockDelta') AND json_valid(payload)"
+      "SELECT branch_code,entity_type,payload FROM events WHERE company=? AND held=0 AND operation='Create' AND entity_type IN ('Sale','Return','Purchase','Transfer','PurchaseEdit','StockDelta','StockAdjustment') AND json_valid(payload)"
     ).bind(auth.companyCode).all()).results || [];
     const totals = new Map(); // key: branch|warehouse|barcode -> qty
     const bump = (branchCode, warehouseName, barcode, delta) => {
@@ -2337,6 +2551,13 @@ async function handleAdmin(req, url, env, auth) {
       const key = bc + "|" + wh + "|" + bar;
       totals.set(key, (totals.get(key) || 0) + delta);
     };
+    // مراجعة خارجية تاسعة (بند 2/8): المسار الحي (handlePush) بقى يستنتج "مخزن افتراضي" من حالة
+    // stock_ledger نفسها لحظيًا لما WarehouseName يكون غايبًا (resolveFallbackWarehouseName). عشان
+    // إعادة البناء هنا تنتج نفس الرصيد بالظبط، لازم نطبّق نفس المبدأ: الصفوف اللي فيها اسم مخزن
+    // صريح تُطبَّق أولًا (تمامًا كالسابق)، وبعدين نحدد لكل فرع "المخزن الافتراضي" من إجمالي الصفوف
+    // الصريحة لنفس الفرع (نفس منطق resolveFallbackWarehouseName: اسم واحد → هو، صفر أسماء → الاسم
+    // الثابت، أكتر من اسم → الأكبر رصيدًا)، ثم نطبّق الصفوف الناقصة الاسم في تمريرة ثانية.
+    const deferredRows = [];
     for (const row of rows) {
       let p = null; try { p = JSON.parse(row.payload); } catch { continue; }
       if (!p || typeof p !== "object") continue;
@@ -2345,21 +2566,50 @@ async function handleAdmin(req, url, env, auth) {
         const fromWh = p.FromWarehouseName ?? p.fromWarehouseName, toWh = p.ToWarehouseName ?? p.toWarehouseName;
         const barcode = p.Barcode ?? p.barcode, qty = Number(p.Quantity ?? p.quantity);
         if (barcode && Number.isFinite(qty) && qty > 0) { bump(fromBranch, fromWh, barcode, -qty); bump(toBranch, toWh, barcode, qty); }
-      } else if (row.entity_type === "PurchaseEdit") {
-        // لازم يطابق تمامًا نفس استخراج handlePush الحي (راجع commit الحالي) وإلا إعادة البناء
-        // هتنتج رصيدًا مختلفًا عن اللي كان قائمًا فعليًا من المعالجة اللحظية.
-        const warehouseName = p.WarehouseName ?? p.warehouseName;
+        continue;
+      }
+      const explicitWarehouseName = p.WarehouseName ?? p.warehouseName;
+      if (!explicitWarehouseName) { deferredRows.push({ row, p }); continue; }
+      if (row.entity_type === "PurchaseEdit") {
         const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : (Array.isArray(p.adjustments) ? p.adjustments : []);
-        if (warehouseName) {
-          for (const a of adjustments) bump(row.branch_code, warehouseName, a.Barcode ?? a.barcode, Number(a.Delta ?? a.delta));
-        }
-      } else if (row.entity_type === "StockDelta") {
-        const warehouseName = p.WarehouseName ?? p.warehouseName;
-        const barcode = p.Barcode ?? p.barcode, qty = Number(p.Quantity ?? p.quantity);
-        if (warehouseName) bump(row.branch_code, warehouseName, barcode, qty);
+        for (const a of adjustments) bump(row.branch_code, explicitWarehouseName, a.Barcode ?? a.barcode, Number(a.Delta ?? a.delta));
+      } else if (row.entity_type === "StockDelta" || row.entity_type === "StockAdjustment") {
+        const barcode = p.Barcode ?? p.barcode;
+        const qty = Number(row.entity_type === "StockAdjustment" ? (p.delta ?? p.Delta) : (p.Quantity ?? p.quantity));
+        bump(row.branch_code, explicitWarehouseName, barcode, qty);
       } else {
         const items = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
-        const warehouseName = p.WarehouseName ?? p.warehouseName;
+        const sign = row.entity_type === "Sale" ? -1 : 1;
+        for (const it of items) bump(row.branch_code, explicitWarehouseName, it.Barcode ?? it.barcode, sign * Number(it.Quantity ?? it.quantity));
+      }
+    }
+    // تحديد المخزن الافتراضي لكل فرع من إجمالي الصفوف الصريحة (نفس مبدأ resolveFallbackWarehouseName)
+    const branchWarehouseTotals = new Map(); // branch -> Map(warehouse -> qty)
+    for (const [key, qty] of totals) {
+      const [bc, wh] = key.split("|");
+      if (!branchWarehouseTotals.has(bc)) branchWarehouseTotals.set(bc, new Map());
+      const m2 = branchWarehouseTotals.get(bc);
+      m2.set(wh, (m2.get(wh) || 0) + qty);
+    }
+    const fallbackWarehouseForBranch = (bc) => {
+      const m2 = branchWarehouseTotals.get(bc);
+      if (!m2 || m2.size === 0) return DEFAULT_FALLBACK_WAREHOUSE_NAME;
+      if (m2.size === 1) return [...m2.keys()][0];
+      let best = null, bestQty = -Infinity;
+      for (const [wh, qty] of m2) { if (qty > bestQty) { bestQty = qty; best = wh; } }
+      return best;
+    };
+    for (const { row, p } of deferredRows) {
+      const warehouseName = fallbackWarehouseForBranch(ledgerKeyPart(row.branch_code));
+      if (row.entity_type === "PurchaseEdit") {
+        const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : (Array.isArray(p.adjustments) ? p.adjustments : []);
+        for (const a of adjustments) bump(row.branch_code, warehouseName, a.Barcode ?? a.barcode, Number(a.Delta ?? a.delta));
+      } else if (row.entity_type === "StockDelta" || row.entity_type === "StockAdjustment") {
+        const barcode = p.Barcode ?? p.barcode;
+        const qty = Number(row.entity_type === "StockAdjustment" ? (p.delta ?? p.Delta) : (p.Quantity ?? p.quantity));
+        bump(row.branch_code, warehouseName, barcode, qty);
+      } else {
+        const items = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
         const sign = row.entity_type === "Sale" ? -1 : 1;
         for (const it of items) bump(row.branch_code, warehouseName, it.Barcode ?? it.barcode, sign * Number(it.Quantity ?? it.quantity));
       }

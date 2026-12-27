@@ -1,6 +1,14 @@
 name: Build Cashier Gold iOS
 
 on:
+  # تقرير تاسع (بند 7): بعد تثبيت macos-15 كبريفولت (تقرير ثامن)، فشلت تشغيلتان تاليتان (واحدة push
+  # وواحدة يدوية) بنفس رسالة GitHub بالظبط "The job was not acquired by Runner of type hosted even
+  # after multiple attempts" - يعني المشكلة فعلاً سعة runners الخاصة بـ GitHub نفسها (macOS arm64)،
+  # مش أي إعداد أو كود هنا؛ وتأكد هذا مرة كمان بنجاح تشغيلة يدوية لاحقة على نفس الـcommit في أقل من
+  # دقيقتين وأنتجت IPA فعليًا. بما إن التشغيل التلقائي على كل push بيكرر نفس محاولة الحصول على runner
+  # وبيفشل لنفس السبب الخارج عن إرادتنا (بدل ما يضيف أي قيمة فعلية)، بقى التشغيل الآن يدويًا فقط
+  # (workflow_dispatch) - يُشغَّل وقت الحاجة الفعلية لنسخة iOS، مع إمكانية إعادة المحاولة بسهولة لو
+  # اتصادف وقت ازدحام في الـpool. التشغيل التلقائي على push لسه ممكن يترجع لاحقًا لو سعة GitHub تحسنت.
   workflow_dispatch:
     inputs:
       runner:
@@ -13,8 +21,6 @@ on:
           - macos-15-intel
           - macos-26
           - macos-latest
-  push:
-    branches: [main, master, 'fix/**']
 
 permissions:
   contents: read
