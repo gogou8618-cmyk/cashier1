@@ -445,13 +445,13 @@ export const AnalyticsView: React.FC<Props> = ({
                         {r.name}
                         <div className="text-[10px] font-mono font-normal" style={{ color: 'var(--text-muted)' }}>{r.barcode}</div>
                       </td>
-                      <td className="py-2.5 px-3">{formatQty(r.opening, r.isWeighed)}</td>
-                      <td className="py-2.5 px-3" style={{ color: 'var(--status-error)' }}>{formatQty(r.sold, r.isWeighed)}</td>
-                      <td className="py-2.5 px-3" style={{ color: 'var(--cyan)' }}>{formatQty(r.returned, r.isWeighed)}</td>
-                      <td className="py-2.5 px-3" style={{ color: 'var(--status-online)' }}>{formatQty(r.purchased, r.isWeighed)}</td>
-                      <td className="py-2.5 px-3">{formatQty(r.transferredIn, r.isWeighed)}</td>
-                      <td className="py-2.5 px-3">{formatQty(r.transferredOut, r.isWeighed)}</td>
-                      <td className="py-2.5 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{formatQty(r.closing, r.isWeighed)}</td>
+                      <td className="py-2.5 px-3">{formatQty(r.opening, r.isWeighed, english)}</td>
+                      <td className="py-2.5 px-3" style={{ color: 'var(--status-error)' }}>{formatQty(r.sold, r.isWeighed, english)}</td>
+                      <td className="py-2.5 px-3" style={{ color: 'var(--cyan)' }}>{formatQty(r.returned, r.isWeighed, english)}</td>
+                      <td className="py-2.5 px-3" style={{ color: 'var(--status-online)' }}>{formatQty(r.purchased, r.isWeighed, english)}</td>
+                      <td className="py-2.5 px-3">{formatQty(r.transferredIn, r.isWeighed, english)}</td>
+                      <td className="py-2.5 px-3">{formatQty(r.transferredOut, r.isWeighed, english)}</td>
+                      <td className="py-2.5 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{formatQty(r.closing, r.isWeighed, english)}</td>
                     </tr>
                   ))
                 )}
@@ -676,11 +676,11 @@ export const AnalyticsView: React.FC<Props> = ({
                     {inventoryRows.map((r) => (
                       <tr key={r.barcode}>
                         <td className="py-2 px-3 font-bold">{r.name}</td>
-                        <td className="py-2 px-3">{formatQty(r.opening, r.isWeighed)}</td>
-                        <td className="py-2 px-3">{formatQty(r.sold, r.isWeighed)}</td>
-                        <td className="py-2 px-3">{formatQty(r.returned, r.isWeighed)}</td>
-                        <td className="py-2 px-3">{formatQty(r.purchased, r.isWeighed)}</td>
-                        <td className="py-2 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{formatQty(r.closing, r.isWeighed)}</td>
+                        <td className="py-2 px-3">{formatQty(r.opening, r.isWeighed, english)}</td>
+                        <td className="py-2 px-3">{formatQty(r.sold, r.isWeighed, english)}</td>
+                        <td className="py-2 px-3">{formatQty(r.returned, r.isWeighed, english)}</td>
+                        <td className="py-2 px-3">{formatQty(r.purchased, r.isWeighed, english)}</td>
+                        <td className="py-2 px-3 font-extrabold" style={{ color: 'var(--gold)' }}>{formatQty(r.closing, r.isWeighed, english)}</td>
                       </tr>
                     ))}
                   </tbody>

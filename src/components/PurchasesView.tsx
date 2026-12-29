@@ -572,7 +572,7 @@ export const PurchasesView: React.FC<Props> = ({
                     <tr key={row.barcode}>
                       <td className="py-2.5 px-3 font-mono" style={{ color: 'var(--cyan)' }}>{row.barcode}</td>
                       <td className="py-2.5 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>{row.name}</td>
-                      <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>{formatQty(row.quantity, row.isWeighed)}</td>
+                      <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>{formatQty(row.quantity, row.isWeighed, english)}</td>
                       <td className="py-2.5 px-3">
                         <input
                           type="number"

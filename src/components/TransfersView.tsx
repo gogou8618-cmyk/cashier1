@@ -379,7 +379,7 @@ export const TransfersView: React.FC<Props> = ({
                     >
                       <td className="py-3 px-4 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(t.createdAt, english)}</td>
                       <td className="py-3 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {t.items.map((i) => `${i.name} (${formatQty(i.quantity, productCatalog.get(i.barcode)?.isWeighed)})`).join('، ') || '—'}
+                        {t.items.map((i) => `${i.name} (${formatQty(i.quantity, productCatalog.get(i.barcode)?.isWeighed, english)})`).join('، ') || '—'}
                       </td>
                       <td className="py-3 px-4 font-semibold" style={{ color: 'var(--cyan)' }}>{fromLabel}</td>
                       <td className="py-3 px-4 font-semibold" style={{ color: 'var(--gold)' }}>{toLabel}</td>
@@ -447,7 +447,7 @@ export const TransfersView: React.FC<Props> = ({
                       <td className="py-2.5 px-3 font-mono">{item.barcode}</td>
                       <td className="py-2.5 px-3 font-medium">{item.name}</td>
                       <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--gold)' }}>
-                        {formatQty(item.quantity, productCatalog.get(item.barcode)?.isWeighed)}
+                        {formatQty(item.quantity, productCatalog.get(item.barcode)?.isWeighed, english)}
                       </td>
                     </tr>
                   ))}

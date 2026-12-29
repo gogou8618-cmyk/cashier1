@@ -216,7 +216,7 @@ export const SettingsView: React.FC<Props> = ({
               <span style={{ color: 'var(--text-muted)' }}>{tr(english, 'حالة السيرفر:', 'Server Status:')}</span>
               <span className="inline-flex items-center gap-1.5 font-extrabold" style={{ color: online ? 'var(--status-online)' : 'var(--status-error)' }}>
                 {online ? <Wifi className="w-4 h-4" /> : <WifiOff className="w-4 h-4" />}
-                {online ? 'Online' : 'Offline'}
+                {online ? tr(english, 'متصل', 'Online') : tr(english, 'غير متصل', 'Offline')}
               </span>
             </div>
           </div>

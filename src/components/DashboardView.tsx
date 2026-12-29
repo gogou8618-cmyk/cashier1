@@ -143,7 +143,7 @@ export const DashboardView: React.FC<Props> = ({
             }}
           >
             {serverOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-            {serverOnline ? 'Online' : 'Offline'}
+            {serverOnline ? tr(english, 'متصل', 'Online') : tr(english, 'غير متصل', 'Offline')}
           </div>
 
           {branches.length > 0 && (

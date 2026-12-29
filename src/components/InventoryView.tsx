@@ -615,11 +615,11 @@ export const InventoryView: React.FC<Props> = ({
                         )}
                       </td>
                       <td className="py-3 px-3 font-extrabold" style={{ color: isLow ? 'var(--status-error)' : 'var(--status-online)' }}>
-                        {formatQty(qty, p.isWeighed)}
+                        {formatQty(qty, p.isWeighed, english)}
                       </td>
                       <td className="py-3 px-3" style={{ color: 'var(--text-muted)' }}>
                         {branchStockPairs.length > 0
-                          ? branchStockPairs.map(([bc, v]) => `${bc}: ${formatQty(v, p.isWeighed)}`).join(' · ')
+                          ? branchStockPairs.map(([bc, v]) => `${bc}: ${formatQty(v, p.isWeighed, english)}`).join(' · ')
                           : '—'}
                       </td>
                       <td className="py-3 px-3">{money(p.purchasePrice)}</td>
@@ -701,7 +701,7 @@ export const InventoryView: React.FC<Props> = ({
                         {branchFilter === 'ALL' ? tr(english, 'كل الفروع', 'All branches') : branchNameMap.get(branchFilter.toUpperCase()) || branchFilter}
                       </td>
                       <td className="py-2.5 px-3 font-extrabold" style={{ color: qty <= product.minStock ? 'var(--status-error)' : 'var(--status-online)' }}>
-                        {formatQty(qty, product.isWeighed)}
+                        {formatQty(qty, product.isWeighed, english)}
                       </td>
                     </tr>
                   ))}
@@ -746,7 +746,7 @@ export const InventoryView: React.FC<Props> = ({
               <div className="p-3.5 rounded-2xl glass-inset">
                 <div style={{ color: 'var(--text-muted)' }}>{tr(english, 'إجمالي الكمية بالشركة', 'Total Company Qty')}</div>
                 <div className="text-base font-extrabold mt-0.5" style={{ color: 'var(--cyan)' }}>
-                  {formatQty(Object.values(selectedProduct.stockByBranch).reduce((a, b) => a + b, 0), selectedProduct.isWeighed)}
+                  {formatQty(Object.values(selectedProduct.stockByBranch).reduce((a, b) => a + b, 0), selectedProduct.isWeighed, english)}
                 </div>
               </div>
             </div>
@@ -763,7 +763,7 @@ export const InventoryView: React.FC<Props> = ({
                     <div key={b.code} className="p-3 rounded-xl glass-inset flex items-center justify-between text-xs">
                       <span className="truncate">{b.name || b.code}</span>
                       <span className="font-extrabold" style={{ color: q <= selectedProduct.minStock ? 'var(--status-error)' : 'var(--status-online)' }}>
-                        {formatQty(q, selectedProduct.isWeighed)}
+                        {formatQty(q, selectedProduct.isWeighed, english)}
                       </span>
                     </div>
                   );
@@ -799,7 +799,7 @@ export const InventoryView: React.FC<Props> = ({
                           <td className="py-2 px-3 font-medium">{mv.type}</td>
                           <td className="py-2 px-3">{branchNameMap.get(mv.branchCode) || mv.branchCode}</td>
                           <td className="py-2 px-3 font-bold" style={{ color: mv.delta >= 0 ? 'var(--status-online)' : 'var(--status-error)' }}>
-                            {mv.delta >= 0 ? `+${formatQty(mv.delta, selectedProduct.isWeighed)}` : formatQty(mv.delta, selectedProduct.isWeighed)}
+                            {mv.delta >= 0 ? `+${formatQty(mv.delta, selectedProduct.isWeighed, english)}` : formatQty(mv.delta, selectedProduct.isWeighed, english)}
                           </td>
                           <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{mv.reference}</td>
                           <td className="py-2 px-3 font-mono" style={{ color: 'var(--text-muted)' }}>{formatDateTime12(mv.createdAt, english)}</td>

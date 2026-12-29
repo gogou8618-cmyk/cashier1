@@ -77,13 +77,13 @@ export function timeOnly(iso: unknown): string {
   return /^\d{2}:\d{2}$/.test(part) ? part : iso.slice(0, 16);
 }
 
-export function formatQty(qty: number, isWeighed?: boolean): string {
+export function formatQty(qty: number, isWeighed?: boolean, english?: boolean): string {
   const safe = Number.isFinite(qty) ? qty : 0;
   const formatted = safe.toLocaleString('en-US', {
     minimumFractionDigits: 0,
     maximumFractionDigits: isWeighed ? 3 : 2,
   });
-  return isWeighed ? `${formatted} كجم` : formatted;
+  return isWeighed ? `${formatted} ${english ? 'kg' : 'كجم'}` : formatted;
 }
 
 export interface InvoiceItemLine {

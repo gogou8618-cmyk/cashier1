@@ -270,7 +270,7 @@ ok(reusedRefresh.status === 401, "منع إعادة استخدام refresh token
 // Mobile Return tests: regular, fractional float precision (0.1 + 0.2 of 0.3), over-return rejection, and missing table recovery
 await call("POST", "/api/sync/push", "owner-secret", [
   env2("MOBILE-SALE-RET-TEST", "MAIN", "Sale", "Create", {
-    Sale: { InvoiceNo: "M-RET-1", Total: 300, CreatedAt: today + "T10:30:00" },
+    Sale: { InvoiceNo: "M-RET-1", Total: 500, CreatedAt: new Date().toISOString() },
     BranchCode: "MAIN",
     Items: [
       { Barcode: "RET-WEIGHED", Name: "ذهب وزن", Quantity: 0.3, UnitPrice: 1000 },
@@ -1936,3 +1936,203 @@ const winValidSaleRes = await call("POST", "/api/sync/push", b1, [
 ok((winValidSaleRes.j.acceptedEventIds || []).includes("NINTH9W-SALE-VALID-1"), "بند 1 (مزامنة ويندوز - استكمال): بيع بخصم منطقي (إجمالي موجب) لسه مقبول عادي بعد الإصلاح");
 
 console.log(`\n${pass} checks passed`);
+
+// ============================================================
+// تقرير الفحص العميق (العاشر) - bb8c9b8
+// ============================================================
+
+// بند 7: فحص التاريخ الرجعي كان بيتجاهَل بصمت لو مفيش أي شفت مفتوح في الفرع إطلاقًا (مش بس عند
+// الشخص المُسمّى) - ثغرة: أقفل كل الشفتات، ابعت حدث بتاريخ قديم، افتح شفت جديد = قبول بصمت.
+const bTenthKey = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR-TENTH", name: "فرع المراجعة العاشرة" })).j.key;
+await call("POST", "/api/sync/push", bTenthKey, [env2("TENTH-SHIFT-OPEN-1", "BR-TENTH", "Shift", "Start", { Shift: { Status: "Open", StartedAt: new Date(Date.now() - 3600000).toISOString() }, UserName: "tenthuser" })]);
+await call("POST", "/api/sync/push", bTenthKey, [env2("TENTH-SHIFT-CLOSE-1", "BR-TENTH", "Shift", "Close", { Shift: { Status: "Closed", StartedAt: new Date(Date.now() - 3600000).toISOString(), ClosedAt: new Date().toISOString() }, UserName: "tenthuser" })]);
+const tenthNoOpenShiftBackdateRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-SHOPPURCHASE-NOSHIFT-1", "BR-TENTH", "Expense", "Create", { Expense: { Description: "شراء منتج للمحل: تجربة", Amount: 20, CreatedAt: "2020-01-01T00:00:00.000Z" }, Category: "ShopPurchase" })
+]);
+ok((tenthNoOpenShiftBackdateRes.j.rejected || []).some(r => r.eventId === "TENTH-SHOPPURCHASE-NOSHIFT-1"), "بند 7 (تقرير عاشر): شراء محل بتاريخ قديم يُرفض حتى لو كل الشفتات في الفرع مقفولة دلوقتي (الاعتماد على آخر حدث شفت معروف)");
+
+// بند 4: مشتريات بكمية سالبة كانت بتسحب من المخزون بدل ما تُرفض.
+await call("POST", "/api/sync/push", bTenthKey, [env2("TENTH-PRODUCT-1", "BR-TENTH", "Product", "Upsert", { Barcode: "TENTH-SKU-1", Name: "صنف المراجعة العاشرة", IsActive: true })]);
+await call("POST", "/api/sync/push", bTenthKey, [env2("TENTH-PURCHASE-SEED-1", "BR-TENTH", "Purchase", "Create", { Purchase: { InvoiceNo: "TENTH-PURCHASE-SEED-INV-1", Total: 200 }, WarehouseName: "MAIN", Items: [{ Barcode: "TENTH-SKU-1", Quantity: 20, UnitPrice: 10, Total: 200 }] })]);
+const tenthNegPurchaseRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-PURCHASE-NEGQTY-1", "BR-TENTH", "Purchase", "Create", { Purchase: { InvoiceNo: "TENTH-PURCHASE-NEGQTY-INV-1", Total: -50 }, WarehouseName: "MAIN", Items: [{ Barcode: "TENTH-SKU-1", Quantity: -5, UnitPrice: 10, Total: -50 }] })
+]);
+ok((tenthNegPurchaseRes.j.rejected || []).some(r => r.eventId === "TENTH-PURCHASE-NEGQTY-1"), "بند 4 (تقرير عاشر): مشتريات بكمية سالبة تُرفض بدل ما تسحب من المخزون");
+const tenthLedgerAfterNegPurchase = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-TENTH' AND warehouse_name='MAIN' AND barcode='TENTH-SKU-1'").get("MAIN").q;
+ok(tenthLedgerAfterNegPurchase === 20, "بند 4 (تقرير عاشر): الرصيد فضل 20 (لم يتأثر بمحاولة السحب المقنّعة كمشتريات سالبة)");
+
+// بند 5: تحويل بكمية سالبة/صفر/لنفس المكان كان بيتقبل كحدث ويتوزع على الأجهزة بدون أي تطبيق فعلي
+// على الدفتر - الأجهزة المستقبِلة بتطبّق الكمية زي ما هي فتنعكس الحركة عندها (عكس المنطق تمامًا).
+const tenthNegTransferRes = await call("POST", "/api/sync/push", "owner-secret", [
+  env2("TENTH-TRANSFER-NEGQTY-1", "BR-TENTH", "Transfer", "Create", { FromBranchCode: "BR-TENTH", FromWarehouseName: "MAIN", ToBranchCode: "BR-TENTH", ToWarehouseName: "FROZEN", Barcode: "TENTH-SKU-1", Quantity: -3 })
+]);
+ok((tenthNegTransferRes.j.rejected || []).some(r => r.eventId === "TENTH-TRANSFER-NEGQTY-1"), "بند 5 (تقرير عاشر): تحويل بكمية سالبة يُرفض كحدث (مش بس يُتجاهَل في الدفتر) فلا يتوزع على الأجهزة");
+const tenthZeroTransferRes = await call("POST", "/api/sync/push", "owner-secret", [
+  env2("TENTH-TRANSFER-ZEROQTY-1", "BR-TENTH", "Transfer", "Create", { FromBranchCode: "BR-TENTH", FromWarehouseName: "MAIN", ToBranchCode: "BR-TENTH", ToWarehouseName: "FROZEN", Barcode: "TENTH-SKU-1", Quantity: 0 })
+]);
+ok((tenthZeroTransferRes.j.rejected || []).some(r => r.eventId === "TENTH-TRANSFER-ZEROQTY-1"), "بند 5 (تقرير عاشر): تحويل بكمية صفر يُرفض كحدث");
+const tenthSameLocationTransferRes = await call("POST", "/api/sync/push", "owner-secret", [
+  env2("TENTH-TRANSFER-SAMELOC-1", "BR-TENTH", "Transfer", "Create", { FromBranchCode: "BR-TENTH", FromWarehouseName: "MAIN", ToBranchCode: "BR-TENTH", ToWarehouseName: "MAIN", Barcode: "TENTH-SKU-1", Quantity: 3 })
+]);
+ok((tenthSameLocationTransferRes.j.rejected || []).some(r => r.eventId === "TENTH-TRANSFER-SAMELOC-1"), "بند 5 (تقرير عاشر): تحويل من نفس المكان لنفسه (نفس الفرع والمخزن) يُرفض");
+const tenthValidTransferRes = await call("POST", "/api/sync/push", "owner-secret", [
+  env2("TENTH-TRANSFER-VALID-1", "BR-TENTH", "Transfer", "Create", { FromBranchCode: "BR-TENTH", FromWarehouseName: "MAIN", ToBranchCode: "BR-TENTH", ToWarehouseName: "FROZEN", Barcode: "TENTH-SKU-1", Quantity: 3 })
+]);
+ok((tenthValidTransferRes.j.acceptedEventIds || []).includes("TENTH-TRANSFER-VALID-1"), "بند 5 (تقرير عاشر): تحويل سليم لمكان مختلف بكمية موجبة لسه مقبول عادي بعد الإصلاح");
+// الرصيد الحالي في المخزن MAIN لصنف BR-TENTH بعد كل ما سبق = 20 - 3 (التحويل الصحيح) = 17.
+
+// بند 3: فاتورة بيع ويندوز بإجمالي مُفبرَك (أكبر بكتير من قيمة الأصناف الفعلية) كانت تُقبل بلا أي
+// مطابقة حسابية - تقرير شفت بمليارات وهمية.
+const tenthFabricatedSaleRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-SALE-FABRICATED-TOTAL-1", "BR-TENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TENTH-SALE-FAB-INV-1", Total: 999999999, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((tenthFabricatedSaleRes.j.rejected || []).some(r => r.eventId === "TENTH-SALE-FABRICATED-TOTAL-1"), "بند 3 (تقرير عاشر): فاتورة بيع ويندوز بإجمالي مُفبرَك (999999999) على صنف قيمته 100 تُرفض لعدم مطابقة الإجمالي للأصناف");
+const tenthValidSaleTotalRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-SALE-VALID-TOTAL-1", "BR-TENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TENTH-SALE-VALID-TOTAL-INV-1", Total: 100, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((tenthValidSaleTotalRes.j.acceptedEventIds || []).includes("TENTH-SALE-VALID-TOTAL-1"), "بند 3 (تقرير عاشر): فاتورة بيع ويندوز بإجمالي مطابق للأصناف لسه مقبولة عادي بعد الإصلاح");
+// الرصيد بعد البيع الصحيح = 17 - 1 = 16.
+
+// بند 1: مرتجع ويندوز بكمية أكبر من المباع، أو لفاتورة غير موجودة أصلًا، أو تكرار مرتجع كامل لنفس
+// الفاتورة - كلها كانت تُقبل بلا أي تحقق وتزيد المخزون مجانًا.
+const tenthSaleForReturnRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-RETURN-SALE-1", "BR-TENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TENTH-RETURN-SALE-INV-1", Total: 100, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 2, UnitPrice: 50, Total: 100 }]
+  })
+]);
+ok((tenthSaleForReturnRes.j.acceptedEventIds || []).includes("TENTH-RETURN-SALE-1"), "بند 1 (تقرير عاشر): فاتورة بيع تمهيدية (كمية 2) لاختبار المرتجع تُقبل عادي");
+// الرصيد بعد هذا البيع = 16 - 2 = 14.
+const tenthReturnOverQtyRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-RETURN-OVERQTY-1", "BR-TENTH", "Return", "Create", {
+    Sale: { InvoiceNo: "TENTH-RETURN-OVERQTY-INV-1" }, OriginalInvoiceNo: "TENTH-RETURN-SALE-INV-1",
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 5, UnitPrice: 50, Total: 250 }]
+  })
+]);
+ok((tenthReturnOverQtyRes.j.rejected || []).some(r => r.eventId === "TENTH-RETURN-OVERQTY-1"), "بند 1 (تقرير عاشر): مرتجع ويندوز بكمية (5) أكبر من المباع فعليًا (2) على نفس الفاتورة يُرفض");
+const tenthReturnFakeInvoiceRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-RETURN-FAKEINV-1", "BR-TENTH", "Return", "Create", {
+    Sale: { InvoiceNo: "TENTH-RETURN-FAKEINV-RETINV-1" }, OriginalInvoiceNo: "TENTH-INVOICE-NEVER-EXISTED-123",
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 1, UnitPrice: 50, Total: 50 }]
+  })
+]);
+ok((tenthReturnFakeInvoiceRes.j.rejected || []).some(r => r.eventId === "TENTH-RETURN-FAKEINV-1"), "بند 1 (تقرير عاشر): مرتجع ويندوز لفاتورة غير موجودة أصلًا يُرفض بدل ما يزيد المخزون مجانًا");
+const tenthLedgerBeforeValidReturn = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-TENTH' AND warehouse_name='MAIN' AND barcode='TENTH-SKU-1'").get("MAIN").q;
+const tenthReturnValidRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-RETURN-VALID-1", "BR-TENTH", "Return", "Create", {
+    Sale: { InvoiceNo: "TENTH-RETURN-VALID-RETINV-1", Total: 100 }, OriginalInvoiceNo: "TENTH-RETURN-SALE-INV-1",
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 2, UnitPrice: 50, Total: 100 }]
+  })
+]);
+ok((tenthReturnValidRes.j.acceptedEventIds || []).includes("TENTH-RETURN-VALID-1"), "بند 1 (تقرير عاشر): مرتجع ويندوز صحيح (كمية مطابقة للمباع) لسه مقبول عادي بعد الإصلاح");
+const tenthLedgerAfterValidReturn = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-TENTH' AND warehouse_name='MAIN' AND barcode='TENTH-SKU-1'").get("MAIN").q;
+ok(tenthLedgerAfterValidReturn === tenthLedgerBeforeValidReturn + 2, "بند 1 (تقرير عاشر): المرتجع الصحيح زوّد الرصيد المركزي بمقدار الكمية المرتجعة فعليًا");
+const tenthReturnDuplicateFullRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-RETURN-DUP-1", "BR-TENTH", "Return", "Create", {
+    Sale: { InvoiceNo: "TENTH-RETURN-DUP-RETINV-1", Total: 100 }, OriginalInvoiceNo: "TENTH-RETURN-SALE-INV-1",
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 2, UnitPrice: 50, Total: 100 }]
+  })
+]);
+ok((tenthReturnDuplicateFullRes.j.rejected || []).some(r => r.eventId === "TENTH-RETURN-DUP-1"), "بند 1 (تقرير عاشر): تكرار مرتجع كامل لنفس الفاتورة المرتجعة بالكامل بالفعل يُرفض (مش زيادة مخزون تانية)");
+const tenthLedgerAfterDuplicateReturn = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-TENTH' AND warehouse_name='MAIN' AND barcode='TENTH-SKU-1'").get("MAIN").q;
+ok(tenthLedgerAfterDuplicateReturn === tenthLedgerAfterValidReturn, "بند 1 (تقرير عاشر): محاولة التكرار لم تؤثر على الرصيد المركزي إطلاقًا");
+
+// بند 6: مرتجع ويندوز بإجمالي مُفبرَك (سالب أو مبالغ فيه) رغم إن الكمية نفسها مطابقة للمباع.
+await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-RETURN-TOTAL-SALE-1", "BR-TENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TENTH-RETURN-TOTAL-SALE-INV-1", Total: 100, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+const tenthReturnNegTotalRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-RETURN-NEGTOTAL-1", "BR-TENTH", "Return", "Create", {
+    Sale: { InvoiceNo: "TENTH-RETURN-NEGTOTAL-RETINV-1", Total: -150 }, OriginalInvoiceNo: "TENTH-RETURN-TOTAL-SALE-INV-1",
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((tenthReturnNegTotalRes.j.rejected || []).some(r => r.eventId === "TENTH-RETURN-NEGTOTAL-1"), "بند 6 (تقرير عاشر): مرتجع ويندوز بإجمالي سالب (-150) مع صنف قيمته 100 يُرفض");
+const tenthReturnHugeTotalRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-RETURN-HUGETOTAL-1", "BR-TENTH", "Return", "Create", {
+    Sale: { InvoiceNo: "TENTH-RETURN-HUGETOTAL-RETINV-1", Total: 999999999 }, OriginalInvoiceNo: "TENTH-RETURN-TOTAL-SALE-INV-1",
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((tenthReturnHugeTotalRes.j.rejected || []).some(r => r.eventId === "TENTH-RETURN-HUGETOTAL-1"), "بند 6 (تقرير عاشر): مرتجع ويندوز بإجمالي مبالغ فيه (999999999) مع صنف قيمته 100 يُرفض");
+const tenthReturnMatchingTotalRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-RETURN-MATCHTOTAL-1", "BR-TENTH", "Return", "Create", {
+    Sale: { InvoiceNo: "TENTH-RETURN-MATCHTOTAL-RETINV-1", Total: 100 }, OriginalInvoiceNo: "TENTH-RETURN-TOTAL-SALE-INV-1",
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((tenthReturnMatchingTotalRes.j.acceptedEventIds || []).includes("TENTH-RETURN-MATCHTOTAL-1"), "بند 6 (تقرير عاشر): مرتجع ويندوز بإجمالي مطابق للأصناف لسه مقبول عادي بعد الإصلاح");
+
+// بند 2: مرتجع الموبايل كان بيتسجل كحدث صحيح لكن من غير ما يوصل بالدفتر المركزي إطلاقًا
+// (handleMobileReturn بيعمل INSERT مباشر للحدث من غير ما يمر بـapplyLedgerMovements) - الرصيد
+// الفعلي يزيد لكن دفتر الخادم يفضل ناقص بمقدار كل مرتجع موبايل، ويسبب رفض "رصيد غير كافٍ" لبيع
+// حقيقي ومتاح فعليًا لحد ما حد يشغّل إعادة بناء الدفتر يدويًا.
+await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-MOBILE-RETURN-SALE-1", "BR-TENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TENTH-MOBILE-RETURN-SALE-INV-1", Total: 30, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TENTH-SKU-1", Quantity: 3, UnitPrice: 10, Total: 30 }]
+  })
+]);
+const tenthLedgerBeforeMobileReturn = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-TENTH' AND warehouse_name='MAIN' AND barcode='TENTH-SKU-1'").get("MAIN").q;
+const tenthOwnerLogin = await call("POST", "/api/auth/login", "", { username: "real-admin-account", password });
+const tenthMobileReturnRes = await worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${tenthOwnerLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "tenth-mobile-return-req-1", branchCode: "BR-TENTH", originalInvoiceNo: "TENTH-MOBILE-RETURN-SALE-INV-1", items: [{ barcode: "TENTH-SKU-1", quantity: 2 }] })
+}), env);
+ok(tenthMobileReturnRes.status === 201, "بند 2 (تقرير عاشر): مرتجع الموبايل الجزئي ينجح (المسار المخصص handleMobileReturn)");
+const tenthLedgerAfterMobileReturn = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-TENTH' AND warehouse_name='MAIN' AND barcode='TENTH-SKU-1'").get("MAIN").q;
+ok(tenthLedgerAfterMobileReturn === tenthLedgerBeforeMobileReturn + 2, "بند 2 (تقرير عاشر): مرتجع الموبايل بقى فعليًا يزوّد الدفتر المركزي (المخزون الحقيقي) بمقدار الكمية المرتجعة، مش يتجاهله زي قبل الإصلاح");
+
+// ملاحظات صغيرة (تقرير عاشر)
+
+// ملاحظة 1: مبلغ مصروف "1e309" كنص (رقم "لانهائي" مكتوب كنص) كان يُقبل ويُخزَّن كما هو، متخطّيًا
+// سقف الـ5 مليون (استثناء النوع الرقمي في الفحص كان بيسيبه يعدّي).
+const tenthExpenseInfinityRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${tenthOwnerLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "tenth-expense-inf-1", branchCode: "BR-TENTH", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "تجربة", Amount: "1e309" } } })
+}), env);
+ok(tenthExpenseInfinityRes.status === 400, "ملاحظة 1 (تقرير عاشر): مبلغ مصروف \"1e309\" كنص يُرفض دلوقتي (400) بدل ما يتقبّل كرقم لا نهائي");
+
+// ملاحظة 2: مبلغ مصروف من نوع Boolean (true) كان يُقبل ويُحتسب فعليًا كـ₤1.
+const tenthExpenseBoolRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${tenthOwnerLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "tenth-expense-bool-1", branchCode: "BR-TENTH", entityType: "Expense", operation: "Create", payload: { Expense: { Description: "تجربة", Amount: true } } })
+}), env);
+ok(tenthExpenseBoolRes.status === 400, "ملاحظة 2 (تقرير عاشر): مبلغ مصروف من نوع Boolean (true) يُرفض دلوقتي بدل ما يُحتسب ₤1");
+
+// ملاحظة 3: بيع صنف معرَّف "معطَّل" (Active=false) كان يُقبل عادي.
+await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-PRODUCT-DISABLED-1", "BR-TENTH", "Product", "Upsert", { Barcode: "TENTH-SKU-DISABLED", Name: "صنف معطَّل", IsActive: false })
+]);
+const tenthDisabledSaleRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST", headers: { Authorization: `Bearer ${tenthOwnerLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({
+    requestId: "tenth-sale-disabled-1", branchCode: "BR-TENTH", entityType: "Sale", operation: "Create",
+    payload: { Sale: { InvoiceNo: "TENTH-SALE-DISABLED-INV-1", Total: 10 }, Items: [{ Barcode: "TENTH-SKU-DISABLED", Quantity: 1, UnitPrice: 10 }] }
+  })
+}), env);
+ok(tenthDisabledSaleRes.status === 400, "ملاحظة 3 (تقرير عاشر): بيع صنف معطَّل (Active=false) يُرفض دلوقتي بدل ما يُقبل عادي");
+
+// ملاحظة 4: تعريف منتج بسعر سالب أو بـ99 مليار كان يُقبل عند التعريف.
+const tenthNegPriceProductRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-PRODUCT-NEGPRICE-1", "BR-TENTH", "Product", "Upsert", { Barcode: "TENTH-SKU-NEGPRICE", Name: "صنف بسعر سالب", SalePrice: -50 })
+]);
+ok((tenthNegPriceProductRes.j.rejected || []).some(r => r.eventId === "TENTH-PRODUCT-NEGPRICE-1"), "ملاحظة 4 (تقرير عاشر): تعريف منتج بسعر سالب (-50) يُرفض دلوقتي");
+const tenthHugePriceProductRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-PRODUCT-HUGEPRICE-1", "BR-TENTH", "Product", "Upsert", { Barcode: "TENTH-SKU-HUGEPRICE", Name: "صنف بسعر فلكي", SalePrice: 99000000000 })
+]);
+ok((tenthHugePriceProductRes.j.rejected || []).some(r => r.eventId === "TENTH-PRODUCT-HUGEPRICE-1"), "ملاحظة 4 (تقرير عاشر): تعريف منتج بسعر 99 مليار يُرفض دلوقتي");
+const tenthNormalPriceProductRes = await call("POST", "/api/sync/push", bTenthKey, [
+  env2("TENTH-PRODUCT-NORMALPRICE-1", "BR-TENTH", "Product", "Upsert", { Barcode: "TENTH-SKU-NORMALPRICE", Name: "صنف بسعر طبيعي", SalePrice: 250 })
+]);
+ok((tenthNormalPriceProductRes.j.acceptedEventIds || []).includes("TENTH-PRODUCT-NORMALPRICE-1"), "ملاحظة 4 (تقرير عاشر): تعريف منتج بسعر منطقي لسه مقبول عادي بعد الإصلاح");

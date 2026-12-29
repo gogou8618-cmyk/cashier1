@@ -390,7 +390,7 @@ export const BranchesView: React.FC<Props> = ({
                       <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px]">
                         <span className="inline-flex items-center gap-1 font-bold" style={{ color: isOnline ? 'var(--status-online)' : 'var(--status-error)' }}>
                           {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-                          {isOnline ? 'Online' : 'Offline'}
+                          {isOnline ? tr(english, 'متصل', 'Online') : tr(english, 'غير متصل', 'Offline')}
                         </span>
                         <span style={{ color: 'var(--text-muted)' }}>·</span>
                         <span className="inline-flex items-center gap-1 font-bold" style={{ color: branch.active ? 'var(--status-online)' : 'var(--status-error)' }}>

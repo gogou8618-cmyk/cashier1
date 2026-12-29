@@ -531,7 +531,7 @@ export const ReturnsView: React.FC<Props> = ({
                     <td className="py-3 px-4 font-mono font-semibold" style={{ color: 'var(--cyan)' }}>{r.originalInvoiceNo || '—'}</td>
                     <td className="py-3 px-4">{branchNameMap.get(r.branchCode.toUpperCase()) || r.branchCode}</td>
                     <td className="py-3 px-4" style={{ color: 'var(--text-primary)' }}>
-                      {r.items.map((i) => `${i.name} (${formatQty(i.quantity, weighedMap.get(i.barcode))})`).join('، ') || '—'}
+                      {r.items.map((i) => `${i.name} (${formatQty(i.quantity, weighedMap.get(i.barcode), english)})`).join('، ') || '—'}
                     </td>
                     <td className="py-3 px-4 font-extrabold tabular-nums" style={{ color: 'var(--status-error)' }}>
                       - {money(Math.abs(r.total))} {tr(english, 'ج.م', 'EGP')}
@@ -667,9 +667,9 @@ export const ReturnsView: React.FC<Props> = ({
                       {draftLines.map((row, idx) => (
                         <tr key={row.barcode}>
                           <td className="py-2.5 px-3 font-semibold">{row.name}</td>
-                          <td className="py-2.5 px-3 tabular-nums">{formatQty(row.sold, row.isWeighed)}</td>
-                          <td className="py-2.5 px-3 tabular-nums" style={{ color: 'var(--text-muted)' }}>{formatQty(row.returned, row.isWeighed)}</td>
-                          <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--cyan)' }}>{formatQty(row.remaining, row.isWeighed)}</td>
+                          <td className="py-2.5 px-3 tabular-nums">{formatQty(row.sold, row.isWeighed, english)}</td>
+                          <td className="py-2.5 px-3 tabular-nums" style={{ color: 'var(--text-muted)' }}>{formatQty(row.returned, row.isWeighed, english)}</td>
+                          <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--cyan)' }}>{formatQty(row.remaining, row.isWeighed, english)}</td>
                           <td className="py-2.5 px-3">
                             <input
                               type="text"
@@ -775,7 +775,7 @@ export const ReturnsView: React.FC<Props> = ({
                     <tr key={idx}>
                       <td className="py-2.5 px-3 font-mono">{item.barcode}</td>
                       <td className="py-2.5 px-3 font-medium">{item.name}</td>
-                      <td className="py-2.5 px-3 font-bold tabular-nums">{formatQty(item.quantity, weighedMap.get(item.barcode))}</td>
+                      <td className="py-2.5 px-3 font-bold tabular-nums">{formatQty(item.quantity, weighedMap.get(item.barcode), english)}</td>
                       <td className="py-2.5 px-3 font-extrabold tabular-nums" style={{ color: 'var(--status-error)' }}>{money(item.total)}</td>
                     </tr>
                   ))}
