@@ -841,17 +841,34 @@ async function handlePush(req, env, auth) {
           await log(env, upperBranch, "push", type, 1, "blocked", `رفض مرتجع ويندوز لفاتورة غير موجودة (${originalInvoiceNo})`, auth.companyCode);
           continue;
         }
-        const returnedEvents = await env.DB.prepare(
-          "SELECT payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo'))=? ORDER BY id DESC LIMIT 10000"
-        ).bind(auth.companyCode, upperBranch, originalInvoiceNo).all();
+        // تقرير الفحص العميق (حادي عشر، بند 2): LIMIT 10000 ثابت كان ممكن يسيب مرتجعات سابقة حقيقية
+        // لنفس الفاتورة خارج الحساب لو تجاوز عددها الحد (نظريًا فقط، مش مُثبَت في الاستخدام العادي)،
+        // فيبقى حساب "المتبقي" غير دقيق. استبدلناه بصفحات مُجمَّعة بالكامل (بدل قطع صامت) مع سقف
+        // أمان مسجَّل لو اتخطّى.
         const returned = new Map();
-        for (const row of (returnedEvents.results || [])) {
-          const p = eventPayload(row.payload);
-          const rItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
-          for (const item of rItems) {
-            const ibc = String(item.Barcode ?? item.barcode ?? "").trim();
-            const iq = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
-            if (ibc && Number.isFinite(iq) && iq > 0) returned.set(ibc, roundReturnQty((returned.get(ibc) || 0) + iq));
+        {
+          let retCursor = Number.MAX_SAFE_INTEGER;
+          const RETURN_SEARCH_MAX_PAGES = 50;
+          for (let page = 0; page < RETURN_SEARCH_MAX_PAGES; page++) {
+            const retRows = await env.DB.prepare(
+              "SELECT id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo'))=? AND id<? ORDER BY id DESC LIMIT 2000"
+            ).bind(auth.companyCode, upperBranch, originalInvoiceNo, retCursor).all();
+            const rrows = retRows.results || [];
+            if (!rrows.length) break;
+            for (const row of rrows) {
+              retCursor = Number(row.id);
+              const p = eventPayload(row.payload);
+              const rItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
+              for (const item of rItems) {
+                const ibc = String(item.Barcode ?? item.barcode ?? "").trim();
+                const iq = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
+                if (ibc && Number.isFinite(iq) && iq > 0) returned.set(ibc, roundReturnQty((returned.get(ibc) || 0) + iq));
+              }
+            }
+            if (rrows.length < 2000) break;
+            if (page === RETURN_SEARCH_MAX_PAGES - 1) {
+              await log(env, upperBranch, "push", type, 1, "partial", `استنفد البحث عن مرتجعات سابقة لفاتورة ${originalInvoiceNo} الحد الأقصى (${RETURN_SEARCH_MAX_PAGES} صفحة) - راجع يدويًا`, auth.companyCode);
+            }
           }
         }
         const balRows = await env.DB.prepare("SELECT barcode,returned_quantity FROM mobile_return_balances WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=?").bind(auth.companyCode, upperBranch, originalInvoiceNo).all();
@@ -862,10 +879,19 @@ async function handlePush(req, env, auth) {
           if (bc2 && Number.isFinite(rq) && rq > 0) balReturned.set(bc2, roundReturnQty(Math.max(balReturned.get(bc2) || 0, rq)));
         }
         let returnRejectReason = null;
+        // تقرير الفحص العميق (حادي عشر، بند 1): لو نفس الباركود اتكرر على أكتر من سطر داخل نفس
+        // حدث المرتجع، كل سطر كان بيتفحص لوحده مقابل "المتبقي" - فسطرين بـ2 لكل واحد على فاتورة
+        // باعت 2 بس كانوا بيعدّوا الفحص الاثنين (كل سطر فرادى لا يتجاوز المتبقي=2)، رغم إن إجمالي
+        // المرتجع 4 بيتعدى الكمية المباعة فعليًا. لازم نجمع الكمية المطلوبة لكل باركود عبر كل
+        // أسطر الحدث الحالي الأول، وبعدين نقارن الإجمالي المجمّع بالمتبقي، مش كل سطر لوحده.
+        const requestedByBarcode = new Map();
         for (const item of returnItems) {
           const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
           const qty = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
           if (!barcode || !Number.isFinite(qty) || qty <= 0) { returnRejectReason = `باركود أو كمية المرتجع غير صالحة (${barcode || "?"})`; break; }
+          requestedByBarcode.set(barcode, roundReturnQty((requestedByBarcode.get(barcode) || 0) + qty));
+        }
+        if (!returnRejectReason) for (const [barcode, qty] of requestedByBarcode) {
           const soldQty = sold.get(barcode) || 0;
           const alreadyQty = roundReturnQty(Math.max(returned.get(barcode) || 0, balReturned.get(barcode) || 0));
           const remaining = roundReturnQty(Math.max(0, soldQty - alreadyQty));
@@ -2639,21 +2665,36 @@ async function handleMobileReturn(req, env, auth) {
   // alreadyRefundedTotal, letting a customer be refunded more than actually remains on the
   // invoice. Pushing the invoice match into the query removes that cap entirely for the money
   // total; per-barcode quantity was already separately protected via mobile_return_balances below.
-  const returnedEvents = await env.DB.prepare(
-    "SELECT payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo'))=? ORDER BY id DESC LIMIT 10000"
-  ).bind(auth.companyCode, branch, originalInvoiceNo).all();
+  // تقرير الفحص العميق (حادي عشر، بند 2): نفس منطق LIMIT ثابت ممكن يسيب مرتجعات سابقة حقيقية
+  // لنفس الفاتورة خارج الحساب لو تجاوز عددها الحد - استبدلناه بصفحات مُجمَّعة بالكامل بدل قطع صامت.
   const returned = new Map();
   let alreadyRefundedTotal = 0;
-  for (const row of (returnedEvents.results || [])) {
-    const p = eventPayload(row.payload);
-    const priorReturnSale = p.Sale || p.sale || p;
-    const priorReturnAmount = Math.abs(Number(priorReturnSale.Total ?? priorReturnSale.total ?? 0));
-    if (Number.isFinite(priorReturnAmount)) alreadyRefundedTotal += priorReturnAmount;
-    const rItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
-    for (const item of rItems) {
-      const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
-      const qty = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
-      if (barcode && Number.isFinite(qty) && qty > 0) returned.set(barcode, roundReturnQty((returned.get(barcode) || 0) + qty));
+  {
+    let retCursor = Number.MAX_SAFE_INTEGER;
+    const RETURN_SEARCH_MAX_PAGES = 50;
+    for (let page = 0; page < RETURN_SEARCH_MAX_PAGES; page++) {
+      const returnedEvents = await env.DB.prepare(
+        "SELECT id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo'))=? AND id<? ORDER BY id DESC LIMIT 2000"
+      ).bind(auth.companyCode, branch, originalInvoiceNo, retCursor).all();
+      const rrows = returnedEvents.results || [];
+      if (!rrows.length) break;
+      for (const row of rrows) {
+        retCursor = Number(row.id);
+        const p = eventPayload(row.payload);
+        const priorReturnSale = p.Sale || p.sale || p;
+        const priorReturnAmount = Math.abs(Number(priorReturnSale.Total ?? priorReturnSale.total ?? 0));
+        if (Number.isFinite(priorReturnAmount)) alreadyRefundedTotal += priorReturnAmount;
+        const rItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
+        for (const item of rItems) {
+          const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
+          const qty = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
+          if (barcode && Number.isFinite(qty) && qty > 0) returned.set(barcode, roundReturnQty((returned.get(barcode) || 0) + qty));
+        }
+      }
+      if (rrows.length < 2000) break;
+      if (page === RETURN_SEARCH_MAX_PAGES - 1) {
+        await log(env, branch, "mobile", "Return", 1, "partial", `استنفد البحث عن مرتجعات سابقة لفاتورة ${originalInvoiceNo} الحد الأقصى (${RETURN_SEARCH_MAX_PAGES} صفحة) - راجع يدويًا`, auth.companyCode);
+      }
     }
   }
 
@@ -2766,8 +2807,14 @@ async function handleMobileReturn(req, env, auth) {
     .filter(line => line.Quantity > 0)
     .map(line => ({ branchCode: branch, warehouseName: returnWarehouseName, barcode: line.Barcode, delta: line.Quantity }));
   if (returnMovements.length) {
-    // مرتجع = إضافة للمخزون دايمًا، فمفيش سيناريو "رصيد غير كافٍ" ممكن يحصل هنا أصلًا.
-    await applyLedgerMovements(env, auth.companyCode, returnMovements);
+    // مرتجع = إضافة للمخزون دايمًا، فمفيش سيناريو "رصيد غير كافٍ" ممكن يحصل هنا أصلًا (ok:false من
+    // applyLedgerMovements بيحصل بس لحركة دلتا سالبة). تقرير الفحص العميق (حادي عشر، بند 3) لفت
+    // النظر لعدم فحص النتيجة هنا صراحةً - بنفحصها ونسجّل تحذيرًا واضحًا لو حصل (نظريًا) بدل ما يفضل
+    // صامتًا، من غير ما نرفض الحدث اللي اتسجّل فعلًا كسجل تجاري صحيح فوق.
+    const returnLedgerResult = await applyLedgerMovements(env, auth.companyCode, returnMovements);
+    if (!returnLedgerResult.ok) {
+      await log(env, branch, "mobile", "Return", lines.length, "blocked", `تحذير: فشل غير متوقَّع في تحديث دفتر المخزون لمرتجع موبايل (${eventId}) لصنف ${returnLedgerResult.insufficientBarcode} - راجع stock_ledger يدويًا`, auth.companyCode);
+    }
   }
   await log(env, branch, "mobile", "Return", lines.length, "ok", "مرتجع من تطبيق Android", auth.companyCode);
   return { status: 201, body: { accepted: true, eventId, invoiceNo: invoice, total, originalInvoiceNo } };

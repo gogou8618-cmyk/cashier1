@@ -2136,3 +2136,150 @@ const tenthNormalPriceProductRes = await call("POST", "/api/sync/push", bTenthKe
   env2("TENTH-PRODUCT-NORMALPRICE-1", "BR-TENTH", "Product", "Upsert", { Barcode: "TENTH-SKU-NORMALPRICE", Name: "صنف بسعر طبيعي", SalePrice: 250 })
 ]);
 ok((tenthNormalPriceProductRes.j.acceptedEventIds || []).includes("TENTH-PRODUCT-NORMALPRICE-1"), "ملاحظة 4 (تقرير عاشر): تعريف منتج بسعر منطقي لسه مقبول عادي بعد الإصلاح");
+
+// ====== تقرير الفحص العميق (حادي عشر) - a41cfc9 ======
+const bEleventhKey = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR-ELEVENTH", name: "فرع المراجعة الحادية عشرة" })).j.key;
+
+// بند 1: عدم تجميع الكميات عند تكرار الباركود داخل نفس المرتجع - فاتورة باعت 2، ومرتجع فيه سطرين
+// بـ2 لكل واحد (إجمالي 4) كان ممكن يعدّي الفحص لأن كل سطر بيتقارن لوحده بالمتبقي (2) مش بالإجمالي.
+await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-DUPBARCODE-SALE-1", "BR-ELEVENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "ELEVENTH-DUPBARCODE-SALE-INV-1", Total: 20, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "ELEVENTH-SKU-1", Quantity: 2, UnitPrice: 10, Total: 20 }]
+  })
+]);
+const eleventhOverReturnRes = await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-DUPBARCODE-RETURN-OVER-1", "BR-ELEVENTH", "Return", "Create", {
+    OriginalInvoiceNo: "ELEVENTH-DUPBARCODE-SALE-INV-1",
+    Sale: { Total: 40 },
+    Items: [
+      { Barcode: "ELEVENTH-SKU-1", Quantity: 2, UnitPrice: 10, Total: 20 },
+      { Barcode: "ELEVENTH-SKU-1", Quantity: 2, UnitPrice: 10, Total: 20 }
+    ]
+  })
+]);
+ok((eleventhOverReturnRes.j.rejected || []).some(r => r.eventId === "ELEVENTH-DUPBARCODE-RETURN-OVER-1"), "بند 1 (تقرير حادي عشر): مرتجع فيه سطرين بنفس الباركود (2+2=4) على فاتورة باعت 2 فقط يُرفض دلوقتي بدل ما يعدّي كل سطر لوحده");
+const eleventhLedgerAfterOverReturn = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-ELEVENTH' AND barcode='ELEVENTH-SKU-1'").get("MAIN");
+ok(!eleventhLedgerAfterOverReturn, "بند 1 (تقرير حادي عشر): المرتجع المرفوض لم يزوّد المخزون إطلاقًا (لسه مفيش صف في الدفتر لهذا الصنف)");
+
+// اختبار إيجابي: نفس الباركود على سطرين لكن إجمالي لا يتجاوز المتبقي (1+1=2) لازم يتقبل عادي
+const eleventhOkReturnRes = await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-DUPBARCODE-RETURN-OK-1", "BR-ELEVENTH", "Return", "Create", {
+    OriginalInvoiceNo: "ELEVENTH-DUPBARCODE-SALE-INV-1",
+    Sale: { Total: 20 },
+    Items: [
+      { Barcode: "ELEVENTH-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 },
+      { Barcode: "ELEVENTH-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }
+    ]
+  })
+]);
+ok((eleventhOkReturnRes.j.acceptedEventIds || []).includes("ELEVENTH-DUPBARCODE-RETURN-OK-1"), "بند 1 (تقرير حادي عشر): مرتجع بسطرين لنفس الباركود مجموعهم (1+1=2) لا يتجاوز المتبقي لسه مقبول عادي");
+const eleventhLedgerAfterOkReturn = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-ELEVENTH' AND barcode='ELEVENTH-SKU-1'").get("MAIN");
+ok(eleventhLedgerAfterOkReturn && eleventhLedgerAfterOkReturn.q === 2, "بند 1 (تقرير حادي عشر): المخزون زاد بمقدار 2 فقط (المرتجع الصحيح) ولم يتأثر بمحاولة المرتجع المزدوج المرفوضة");
+
+// محاولة ثالثة: لو حاولنا نرتجع أي كمية تانية دلوقتي (المتبقي بقى صفر) المفروض تترفض
+const eleventhNoMoreReturnRes = await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-DUPBARCODE-RETURN-NOMORE-1", "BR-ELEVENTH", "Return", "Create", {
+    OriginalInvoiceNo: "ELEVENTH-DUPBARCODE-SALE-INV-1",
+    Sale: { Total: 10 },
+    Items: [{ Barcode: "ELEVENTH-SKU-1", Quantity: 1, UnitPrice: 10, Total: 10 }]
+  })
+]);
+ok((eleventhNoMoreReturnRes.j.rejected || []).some(r => r.eventId === "ELEVENTH-DUPBARCODE-RETURN-NOMORE-1"), "بند 1 (تقرير حادي عشر): بعد استرجاع الكمية بالكامل (2 من 2)، أي مرتجع إضافي يُرفض");
+
+// بند 4: توافق Windows <-> Android عبر مرتجعات جزئية من كل جهاز لنفس الفاتورة
+await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-INTEROP-SALE-1", "BR-ELEVENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "ELEVENTH-INTEROP-SALE-INV-1", Total: 50, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "ELEVENTH-SKU-2", Quantity: 5, UnitPrice: 10, Total: 50 }]
+  })
+]);
+// مرتجع جزئي (2) من الموبايل
+const eleventhMobInteropRes = await worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${tenthOwnerLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "eleventh-mob-interop-1", branchCode: "BR-ELEVENTH", originalInvoiceNo: "ELEVENTH-INTEROP-SALE-INV-1", items: [{ barcode: "ELEVENTH-SKU-2", quantity: 2 }] })
+}), env);
+ok(eleventhMobInteropRes.status === 201, "بند 4 (تقرير حادي عشر): مرتجع جزئي (2) من الموبايل لفاتورة ويندوز ينجح");
+// مرتجع جزئي تاني (2) من الويندوز لنفس الفاتورة - المتبقي دلوقتي 3، فمفروض يتقبل
+const eleventhWinInteropRes = await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-INTEROP-WIN-RETURN-1", "BR-ELEVENTH", "Return", "Create", {
+    OriginalInvoiceNo: "ELEVENTH-INTEROP-SALE-INV-1",
+    Sale: { Total: 20 },
+    Items: [{ Barcode: "ELEVENTH-SKU-2", Quantity: 2, UnitPrice: 10, Total: 20 }]
+  })
+]);
+ok((eleventhWinInteropRes.j.acceptedEventIds || []).includes("ELEVENTH-INTEROP-WIN-RETURN-1"), "بند 4 (تقرير حادي عشر): مرتجع من الويندوز (2) بعد مرتجع الموبايل (2) على نفس الفاتورة يُقبل لأنه ضمن المتبقي (3)");
+// محاولة مرتجع إضافي (2) من الويندوز - المتبقي بقى 1 بس، فمفروض يترفض
+const eleventhWinOverInteropRes = await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-INTEROP-WIN-OVER-1", "BR-ELEVENTH", "Return", "Create", {
+    OriginalInvoiceNo: "ELEVENTH-INTEROP-SALE-INV-1",
+    Sale: { Total: 20 },
+    Items: [{ Barcode: "ELEVENTH-SKU-2", Quantity: 2, UnitPrice: 10, Total: 20 }]
+  })
+]);
+ok((eleventhWinOverInteropRes.j.rejected || []).some(r => r.eventId === "ELEVENTH-INTEROP-WIN-OVER-1"), "بند 4 (تقرير حادي عشر): محاولة مرتجع إضافي (2) تتجاوز المتبقي الفعلي (1) بعد مرتجعي الموبايل والويندوز تُرفض - الدفتران متوافقان عبر الجهازين");
+const eleventhInteropLedger = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-ELEVENTH' AND barcode='ELEVENTH-SKU-2'").get("MAIN");
+ok(eleventhInteropLedger && eleventhInteropLedger.q === 4, "بند 4 (تقرير حادي عشر): الرصيد المركزي زاد فعليًا بمقدار 4 فقط (2 موبايل + 2 ويندوز) لنفس الفاتورة عبر الجهازين");
+
+// مرتجع يحتوي على باركود مكرر من مسار الموبايل (handleMobileReturn) - المفروض أصلاً مرفوض بمنطق
+// "seen" الموجود (يمنع تكرار الباركود في نفس طلب المرتجع)
+const eleventhMobDupRes = await worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${tenthOwnerLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "eleventh-mob-dup-1", branchCode: "BR-ELEVENTH", originalInvoiceNo: "ELEVENTH-INTEROP-SALE-INV-1", items: [{ barcode: "ELEVENTH-SKU-2", quantity: 1 }, { barcode: "ELEVENTH-SKU-2", quantity: 1 }] })
+}), env);
+ok(eleventhMobDupRes.status === 400, "بند 4 (تقرير حادي عشر): مرتجع موبايل بباركود مكرر على سطرين في نفس الطلب يُرفض (400) - المسار ده كان محميًا أصلاً");
+
+// إعادة إرسال نفس المرتجع من الموبايل (نفس requestId) - المفروض يرجع نجاح بدون ازدواجية فعلية
+const eleventhMobResendRes1 = await worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${tenthOwnerLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "eleventh-mob-resend-1", branchCode: "BR-ELEVENTH", originalInvoiceNo: "ELEVENTH-INTEROP-SALE-INV-1", items: [{ barcode: "ELEVENTH-SKU-2", quantity: 1 }] })
+}), env);
+ok(eleventhMobResendRes1.status === 201, "بند 4 (تقرير حادي عشر): مرتجع موبايل أخير (1) ضمن المتبقي ينجح");
+const eleventhLedgerAfterResendSale = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-ELEVENTH' AND barcode='ELEVENTH-SKU-2'").get("MAIN").q;
+const eleventhMobResendRes2 = await worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${tenthOwnerLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "eleventh-mob-resend-1", branchCode: "BR-ELEVENTH", originalInvoiceNo: "ELEVENTH-INTEROP-SALE-INV-1", items: [{ barcode: "ELEVENTH-SKU-2", quantity: 1 }] })
+}), env);
+const eleventhMobResendRes2Json = await eleventhMobResendRes2.json();
+ok(eleventhMobResendRes2.status === 200 && eleventhMobResendRes2Json?.duplicate === true, "بند 4 (تقرير حادي عشر): إعادة إرسال نفس طلب المرتجع (نفس requestId) تُكتشف كتكرار (200, duplicate:true) من غير ما تعيد تطبيق حركة المخزون");
+const eleventhLedgerAfterResendRetry = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-ELEVENTH' AND barcode='ELEVENTH-SKU-2'").get("MAIN").q;
+ok(eleventhLedgerAfterResendRetry === eleventhLedgerAfterResendSale, "بند 4 (تقرير حادي عشر): محاولة إعادة الإرسال لم تؤثر على المخزون إطلاقًا");
+
+// بند 2: التأكد من عدم وجود قطع صامت في البحث عن مرتجعات سابقة حتى لو تجاوزت صفحة واحدة (2000 صف) -
+// اختبار اقتصادي بعدد أقل (نضيف أكتر من صفحة SQL واحدة فعليًا عبر إدراج صفوف مباشرة في events لمحاكاة
+// كمية كبيرة من المرتجعات السابقة لنفس الفاتورة، والتأكد إن التجميع صحيح عبر الصفحات).
+await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-PAGING-SALE-1", "BR-ELEVENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "ELEVENTH-PAGING-SALE-INV-1", Total: 100000, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "ELEVENTH-SKU-PAGING", Quantity: 5000, UnitPrice: 20, Total: 100000 }]
+  })
+]);
+{
+  const insertStmt = env.DB._db.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)");
+  const nowIso = new Date().toISOString();
+  for (let i = 0; i < 2500; i++) {
+    const payload = JSON.stringify({ OriginalInvoiceNo: "ELEVENTH-PAGING-SALE-INV-1", Sale: { Total: 1 }, Items: [{ Barcode: "ELEVENTH-SKU-PAGING", Quantity: 1 }] });
+    insertStmt.run(`MAIN:ELEVENTH-PAGING-SYNTH-${i}`, "MAIN", "BR-ELEVENTH", "synthetic", "Return", "Create", payload, nowIso, nowIso);
+  }
+}
+// دلوقتي 2500 مرتجع سابق مسجَّل (أكتر من صفحة الـ2000 في حلقة البحث) ومفروض المتبقي الفعلي = 5000-2500=2500
+const eleventhPagingOverRes = await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-PAGING-OVER-1", "BR-ELEVENTH", "Return", "Create", {
+    OriginalInvoiceNo: "ELEVENTH-PAGING-SALE-INV-1",
+    Sale: { Total: 60000 },
+    Items: [{ Barcode: "ELEVENTH-SKU-PAGING", Quantity: 3000, UnitPrice: 20, Total: 60000 }]
+  })
+]);
+ok((eleventhPagingOverRes.j.rejected || []).some(r => r.eventId === "ELEVENTH-PAGING-OVER-1"), "بند 2 (تقرير حادي عشر): مرتجع (3000) يتجاوز المتبقي الفعلي (2500) بعد 2500 مرتجع سابق (أكتر من صفحة بحث واحدة) يُرفض - إثبات إن التجميع عبر الصفحات صحيح ومفيش قطع صامت");
+const eleventhPagingOkRes = await call("POST", "/api/sync/push", bEleventhKey, [
+  env2("ELEVENTH-PAGING-OK-1", "BR-ELEVENTH", "Return", "Create", {
+    OriginalInvoiceNo: "ELEVENTH-PAGING-SALE-INV-1",
+    Sale: { Total: 50000 },
+    Items: [{ Barcode: "ELEVENTH-SKU-PAGING", Quantity: 2500, UnitPrice: 20, Total: 50000 }]
+  })
+]);
+ok((eleventhPagingOkRes.j.acceptedEventIds || []).includes("ELEVENTH-PAGING-OK-1"), "بند 2 (تقرير حادي عشر): مرتجع (2500) يطابق بالظبط المتبقي الفعلي بعد 2500 مرتجع سابق يُقبل");
