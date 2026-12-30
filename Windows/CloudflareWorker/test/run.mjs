@@ -2283,3 +2283,218 @@ const eleventhPagingOkRes = await call("POST", "/api/sync/push", bEleventhKey, [
   })
 ]);
 ok((eleventhPagingOkRes.j.acceptedEventIds || []).includes("ELEVENTH-PAGING-OK-1"), "بند 2 (تقرير حادي عشر): مرتجع (2500) يطابق بالظبط المتبقي الفعلي بعد 2500 مرتجع سابق يُقبل");
+
+// ====== تقرير الفحص العميق (اثنا عشر) - 67910ff ======
+const bTwelfthKey = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR-TWELFTH", name: "فرع المراجعة الثانية عشرة" })).j.key;
+
+// الخطأ 4: إقفال شفت من مسار الويندوز بأرقام مفبركة - المفروض الخادم يعيد الحساب من الأحداث الحقيقية
+const twelfthShiftStart = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-SHIFT-OPEN-1", "BR-TWELFTH", "Shift", "Upsert", { Shift: { StartedAt: twelfthShiftStart, Status: "Open" }, UserName: "twelfth-win-user" })
+]);
+await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-SHIFT-REALSALE-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-SHIFT-REALSALE-INV-1", Total: 300, PaymentMethod: "Cash", CashierName: "twelfth-win-user" },
+    Items: [{ Barcode: "TWELFTH-SKU-SHIFT", Quantity: 1, UnitPrice: 300, Total: 300 }]
+  })
+]);
+const twelfthShiftCloseRes = await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-SHIFT-CLOSE-1", "BR-TWELFTH", "Shift", "Upsert", {
+    Shift: { StartedAt: twelfthShiftStart, Status: "Closed", ClosedAt: new Date().toISOString(), CashSales: 999999, CardSales: 500000, TraderPayments: 0, ShopPurchases: 0 },
+    UserName: "twelfth-win-user"
+  })
+]);
+ok((twelfthShiftCloseRes.j.acceptedEventIds || []).includes("TWELFTH-SHIFT-CLOSE-1"), "الخطأ 4 (تقرير اثنا عشر): حدث إقفال الشفت يُقبل (بعد إعادة الحساب، مش بالرفض)");
+const twelfthStoredShiftRow = env.DB._db.prepare("SELECT payload FROM events WHERE company='MAIN' AND event_id=?").get("MAIN:TWELFTH-SHIFT-CLOSE-1");
+const twelfthStoredShiftPayload = JSON.parse(twelfthStoredShiftRow.payload);
+ok(twelfthStoredShiftPayload.Shift.CashSales === 300, `الخطأ 4 (تقرير اثنا عشر): النقدية المخزَّنة فعليًا هي الحقيقية (300) مش المفبركة (999999) - القيمة الفعلية: ${twelfthStoredShiftPayload.Shift.CashSales}`);
+ok(twelfthStoredShiftPayload.Shift.CardSales === 0, `الخطأ 4 (تقرير اثنا عشر): البطاقات المخزَّنة فعليًا 0 (لا بيع بطاقة حقيقي) مش المفبركة (500000) - القيمة الفعلية: ${twelfthStoredShiftPayload.Shift.CardSales}`);
+
+// الخطأ 2 (تقرير اثنا عشر): اسم مخزن فاضٍ "" صريح كان بيطفي دفتر المخزون تمامًا (مش زي المفتاح
+// الغايب اللي بياخد fallback صحيح) - بيع برصيد 5 فقط وكمية 999 كان "بيتقبل" من غير خصم.
+await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-WH-PURCHASE-1", "BR-TWELFTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "TWELFTH-WH-PURCHASE-INV-1", Total: 50 },
+    Items: [{ Barcode: "TWELFTH-SKU-WH", Quantity: 5 }]
+  })
+]);
+const twelfthLedgerBeforeEmptyWh = env.DB._db.prepare("SELECT SUM(quantity) q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR-TWELFTH' AND barcode='TWELFTH-SKU-WH'").get().q;
+ok(twelfthLedgerBeforeEmptyWh === 5, "الخطأ 2 (تقرير اثنا عشر): رصيد مبدئي 5 بعد مشتريات بمخزن افتراضي (غايب)");
+// أولًا: بيع كمية (999) تتجاوز الرصيد الفعلي (5) بمخزن "" - المفروض يُرفض كامل الحدث (نفس حماية
+// البيع بالسالب العادية) بدل ما "يتقبل من الهوا" كما وصف التقرير.
+const twelfthEmptyWhOverSaleRes = await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-WH-SALE-OVER-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-WH-SALE-OVER-INV-1", Total: 9990, PaymentMethod: "Cash", WarehouseName: "" },
+    Items: [{ Barcode: "TWELFTH-SKU-WH", Quantity: 999, UnitPrice: 10, Total: 9990, WarehouseName: "" }]
+  })
+]);
+ok((twelfthEmptyWhOverSaleRes.j.rejected || []).some(r => r.eventId === "TWELFTH-WH-SALE-OVER-1"), "الخطأ 2 (تقرير اثنا عشر): بيع 999 وحدة برصيد فعلي 5 بمخزن WarehouseName:\"\" يُرفض دلوقتي (مش بيتقبل من الهوا) لأن \"\" بقت تُعامَل كالمفتاح الغايب وتخضع لنفس حماية الرصيد الكافي");
+const twelfthLedgerAfterOverSale = env.DB._db.prepare("SELECT SUM(quantity) q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR-TWELFTH' AND barcode='TWELFTH-SKU-WH'").get().q;
+ok(twelfthLedgerAfterOverSale === 5, "الخطأ 2 (تقرير اثنا عشر): المحاولة المرفوضة لم تغيّر الرصيد (لسه 5)");
+// وبعدين: بيع كمية فعلية ضمن الرصيد المتاح (3 من 5) بمخزن "" لازم يتقبل ويخصم فعليًا
+const twelfthEmptyWhSaleRes = await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-WH-SALE-EMPTY-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-WH-SALE-EMPTY-INV-1", Total: 30, PaymentMethod: "Cash", WarehouseName: "" },
+    Items: [{ Barcode: "TWELFTH-SKU-WH", Quantity: 3, UnitPrice: 10, Total: 30, WarehouseName: "" }]
+  })
+]);
+ok((twelfthEmptyWhSaleRes.j.acceptedEventIds || []).includes("TWELFTH-WH-SALE-EMPTY-1"), "الخطأ 2 (تقرير اثنا عشر): بيع 3 وحدات (ضمن المتاح) بمخزن WarehouseName:\"\" يُقبل");
+const twelfthLedgerAfterEmptyWhSale = env.DB._db.prepare("SELECT SUM(quantity) q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR-TWELFTH' AND barcode='TWELFTH-SKU-WH'").get().q;
+ok(twelfthLedgerAfterEmptyWhSale === 5 - 3, `الخطأ 2 (تقرير اثنا عشر): بيع 3 بمخزن WarehouseName:"" خصم من المخزون الفعلي (نفس fallback المفتاح الغايب) مش تجاهل كامل - الرصيد بعد البيع: ${twelfthLedgerAfterEmptyWhSale}`);
+ok(!env.DB._db.prepare("SELECT 1 q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR-TWELFTH' AND warehouse_name=''").get(), "الخطأ 2 (تقرير اثنا عشر): لا يوجد أي صف \"شبح\" باسم مخزن فاضٍ في الدفتر");
+
+// نفس الفحص على التحويل - طرفين بمخازن فاضية بين فرعين مختلفين
+await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-WH-PURCHASE-TRANSFER-1", "BR-TWELFTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "TWELFTH-WH-PURCHASE-TRANSFER-INV-1", Total: 100 },
+    Items: [{ Barcode: "TWELFTH-SKU-TRANSFER-WH", Quantity: 10 }]
+  })
+]);
+const twelfthTransferPushRes = await call("POST", "/api/sync/push", "owner-secret", [
+  env2("TWELFTH-WH-TRANSFER-1", "BR-TWELFTH", "Transfer", "Create", {
+    FromBranchCode: "BR-TWELFTH", ToBranchCode: "BR1", FromWarehouseName: "", ToWarehouseName: "",
+    Barcode: "TWELFTH-SKU-TRANSFER-WH", Quantity: 4
+  })
+]);
+ok((twelfthTransferPushRes.j.acceptedEventIds || []).includes("TWELFTH-WH-TRANSFER-1"), "الخطأ 2 (تقرير اثنا عشر): تحويل بمخازن فاضية بين فرعين مختلفين يُقبل");
+const twelfthFromLedgerAfterTransfer = env.DB._db.prepare("SELECT SUM(quantity) q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR-TWELFTH' AND barcode='TWELFTH-SKU-TRANSFER-WH'").get().q;
+const twelfthToLedgerAfterTransfer = env.DB._db.prepare("SELECT SUM(quantity) q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR1' AND barcode='TWELFTH-SKU-TRANSFER-WH'").get().q;
+ok(twelfthFromLedgerAfterTransfer === 6, `الخطأ 2 (تقرير اثنا عشر): رصيد الفرع المرسل نقص فعليًا بعد تحويل بمخازن فاضية (10-4=6) - الفعلي: ${twelfthFromLedgerAfterTransfer}`);
+ok(twelfthToLedgerAfterTransfer === 4, `الخطأ 2 (تقرير اثنا عشر): رصيد الفرع المستلم زاد فعليًا بعد تحويل بمخازن فاضية (0+4=4) - الفعلي: ${twelfthToLedgerAfterTransfer}`);
+
+// وبعد rebuild كامل للدفتر، الأرقام لازم تفضل زي ما هي بالظبط (مش تنقلب) لأن المنطقين (الحي
+// وإعادة البناء) بقوا بيعاملوا "" زي المفتاح الغايب بنفس الطريقة
+const twelfthRebuildRes = await call("POST", "/api/admin/stock-ledger/rebuild", "owner-secret", {});
+ok(twelfthRebuildRes.s === 200, "الخطأ 2 (تقرير اثنا عشر): إعادة بناء الدفتر تنجح");
+const twelfthFromLedgerAfterRebuild = env.DB._db.prepare("SELECT SUM(quantity) q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR-TWELFTH' AND barcode='TWELFTH-SKU-TRANSFER-WH'").get().q;
+const twelfthToLedgerAfterRebuild = env.DB._db.prepare("SELECT SUM(quantity) q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR1' AND barcode='TWELFTH-SKU-TRANSFER-WH'").get().q;
+ok(twelfthFromLedgerAfterRebuild === twelfthFromLedgerAfterTransfer, `الخطأ 2 (تقرير اثنا عشر): إعادة البناء ما قلبتش رصيد الفرع المرسل (فضل ${twelfthFromLedgerAfterRebuild})`);
+ok(twelfthToLedgerAfterRebuild === twelfthToLedgerAfterTransfer, `الخطأ 2 (تقرير اثنا عشر): إعادة البناء ما قلبتش رصيد الفرع المستلم (فضل ${twelfthToLedgerAfterRebuild})`);
+const twelfthEmptyWhAfterRebuild = env.DB._db.prepare("SELECT SUM(quantity) q FROM stock_ledger WHERE company_code='MAIN' AND barcode='TWELFTH-SKU-WH'").get().q;
+ok(twelfthEmptyWhAfterRebuild === twelfthLedgerAfterEmptyWhSale, `الخطأ 2 (تقرير اثنا عشر): إعادة البناء أعطت نفس رصيد صنف البيع بمخزن فاضٍ (${twelfthEmptyWhAfterRebuild}) بدل ما تقلبه`);
+
+// الخطأ 3 (تقرير اثنا عشر): سعر وحدة مرتجع مفبرك (أعلى من سعر البيع الفعلي في الفاتورة الأصلية)
+// كان يُقبل طالما "الإجمالي" بيطابق "مجموع أسعار المرتجع نفسها" - من غير أي ربط بسعر البيع الحقيقي.
+await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-RETPRICE-SALE-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-RETPRICE-SALE-INV-1", Total: 100, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TWELFTH-SKU-RETPRICE", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+const twelfthFakePriceReturnRes = await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-RETPRICE-RETURN-FAKE-1", "BR-TWELFTH", "Return", "Create", {
+    OriginalInvoiceNo: "TWELFTH-RETPRICE-SALE-INV-1",
+    Sale: { Total: 5000 },
+    Items: [{ Barcode: "TWELFTH-SKU-RETPRICE", Quantity: 1, UnitPrice: 5000, Total: 5000 }]
+  })
+]);
+ok((twelfthFakePriceReturnRes.j.rejected || []).some(r => r.eventId === "TWELFTH-RETPRICE-RETURN-FAKE-1"), "الخطأ 3 (تقرير اثنا عشر): مرتجع بسعر وحدة مفبرك (5000) لوحدة بيعت فعليًا بـ100 يُرفض دلوقتي رغم إن إجماليه \"متطابق\" مع أصنافه شكليًا");
+const twelfthFakePriceLedger = env.DB._db.prepare("SELECT SUM(quantity) q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR-TWELFTH' AND barcode='TWELFTH-SKU-RETPRICE'").get();
+ok(!twelfthFakePriceLedger || !twelfthFakePriceLedger.q, "الخطأ 3 (تقرير اثنا عشر): المرتجع المرفوض لم يزوّد المخزون");
+// مرتجع بنفس السعر الحقيقي (100) لازم يتقبل عادي
+const twelfthRealPriceReturnRes = await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-RETPRICE-RETURN-OK-1", "BR-TWELFTH", "Return", "Create", {
+    OriginalInvoiceNo: "TWELFTH-RETPRICE-SALE-INV-1",
+    Sale: { Total: 100 },
+    Items: [{ Barcode: "TWELFTH-SKU-RETPRICE", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((twelfthRealPriceReturnRes.j.acceptedEventIds || []).includes("TWELFTH-RETPRICE-RETURN-OK-1"), "الخطأ 3 (تقرير اثنا عشر): مرتجع بنفس سعر البيع الفعلي (100) يُقبل عادي");
+
+// ====== تقرير الفحص العميق (اثنا عشر) - الخطأ 1 (الأخطر): مسار استعادة النسخة الاحتياطية
+// (handleRestoreReplay عبر /api/sync/restore-replay) كان يقبل أي حدث من مفتاح فرع عادي بلا أي من
+// فحوص handlePush (مطابقة إجمالي البيع، سقف مبلغ المصروف، تاريخ سابق على بدء الشفت، سعر/كمية
+// المرتجع مقارنةً بالفاتورة الأصلية). الاختبارات هنا تثبت إن نفس الفحوصات بقت مطبَّقة على مسار
+// الاستعادة نفسه، مش بس على مسار المزامنة الحي.
+
+// فاتورة بيع بإجمالي مُفبرَك (999999999) على صنف قيمته الحقيقية 100 عبر استعادة النسخة الاحتياطية
+const twelfthRestoreForgedTotalRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-RESTORE-SALE-FAKE-TOTAL-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-RESTORE-FAKE-TOTAL-INV-1", Total: 999999999, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TWELFTH-RESTORE-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((twelfthRestoreForgedTotalRes.j.rejected || []).some(r => r.eventId === "TWELFTH-RESTORE-SALE-FAKE-TOTAL-1"), "الخطأ 1 (تقرير اثنا عشر): استعادة فاتورة بيع بإجمالي مُفبرَك (999999999) على صنف قيمته 100 تُرفض دلوقتي عبر مسار الاستعادة (مش بس المزامنة الحية)");
+
+// فاتورة بيع بإجمالي صحيح عبر استعادة النسخة الاحتياطية تتقبل عادي، وتُخزَّن فعليًا كحدث
+const twelfthRestoreRealTotalRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-RESTORE-SALE-OK-TOTAL-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-RESTORE-OK-TOTAL-INV-1", Total: 100, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TWELFTH-RESTORE-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((twelfthRestoreRealTotalRes.j.acceptedEventIds || []).includes("TWELFTH-RESTORE-SALE-OK-TOTAL-1"), "الخطأ 1 (تقرير اثنا عشر): استعادة فاتورة بيع بإجمالي مطابق للأصناف (100) تُقبل عادي عبر مسار الاستعادة");
+const twelfthRestoreSaleStored = env.DB._db.prepare("SELECT 1 q FROM events WHERE company='MAIN' AND event_id='MAIN:TWELFTH-RESTORE-SALE-OK-TOTAL-1'").get();
+ok(!!twelfthRestoreSaleStored, "الخطأ 1 (تقرير اثنا عشر): الفاتورة المقبولة عبر الاستعادة فعلًا اتخزّنت في جدول الأحداث");
+
+// مصروف بمبلغ غير منطقي (مليار) عبر استعادة النسخة الاحتياطية
+const twelfthRestoreForgedExpenseRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-RESTORE-EXPENSE-FAKE-1", "BR-TWELFTH", "Expense", "Create", {
+    Expense: { Description: "مصروف مفبرك عبر الاستعادة", Amount: 1_000_000_000 }
+  })
+]);
+ok((twelfthRestoreForgedExpenseRes.j.rejected || []).some(r => r.eventId === "TWELFTH-RESTORE-EXPENSE-FAKE-1"), "الخطأ 1 (تقرير اثنا عشر): استعادة مصروف بمبلغ غير منطقي (مليار) تُرفض دلوقتي عبر مسار الاستعادة");
+
+// مصروف بمبلغ منطقي عبر استعادة النسخة الاحتياطية يتقبل عادي
+const twelfthRestoreRealExpenseRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-RESTORE-EXPENSE-OK-1", "BR-TWELFTH", "Expense", "Create", {
+    Expense: { Description: "مصروف حقيقي عبر الاستعادة", Amount: 50 }
+  })
+]);
+ok((twelfthRestoreRealExpenseRes.j.acceptedEventIds || []).includes("TWELFTH-RESTORE-EXPENSE-OK-1"), "الخطأ 1 (تقرير اثنا عشر): استعادة مصروف بمبلغ منطقي (50) تُقبل عادي عبر مسار الاستعادة");
+
+// حدث بتاريخ قديم جدًا (قبل بدء/إقفال آخر شفت معروف في الفرع) عبر استعادة النسخة الاحتياطية
+const twelfthRestoreBackdatedRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-RESTORE-SALE-BACKDATED-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-RESTORE-BACKDATED-INV-1", Total: 10, CreatedAt: "2019-01-01T00:00:00.000Z", PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TWELFTH-RESTORE-SKU-2", Quantity: 1, UnitPrice: 10, Total: 10 }]
+  })
+]);
+ok((twelfthRestoreBackdatedRes.j.rejected || []).some(r => r.eventId === "TWELFTH-RESTORE-SALE-BACKDATED-1"), "الخطأ 1 (تقرير اثنا عشر): استعادة فاتورة بيع بتاريخ قديم (2019) سابق على آخر شفت معروف بالفرع تُرفض دلوقتي عبر مسار الاستعادة");
+
+// حدث بتاريخ حالي (مش قديم) عبر استعادة النسخة الاحتياطية يتقبل عادي
+const twelfthRestoreCurrentDateRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-RESTORE-SALE-CURRENT-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-RESTORE-CURRENT-INV-1", Total: 10, CreatedAt: new Date().toISOString(), PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TWELFTH-RESTORE-SKU-2", Quantity: 1, UnitPrice: 10, Total: 10 }]
+  })
+]);
+ok((twelfthRestoreCurrentDateRes.j.acceptedEventIds || []).includes("TWELFTH-RESTORE-SALE-CURRENT-1"), "الخطأ 1 (تقرير اثنا عشر): استعادة فاتورة بيع بتاريخ حالي تُقبل عادي عبر مسار الاستعادة");
+
+// مرتجع بسعر وحدة مُفبرَك (أعلى من سعر البيع الفعلي) لفاتورة بيع اتسجلت هي نفسها عبر مسار الاستعادة
+await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-RESTORE-RETPRICE-SALE-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-RESTORE-RETPRICE-INV-1", Total: 100, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TWELFTH-RESTORE-SKU-RETPRICE", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+const twelfthRestoreForgedReturnPriceRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-RESTORE-RETPRICE-RETURN-FAKE-1", "BR-TWELFTH", "Return", "Create", {
+    OriginalInvoiceNo: "TWELFTH-RESTORE-RETPRICE-INV-1",
+    Sale: { Total: 5000 },
+    Items: [{ Barcode: "TWELFTH-RESTORE-SKU-RETPRICE", Quantity: 1, UnitPrice: 5000, Total: 5000 }]
+  })
+]);
+ok((twelfthRestoreForgedReturnPriceRes.j.rejected || []).some(r => r.eventId === "TWELFTH-RESTORE-RETPRICE-RETURN-FAKE-1"), "الخطأ 1 (تقرير اثنا عشر): استعادة مرتجع بسعر وحدة مفبرك (5000) لصنف بيع فعليًا بـ100 عبر الاستعادة نفسها تُرفض دلوقتي");
+
+// نفس المرتجع بسعر صحيح (100) يتقبل عادي عبر مسار الاستعادة
+const twelfthRestoreRealReturnPriceRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-RESTORE-RETPRICE-RETURN-OK-1", "BR-TWELFTH", "Return", "Create", {
+    OriginalInvoiceNo: "TWELFTH-RESTORE-RETPRICE-INV-1",
+    Sale: { Total: 100 },
+    Items: [{ Barcode: "TWELFTH-RESTORE-SKU-RETPRICE", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((twelfthRestoreRealReturnPriceRes.j.acceptedEventIds || []).includes("TWELFTH-RESTORE-RETPRICE-RETURN-OK-1"), "الخطأ 1 (تقرير اثنا عشر): استعادة مرتجع بنفس سعر البيع الفعلي (100) تُقبل عادي عبر مسار الاستعادة");
+
+// سند تأكيد: حساب gold (owner-secret) يفضل يقدر يستعيد بيانات رغم الفحوص الجديدة (مقصورة على
+// auth.role==="branch" فقط عمدًا، زي سابقة إصلاح إعادة حساب إقفال الشفت) - فاتورة بإجمالي "غير
+// منطقي" تمامًا زي فاتورة فرع عادي، لكن مرسلة بمفتاح gold، المفروض تتقبل بلا فحص جديد (استخدام
+// راسخ أصلًا في بقية الملف لحقن بيانات خام لاختبار شاشات تانية، مش محاكاة جهاز حقيقي).
+const twelfthRestoreGoldUnaffectedRes = await call("POST", "/api/sync/restore-replay", "owner-secret", [
+  env2("TWELFTH-RESTORE-GOLD-RAW-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-RESTORE-GOLD-RAW-INV-1", Total: 999999999, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TWELFTH-RESTORE-SKU-GOLD", Quantity: 1, UnitPrice: 1, Total: 1 }]
+  })
+]);
+ok((twelfthRestoreGoldUnaffectedRes.j.acceptedEventIds || []).includes("TWELFTH-RESTORE-GOLD-RAW-1"), "الخطأ 1 (تقرير اثنا عشر): حساب gold لسه يقدر يستعيد بيانات خام (بلا فحص الإجمالي الجديد) بما يتوافق مع سابقة إصلاح إقفال الشفت - الفحوص الجديدة مقصورة على مفتاح الفرع العادي فقط");

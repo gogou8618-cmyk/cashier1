@@ -555,6 +555,15 @@ function ledgerKeyPart(s) { return String(s ?? "").trim().toUpperCase(); }
 //    الرئيسي) - حالة نادرة ومحدودة، تحسين كبير عن التجاهل الكامل السابق لكنه مش حل نهائي 100% لهذه
 //    الحالة تحديدًا (تحتاج الموبايل يبعت اسم مخزن صريح مستقبلًا لحسمها بدقة كاملة).
 const DEFAULT_FALLBACK_WAREHOUSE_NAME = "الرئيسي";
+// تقرير الفحص العميق (اثنا عشر، الخطأ 2): WarehouseName:"" (نص فاضي صريح، مش مفتاح غايب) كان بيفرّق
+// عن المفتاح الغايب - "?? " بترجع للـfallback بس لما القيمة undefined/null، مش لما تكون "" بعد
+// التريم. فأي حدث فيه اسم مخزن فاضي صريح كان بيتخطى الـfallback تمامًا ويفضل من غير اسم مخزن
+// صالح أصلًا، وده كان بيطفي حماية دفتر المخزون بالكامل لنفس الحدث. برنامج الويندوز نفسه بيبعت ""
+// رسميًا في بعض الحالات (مش مجرد قيمة غايبة)، فالفحص لازم يعامل "" زي ما لو كانت غايبة تمامًا.
+function normalizeWarehouseName(raw) {
+  const s = String(raw ?? "").trim();
+  return s ? s : null;
+}
 async function resolveFallbackWarehouseName(env, companyCode, branchCode) {
   const bc = ledgerKeyPart(branchCode);
   const rows = await env.DB.prepare(
@@ -814,6 +823,14 @@ async function handlePush(req, env, auth) {
           continue;
         }
         let saleRow = null, saleItems = [], sold = new Map();
+        // تقرير الفحص العميق (اثنا عشر، الخطأ 3): فحص مطابقة إجمالي المرتجع كان بيقارن "الإجمالي"
+        // مع "مجموع أسعار أصناف المرتجع" - بس الأسعار نفسها (UnitPrice/Total) المذكورة في المرتجع
+        // بيتيقة فيها الخادم زي ما العميل كتبها، من غير أي ربط بسعر نفس الصنف في فاتورة البيع
+        // الأصلية. فكاشير يقدر يعمل مرتجع "شكليًا متوافق" (الإجمالي بيطابق الأصناف) لكن بسعر وحدة
+        // أعلى بكتير من اللي اتباع بيه فعليًا، وياخد الفرق نقدًا من الدرج. نبني هنا خريطة سعر الوحدة
+        // الحقيقي لكل باركود من فاتورة البيع الأصلية نفسها، ونستخدمها بعدين كسقف أعلى لسعر أي سطر
+        // مرتجع لنفس الباركود.
+        const soldUnitPrice = new Map();
         let saleCursor = Number.MAX_SAFE_INTEGER;
         const SALE_SEARCH_MAX_PAGES = 500;
         for (let page = 0; page < SALE_SEARCH_MAX_PAGES && !saleRow; page++) {
@@ -830,7 +847,15 @@ async function handlePush(req, env, auth) {
             for (const item of saleItems) {
               const ibc = String(item.Barcode ?? item.barcode ?? "").trim();
               const iq = Number(item.Quantity ?? item.quantity ?? 0);
-              if (ibc && Number.isFinite(iq) && iq > 0) sold.set(ibc, roundReturnQty((sold.get(ibc) || 0) + iq));
+              if (ibc && Number.isFinite(iq) && iq > 0) {
+                sold.set(ibc, roundReturnQty((sold.get(ibc) || 0) + iq));
+                if (!soldUnitPrice.has(ibc)) {
+                  const iu = Number(item.UnitPrice ?? item.unitPrice ?? item.Price ?? item.price);
+                  const iTotal = Number(item.Total ?? item.total);
+                  const perUnit = Number.isFinite(iu) ? iu : (Number.isFinite(iTotal) ? iTotal / iq : null);
+                  if (perUnit !== null && Number.isFinite(perUnit) && perUnit >= 0) soldUnitPrice.set(ibc, perUnit);
+                }
+              }
             }
             break;
           }
@@ -889,6 +914,21 @@ async function handlePush(req, env, auth) {
           const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
           const qty = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
           if (!barcode || !Number.isFinite(qty) || qty <= 0) { returnRejectReason = `باركود أو كمية المرتجع غير صالحة (${barcode || "?"})`; break; }
+          // تقرير الفحص العميق (اثنا عشر، الخطأ 3): سعر وحدة سطر المرتجع ميفترضش يتعدى سعر وحدة نفس
+          // الصنف في فاتورة البيع الأصلية (بتفاوت بسيط للتقريب) - لو الفاتورة الأصلية أصلًا ملهاش
+          // سعر معروف لنفس الصنف (مجرد كمية) نتجاهل الفحص ده بالتحديد (زي باقي الفحوصات المشابهة).
+          const lineUnitPriceRaw = item.UnitPrice ?? item.unitPrice ?? item.Price ?? item.price;
+          const lineTotalRaw = item.Total ?? item.total;
+          const lineUnitPrice = Number.isFinite(Number(lineUnitPriceRaw)) ? Number(lineUnitPriceRaw)
+            : (Number.isFinite(Number(lineTotalRaw)) ? Math.abs(Number(lineTotalRaw)) / qty : null);
+          const originalUnitPrice = soldUnitPrice.get(barcode);
+          if (lineUnitPrice !== null && Number.isFinite(lineUnitPrice) && originalUnitPrice !== undefined && Number.isFinite(originalUnitPrice)) {
+            const priceTolerance = Math.max(0.5, originalUnitPrice * 0.02);
+            if (lineUnitPrice > originalUnitPrice + priceTolerance) {
+              returnRejectReason = `سعر وحدة المرتجع (${lineUnitPrice}) للصنف (${barcode}) أعلى من سعر بيعه الفعلي في الفاتورة الأصلية (${originalUnitPrice})`;
+              break;
+            }
+          }
           requestedByBarcode.set(barcode, roundReturnQty((requestedByBarcode.get(barcode) || 0) + qty));
         }
         if (!returnRejectReason) for (const [barcode, qty] of requestedByBarcode) {
@@ -1019,6 +1059,7 @@ async function handlePush(req, env, auth) {
     // ملاحظة: حدث Shift بييجي بـ Operation="Upsert" من مزامنة ويندوز المباشرة، لكن بـ
     // Operation="Start"/"Close" لما يوصل من handleMobileOperations (الموبايل/الويب) - فالفحص هنا
     // لازم يغطي الاتنين، والفحص الداخلي على shiftStatus!=="closed" كفيل باستبعاد حدث الإغلاق.
+    let shiftTotalsOverridePayload = null;
     if (type === "Shift" && (op === "Upsert" || op === "Start" || op === "Close")) {
       let shiftCheckPayload = null;
       try { shiftCheckPayload = JSON.parse(payload); } catch { shiftCheckPayload = null; }
@@ -1032,6 +1073,39 @@ async function handlePush(req, env, auth) {
             rejected.push({ eventId, reason: "لا يمكن بدء شفت بتاريخ مستقبلي - تحقق من ساعة الجهاز وتوقيته" });
             await log(env, upperBranch, "push", type, 1, "blocked", `رفض بدء شفت بتاريخ مستقبلي (${startedAtRaw})`, auth.companyCode);
             continue;
+          }
+        }
+        // تقرير الفحص العميق (اثنا عشر، الخطأ 4): إقفال الشفت من مسار الويندوز كان بيخزّن أرقام
+        // النقدية/البطاقات/المصاريف زي ما العميل بعتها حرفيًا من غير أي إعادة حساب من الخادم - مسار
+        // الموبايل بالفعل بيعيد الحساب بالكامل من الأحداث الحقيقية (calculateShiftTotalsForUser) قبل
+        // القفل. أي جهاز واخد مفتاح الفرع كان يقدر يقفل أي شفت بأي أرقام مفبركة. دلوقتي نفس إعادة
+        // الحساب تتطبق هنا: لو الحدث بيقفل شفت (status=closed)، نلاقي الشفت المفتوح الحقيقي لنفس
+        // المستخدم ونعيد حساب كل الأرقام من الأحداث الفعلية، ونطغى على أي قيم بعتها العميل.
+        // الإعادة الحسابية دي بتتطبق بس على مفتاح فرع عادي (auth.role==="branch") - نفس ناقل الهجوم
+        // المذكور في التقرير حرفيًا ("أي حد واخد مفتاح الفرع"). مفتاح gold/الإدارة العام (owner-secret)
+        // معاملته زي باقي الكود موضع ثقة أعلى أصلًا (مثلًا بيتخطى فحص اعتماد سعر المنتج)، وبرضه
+        // بيُستخدم في اختبارات كتير كأداة حقن بيانات خام لاختبار شاشات تانية (مش محاكاة جهاز حقيقي)
+        // فمفيش داعي نكسرها.
+        if (shiftStatus === "closed" && auth.role === "branch") {
+          const shiftUserName = String(shiftCheckPayload?.UserName ?? shiftCheckPayload?.userName ?? shiftEntity?.UserName ?? shiftEntity?.userName ?? "").trim();
+          if (shiftUserName) {
+            const pseudoAuth = { companyCode: auth.companyCode, username: shiftUserName, displayName: shiftUserName };
+            const openShiftForClose = await getOpenShiftForUser(env, pseudoAuth, upperBranch);
+            if (openShiftForClose) {
+              const totals = await calculateShiftTotalsForUser(env, pseudoAuth, upperBranch, openShiftForClose.startedAtRaw || openShiftForClose.startedAt, openShiftForClose.id);
+              shiftEntity.StartedAt = openShiftForClose.startedAtRaw || openShiftForClose.startedAt;
+              if (Object.prototype.hasOwnProperty.call(shiftEntity, "startedAt")) shiftEntity.startedAt = shiftEntity.StartedAt;
+              shiftEntity.CashSales = totals.cashSales;
+              shiftEntity.CardSales = totals.cardSales;
+              shiftEntity.TraderPayments = totals.traderPayments;
+              shiftEntity.ShopPurchases = totals.shopPurchases;
+              shiftEntity.GeneralExpenses = totals.otherExpenses;
+              shiftEntity.OtherExpenses = totals.otherExpenses;
+              shiftEntity.GeneralExpensesTotal = totals.generalExpenses;
+              shiftEntity.TotalExpenses = totals.totalExpenses;
+              shiftEntity.NetAfterExpenses = totals.cashSales + totals.cardSales - totals.totalExpenses;
+              shiftTotalsOverridePayload = JSON.stringify(shiftCheckPayload);
+            }
           }
         }
       }
@@ -1054,10 +1128,14 @@ async function handlePush(req, env, auth) {
         if (type === "Transfer") {
           const fromBranch = ledgerPayload.FromBranchCode ?? ledgerPayload.fromBranchCode ?? upperBranch;
           const toBranch = ledgerPayload.ToBranchCode ?? ledgerPayload.toBranchCode ?? upperBranch;
-          const fromWh = ledgerPayload.FromWarehouseName ?? ledgerPayload.fromWarehouseName;
-          const toWh = ledgerPayload.ToWarehouseName ?? ledgerPayload.toWarehouseName;
           const barcode = ledgerPayload.Barcode ?? ledgerPayload.barcode;
           const qty = Number(ledgerPayload.Quantity ?? ledgerPayload.quantity);
+          // تقرير الفحص العميق (اثنا عشر، الخطأ 2): اسم مخزن فاضٍ "" صريح (مش مفتاح غايب) كان بيخلي
+          // الحدث يتقبل ويتوزع على الأجهزة لكن بدون أي تسجيل حقيقي في دفتر المخزون - الحركة كانت
+          // بتتسجل على "مخزن" اسمه حرفيًا "" (صف شبح محدش هيشوفه في أي شاشة). نطبّع "" لنفس معاملة
+          // المفتاح الغايب (fallback للمخزن الفعلي لكل فرع على حدة) قبل أي مقارنة أو تطبيق.
+          const fromWh = barcode ? (normalizeWarehouseName(ledgerPayload.FromWarehouseName ?? ledgerPayload.fromWarehouseName) ?? await resolveFallbackWarehouseName(env, auth.companyCode, ledgerPayload.FromBranchCode ?? ledgerPayload.fromBranchCode ?? upperBranch)) : (ledgerPayload.FromWarehouseName ?? ledgerPayload.fromWarehouseName);
+          const toWh = barcode ? (normalizeWarehouseName(ledgerPayload.ToWarehouseName ?? ledgerPayload.toWarehouseName) ?? await resolveFallbackWarehouseName(env, auth.companyCode, ledgerPayload.ToBranchCode ?? ledgerPayload.toBranchCode ?? upperBranch)) : (ledgerPayload.ToWarehouseName ?? ledgerPayload.toWarehouseName);
           // مراجعة عاشرة (بند 5): تحويل بكمية سالبة/صفر، أو من مكان لنفسه (نفس الفرع والمخزن)،
           // كان الدفتر بيتجاهله بصمت (movements تفضل فاضية) لكن الحدث نفسه كان يُقبل ويتوزّع على
           // كل الأجهزة - وجهاز العميل بيطبّق الكمية الخام زي ما هي من غير أي تحقق، فتنعكس الحركة
@@ -1107,7 +1185,7 @@ async function handlePush(req, env, auth) {
           // (فرق الكمية بعلامته - موجب = زيادة بالفاتورة = زيادة مخزون، سالب = تنقيص). لو
           // WarehouseName ناقص (موبايل/ويب، أو إصدار ويندوز أقدم)، نستنتج مخزنًا افتراضيًا بدل
           // التجاهل الكامل (مراجعة تاسعة - بند 2).
-          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
+          const warehouseName = normalizeWarehouseName(ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName) ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
           const adjustments = Array.isArray(ledgerPayload.Adjustments) ? ledgerPayload.Adjustments : (Array.isArray(ledgerPayload.adjustments) ? ledgerPayload.adjustments : []);
           if (warehouseName) {
             movements = adjustments
@@ -1119,7 +1197,7 @@ async function handlePush(req, env, auth) {
           // {Barcode, Quantity, WarehouseName} بلا تغليف. Quantity هنا فرق مباشر بعلامته (مش
           // "كمية بيع" محتاجة قلب إشارة)، فمطابقة تمامًا لنفس دلالة التطبيق المحلي. (تقييد الصلاحية
           // لهذا النوع - بند 4، مراجعة تاسعة - مفروض فوق في فحص mallWriteOps/isOwnerOrAdminActor.)
-          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
+          const warehouseName = normalizeWarehouseName(ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName) ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
           const barcode = ledgerPayload.Barcode ?? ledgerPayload.barcode;
           const qty = Number(ledgerPayload.Quantity ?? ledgerPayload.quantity);
           if (warehouseName && barcode && Number.isFinite(qty) && qty !== 0) {
@@ -1128,7 +1206,7 @@ async function handlePush(req, env, auth) {
         } else if (type === "StockAdjustment") {
           // الجرد (تسوية المخزون - بند 8، مراجعة تاسعة): حمولة مسطّحة {Barcode, delta} بلا اسم
           // مخزن إطلاقًا (الواجهة الحالية ما بتبعتوش) - نفس مبدأ resolveFallbackWarehouseName.
-          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
+          const warehouseName = normalizeWarehouseName(ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName) ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
           const barcode = ledgerPayload.Barcode ?? ledgerPayload.barcode;
           const qty = Number(ledgerPayload.delta ?? ledgerPayload.Delta);
           if (warehouseName && barcode && Number.isFinite(qty) && qty !== 0) {
@@ -1139,7 +1217,7 @@ async function handlePush(req, env, auth) {
           // مراجعة خارجية تاسعة (تجربة حية، أخطر بند بعد الخصم السالب - بند 2): واجهة الموبايل/الويب
           // لا ترسل WarehouseName إطلاقًا، فكل مبيعاتها كانت تتجاهل هنا بالكامل (لا رفض عند نقص
           // الرصيد، ولا تسجيل في الدفتر) - راجع resolveFallbackWarehouseName أعلاه لتفاصيل الاستنتاج.
-          const warehouseName = ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
+          const warehouseName = normalizeWarehouseName(ledgerPayload.WarehouseName ?? ledgerPayload.warehouseName) ?? await resolveFallbackWarehouseName(env, auth.companyCode, upperBranch);
           const sign = type === "Sale" ? -1 : 1; // بيع = خصم، مرتجع/مشتريات = إضافة
           // مراجعة عاشرة (بند 4): كمية سالبة في صنف بفاتورة مشتريات (أو بيع/مرتجع) كانت بتتقبل من
           // غير أي تحقق، فتنعكس إشارة الحركة (مثلًا مشتريات بكمية سالبة = سحب من المخزون مجانًا
@@ -1177,7 +1255,7 @@ async function handlePush(req, env, auth) {
 
     let held = 0, note = null;
     if (!ownerOrAdmin && OWNER_ONLY.has(type)) { held = 2; note = "للمالك فقط"; }
-    let payloadToStore = payload, priceChange = null;
+    let payloadToStore = shiftTotalsOverridePayload ?? payload, priceChange = null;
     if (type === "Product" && held === 0) {
       let p = null; try { p = JSON.parse(payload); } catch { }
       if (p && (p.Barcode ?? p.barcode)) {
@@ -1344,6 +1422,249 @@ async function handleRestoreReplay(req, env, auth) {
       (type !== "Product" && type !== "Branch" && type !== "Shift" && type !== "StockDelta" && op === "Create");
     if (!validOperation) {
       rejected.push({ eventId: rawId, reason: "نوع العملية غير مدعوم في الاستعادة" }); continue;
+    }
+
+    // تقرير الفحص العميق (اثنا عشر، الخطأ 1 - الأخطر): مسار إعادة نشر الاستعادة (handleRestoreReplay)
+    // كان يقبل أي حدث Sale/Return/Expense/ShopPurchase/TraderPayment من مفتاح فرع عادي بلا أي فحص
+    // من اللي مطبَّق فعلًا في مسار المزامنة الحي (handlePush) أعلاه: لا مطابقة إجمالي فاتورة البيع
+    // مع أصنافها، لا فحص مرتجع (كمية متبقية/سعر وحدة مرتبط بفاتورة البيع الأصلية/إجمالي)، لا سقف
+    // منطقي لمبلغ المصروف أو مشتريات المحل أو مدفوعات التجار، ولا فحص تاريخ سابق على بدء الشفت
+    // الحالي (تأريخ بالمقلوب). تجربة حية في التقرير أثبتت إن جهازًا واخد مفتاح فرع بس يقدر "يستعيد"
+    // دفعة فيها بيع حقيقي بـ100 جنيه لكن شفت مقفول بإجمالي نقدي مفبرك ومصاريف وهمية بمليارات - كل
+    // ده كان يتقبل هنا بصمت تام لأن الفحوصات دي كانت موجودة بس في handlePush، مش هنا. نطبّق هنا
+    // بالظبط نفس الفحوصات الأربعة (منسوخة حرفيًا من المنطق فوق، مع تعديل بسيط: payload هنا كائن
+    // مُحلَّل بالفعل مش نص JSON خام زي فوق)، مقصورة على auth.role==="branch" فقط - نفس ناقل الهجوم
+    // المذكور في التقرير حرفيًا ("أي جهاز/حد واخد مفتاح الفرع")، وبما يتوافق مع سابقة موجودة في
+    // الكود أصلًا (إصلاح إعادة احتساب إقفال الشفت في handlePush) بمعاملة حساب gold/الإدارة العام
+    // كمصدر أعلى ثقة يُستخدم أصلًا في اختبارات كتير لحقن بيانات خام، مش لمحاكاة جهاز حقيقي.
+    //
+    // ملاحظة مهمة (تم توثيقها عمدًا، مش نسيان): هذا المسار لسه ما بيطبّقش applyLedgerMovements على
+    // المخزون لأي نوع حدث (Sale/Return/Purchase/PurchaseEdit/Transfer/StockAdjustment/StockDelta) -
+    // ده فجوة ثانوية مذكورة في نفس التقرير (أرقام المخزون بتتغيّر فجأة أول مرة حد يعمل "إعادة بناء
+    // دفتر المخزون" بعد أي استعادة). قررنا عمدًا تأجيل ربط حركة المخزون الحية هنا في هذه الجولة،
+    // لأن: (أ) ترتيب إعادة النشر مش بالضرورة نفس الترتيب الزمني الحقيقي اللي حصل بيه على جهاز
+    // الويندوز، فتطبيقه حيًا هنا ممكن يرفض أحداث استعادة شرعية برسالة "مخزون غير كافٍ" رغم إنها
+    // صحيحة تمامًا تاريخيًا، و(ب) نقطة /api/admin/stock-ledger/rebuild الموجودة أصلًا بتعيد حساب
+    // دفتر المخزون بالكامل من تاريخ الأحداث وبتنتج أرقامًا صحيحة في النهاية بغض النظر عن ترتيب
+    // الاستعادة. الفحوصات الأربعة تحت هي الأولوية الحقيقية المطلوبة: سد ثغرة تزوير الأرقام المالية
+    // نفسها (الإجمالي/السعر/المبلغ/التاريخ)، مش تزامن لحظي لحركة المخزون.
+    if (auth.role === "branch") {
+      if (op === "Create" && (type === "Expense" || type === "ShopPurchase" || type === "TraderPayment")) {
+        const expense = payload.Expense ?? payload.expense ?? payload;
+        const rawAmount = expense.Amount ?? expense.amount ?? payload.Amount ?? payload.amount ?? payload.Total ?? payload.total ?? payload.Price ?? payload.price;
+        const amount = Number(rawAmount ?? 0);
+        if (rawAmount !== undefined && (typeof rawAmount !== "number" || !Number.isFinite(rawAmount))) {
+          rejected.push({ eventId: rawId, reason: "المبلغ يجب أن يكون رقمًا صحيحًا" });
+          await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة ${type} بمبلغ غير رقمي أو غير منتهٍ (${JSON.stringify(rawAmount)})`, auth.companyCode);
+          continue;
+        }
+        if (Number.isFinite(amount) && Math.abs(amount) > MAX_REASONABLE_MONEY_AMOUNT) {
+          rejected.push({ eventId: rawId, reason: `المبلغ (${amount}) أكبر من الحد المنطقي المسموح به` });
+          await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة ${type} بمبلغ غير منطقي (${amount})`, auth.companyCode);
+          continue;
+        }
+      }
+
+      if (type === "Sale" && op === "Create" && payload && typeof payload === "object") {
+        const saleEntity = payload.Sale ?? payload.sale;
+        const saleItems = Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : []);
+        if (saleEntity && typeof saleEntity === "object") {
+          const computedSubtotal = saleItems.reduce((sum, i) => {
+            const qty = Number(i.Quantity ?? i.quantity) || 0;
+            const unitPrice = Number(i.UnitPrice ?? i.unitPrice ?? i.Price ?? i.price);
+            const lineTotal = Number.isFinite(unitPrice) ? qty * unitPrice : (Number(i.Total ?? i.total) || 0);
+            return sum + lineTotal;
+          }, 0);
+          const discount = Number(saleEntity.Discount ?? saleEntity.discount ?? 0) || 0;
+          const tax = Number(saleEntity.Tax ?? saleEntity.tax ?? 0) || 0;
+          const declaredTotal = Number(saleEntity.Total ?? saleEntity.total ?? payload.Total ?? 0) || 0;
+          let saleRejectReason = null;
+          if (discount < 0) saleRejectReason = "الخصم لا يمكن أن يكون سالبًا";
+          else if (discount > computedSubtotal + 0.5) saleRejectReason = `الخصم (${discount}) أكبر من إجمالي الأصناف (${computedSubtotal})`;
+          else if (tax < 0) saleRejectReason = "الضريبة لا يمكن أن تكون سالبة";
+          else if (roundMoney(declaredTotal) < 0) saleRejectReason = "إجمالي الفاتورة لا يمكن أن يكون سالبًا";
+          else if (computedSubtotal > 0) {
+            const expectedTotal = roundMoney(computedSubtotal - discount + tax);
+            if (Math.abs(expectedTotal - roundMoney(declaredTotal)) > 0.5) {
+              saleRejectReason = `إجمالي الفاتورة (${declaredTotal}) لا يطابق مجموع الأصناف بعد الخصم والضريبة (المتوقع ${expectedTotal})`;
+            }
+          }
+          if (saleRejectReason) {
+            rejected.push({ eventId: rawId, reason: saleRejectReason });
+            await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة بيع بخصم/ضريبة/إجمالي غير منطقي: ${saleRejectReason}`, auth.companyCode);
+            continue;
+          }
+        }
+      }
+
+      if (type === "Return" && op === "Create" && payload && typeof payload === "object") {
+        const originalInvoiceNo = String(payload.OriginalInvoiceNo ?? payload.originalInvoiceNo ?? "").trim();
+        const returnItems = Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : []);
+        if (!originalInvoiceNo || returnItems.length === 0) {
+          rejected.push({ eventId: rawId, reason: "رقم الفاتورة الأصلية وأصناف المرتجع مطلوبة" });
+          await log(env, branch, "restore-replay", type, 1, "blocked", "رفض استعادة مرتجع بلا رقم فاتورة أصلية أو أصناف", auth.companyCode);
+          continue;
+        }
+        let saleRow = null;
+        const sold = new Map(), soldUnitPrice = new Map();
+        let saleCursor = Number.MAX_SAFE_INTEGER;
+        for (let page = 0; page < 500 && !saleRow; page++) {
+          const sales = await env.DB.prepare("SELECT id,event_id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Sale' AND operation='Create' AND held=0 AND id<? ORDER BY id DESC LIMIT 1000").bind(auth.companyCode, branch, saleCursor).all();
+          const rows = sales.results || [];
+          if (!rows.length) break;
+          for (const row of rows) {
+            saleCursor = Number(row.id);
+            const p = eventPayload(row.payload), saleEntityRow = p.Sale || p.sale || p;
+            const invNo = String(saleEntityRow.InvoiceNo ?? saleEntityRow.invoiceNo ?? saleEntityRow.InvoiceNumber ?? saleEntityRow.invoiceNumber ?? p.InvoiceNo ?? p.invoiceNo ?? row.event_id ?? "").trim();
+            if (invNo !== originalInvoiceNo) continue;
+            saleRow = row;
+            const saleItemsRow = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
+            for (const item of saleItemsRow) {
+              const ibc = String(item.Barcode ?? item.barcode ?? "").trim();
+              const iq = Number(item.Quantity ?? item.quantity ?? 0);
+              if (ibc && Number.isFinite(iq) && iq > 0) {
+                sold.set(ibc, roundReturnQty((sold.get(ibc) || 0) + iq));
+                if (!soldUnitPrice.has(ibc)) {
+                  const iu = Number(item.UnitPrice ?? item.unitPrice ?? item.Price ?? item.price);
+                  const iTotal = Number(item.Total ?? item.total);
+                  const perUnit = Number.isFinite(iu) ? iu : (Number.isFinite(iTotal) ? iTotal / iq : null);
+                  if (perUnit !== null && Number.isFinite(perUnit) && perUnit >= 0) soldUnitPrice.set(ibc, perUnit);
+                }
+              }
+            }
+            break;
+          }
+          if (rows.length < 1000) break;
+        }
+        if (!saleRow || !sold.size) {
+          rejected.push({ eventId: rawId, reason: `فاتورة البيع الأصلية "${originalInvoiceNo}" غير موجودة - لا يمكن تسجيل مرتجع لفاتورة غير مسجَّلة` });
+          await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة مرتجع لفاتورة غير موجودة (${originalInvoiceNo})`, auth.companyCode);
+          continue;
+        }
+        const returned = new Map();
+        {
+          let retCursor = Number.MAX_SAFE_INTEGER;
+          for (let page = 0; page < 50; page++) {
+            const retRows = await env.DB.prepare(
+              "SELECT id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo'))=? AND id<? ORDER BY id DESC LIMIT 2000"
+            ).bind(auth.companyCode, branch, originalInvoiceNo, retCursor).all();
+            const rrows = retRows.results || [];
+            if (!rrows.length) break;
+            for (const row of rrows) {
+              retCursor = Number(row.id);
+              const p = eventPayload(row.payload);
+              const rItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
+              for (const item of rItems) {
+                const ibc = String(item.Barcode ?? item.barcode ?? "").trim();
+                const iq = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
+                if (ibc && Number.isFinite(iq) && iq > 0) returned.set(ibc, roundReturnQty((returned.get(ibc) || 0) + iq));
+              }
+            }
+            if (rrows.length < 2000) break;
+          }
+        }
+        const balRows = await env.DB.prepare("SELECT barcode,returned_quantity FROM mobile_return_balances WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=?").bind(auth.companyCode, branch, originalInvoiceNo).all();
+        const balReturned = new Map();
+        for (const br of (balRows.results || [])) {
+          const bc2 = String(br.barcode || "").trim();
+          const rq = Number(br.returned_quantity || 0);
+          if (bc2 && Number.isFinite(rq) && rq > 0) balReturned.set(bc2, roundReturnQty(Math.max(balReturned.get(bc2) || 0, rq)));
+        }
+        let returnRejectReason = null;
+        const requestedByBarcode = new Map();
+        for (const item of returnItems) {
+          const barcode = String(item.Barcode ?? item.barcode ?? "").trim();
+          const qty = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
+          if (!barcode || !Number.isFinite(qty) || qty <= 0) { returnRejectReason = `باركود أو كمية المرتجع غير صالحة (${barcode || "?"})`; break; }
+          const lineUnitPriceRaw = item.UnitPrice ?? item.unitPrice ?? item.Price ?? item.price;
+          const lineTotalRaw = item.Total ?? item.total;
+          const lineUnitPrice = Number.isFinite(Number(lineUnitPriceRaw)) ? Number(lineUnitPriceRaw)
+            : (Number.isFinite(Number(lineTotalRaw)) ? Math.abs(Number(lineTotalRaw)) / qty : null);
+          const originalUnitPrice = soldUnitPrice.get(barcode);
+          if (lineUnitPrice !== null && Number.isFinite(lineUnitPrice) && originalUnitPrice !== undefined && Number.isFinite(originalUnitPrice)) {
+            const priceTolerance = Math.max(0.5, originalUnitPrice * 0.02);
+            if (lineUnitPrice > originalUnitPrice + priceTolerance) {
+              returnRejectReason = `سعر وحدة المرتجع (${lineUnitPrice}) للصنف (${barcode}) أعلى من سعر بيعه الفعلي في الفاتورة الأصلية (${originalUnitPrice})`;
+              break;
+            }
+          }
+          requestedByBarcode.set(barcode, roundReturnQty((requestedByBarcode.get(barcode) || 0) + qty));
+        }
+        if (!returnRejectReason) for (const [barcode, qty] of requestedByBarcode) {
+          const soldQty = sold.get(barcode) || 0;
+          const alreadyQty = roundReturnQty(Math.max(returned.get(barcode) || 0, balReturned.get(barcode) || 0));
+          const remaining = roundReturnQty(Math.max(0, soldQty - alreadyQty));
+          if (soldQty <= 0 || qty > remaining + 1e-6) { returnRejectReason = `كمية المرتجع (${qty}) أكبر من الكمية المتبقية (${remaining}) للصنف (${barcode})`; break; }
+        }
+        if (returnRejectReason) {
+          rejected.push({ eventId: rawId, reason: returnRejectReason });
+          await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة مرتجع غير صالح للفاتورة ${originalInvoiceNo}: ${returnRejectReason}`, auth.companyCode);
+          continue;
+        }
+        const returnSaleEntity = payload.Sale ?? payload.sale;
+        if (returnSaleEntity && typeof returnSaleEntity === "object") {
+          const computedSubtotal = returnItems.reduce((sum, i) => {
+            const qty = Math.abs(Number(i.Quantity ?? i.quantity)) || 0;
+            const unitPrice = Number(i.UnitPrice ?? i.unitPrice ?? i.Price ?? i.price);
+            const lineTotal = Number.isFinite(unitPrice) ? qty * unitPrice : Math.abs(Number(i.Total ?? i.total) || 0);
+            return sum + lineTotal;
+          }, 0);
+          const rawDeclaredTotal = returnSaleEntity.Total ?? returnSaleEntity.total ?? payload.Total;
+          const declaredTotal = Number(rawDeclaredTotal ?? 0) || 0;
+          const expectedTotal = roundMoney(computedSubtotal);
+          let returnTotalRejectReason = null;
+          if (rawDeclaredTotal !== undefined && rawDeclaredTotal !== null) {
+            if (roundMoney(declaredTotal) < 0) returnTotalRejectReason = "إجمالي المرتجع لا يمكن أن يكون سالبًا";
+            else if (computedSubtotal > 0 && Math.abs(expectedTotal - roundMoney(declaredTotal)) > 0.5) returnTotalRejectReason = `إجمالي المرتجع (${declaredTotal}) لا يطابق مجموع الأصناف (المتوقع ${expectedTotal})`;
+          }
+          if (returnTotalRejectReason) {
+            rejected.push({ eventId: rawId, reason: returnTotalRejectReason });
+            await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة مرتجع بإجمالي غير منطقي للفاتورة ${originalInvoiceNo}: ${returnTotalRejectReason}`, auth.companyCode);
+            continue;
+          }
+        }
+      }
+
+      if ((type === "Sale" || type === "Return" || type === "Expense" || type === "ShopPurchase" || type === "TraderPayment") && op === "Create" && payload && typeof payload === "object") {
+        const createdAtRaw = extractEventTimestamp(type, payload, null);
+        const actorName = extractEventActor({ device_id: device }, payload);
+        if (createdAtRaw) {
+          const createdMs = Date.parse(createdAtRaw);
+          if (Number.isFinite(createdMs)) {
+            let startedMs = null, startedAtRawForLog = null, baselineKind = null;
+            if (actorName) {
+              const pseudoAuth = { companyCode: auth.companyCode, username: actorName, displayName: actorName };
+              const openShift = await getOpenShiftForUser(env, pseudoAuth, branch);
+              if (openShift) {
+                startedMs = Date.parse(openShift.startedAt);
+                startedAtRawForLog = openShift.startedAtRaw;
+                baselineKind = `شفت ${actorName}`;
+              }
+            }
+            if (startedMs === null || !Number.isFinite(startedMs)) {
+              const branchBaseline = await getEarliestOpenShiftStartForBranch(env, auth.companyCode, branch);
+              if (branchBaseline) {
+                startedMs = branchBaseline.startedAtMs;
+                startedAtRawForLog = new Date(branchBaseline.startedAtMs).toISOString();
+                baselineKind = "أقرب شفت مفتوح في الفرع (لا يوجد اسم كاشير صالح أو شفت مفتوح له)";
+              }
+            }
+            if (startedMs === null || !Number.isFinite(startedMs)) {
+              const latestBoundary = await getLatestShiftBoundaryForBranch(env, auth.companyCode, branch);
+              if (latestBoundary) {
+                startedMs = latestBoundary.boundaryMs;
+                startedAtRawForLog = new Date(latestBoundary.boundaryMs).toISOString();
+                baselineKind = "آخر حدث شفت معروف في الفرع (لا يوجد شفت مفتوح إطلاقًا حاليًا)";
+              }
+            }
+            if (startedMs !== null && Number.isFinite(startedMs) && (startedMs - createdMs) > SHIFT_FUTURE_TOLERANCE_MS) {
+              rejected.push({ eventId: rawId, reason: "لا يمكن تسجيل عملية بتاريخ سابق على بدء الشفت الحالي - تحقق من ساعة الجهاز وتوقيته" });
+              await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة ${type} بتاريخ سابق على بدء ${baselineKind} (${createdAtRaw} قبل ${startedAtRawForLog})`, auth.companyCode);
+              continue;
+            }
+          }
+        }
+      }
     }
 
     const prefix = auth.companyCode + ":";
@@ -2944,17 +3265,26 @@ async function handleAdmin(req, url, env, auth) {
     // الصريحة لنفس الفرع (نفس منطق resolveFallbackWarehouseName: اسم واحد → هو، صفر أسماء → الاسم
     // الثابت، أكتر من اسم → الأكبر رصيدًا)، ثم نطبّق الصفوف الناقصة الاسم في تمريرة ثانية.
     const deferredRows = [];
+    // تقرير الفحص العميق (اثنا عشر، الخطأ 2): التحويل كان بياخد fromWh/toWh زي ما هما من غير أي
+    // تطبيع أو fallback - لو أي طرف فيهم "" أو غايب، الحركة كانت بتتسجل على مخزن اسمه حرفيًا "" أو
+    // "undefined" (صف شبح)، حتى هنا في إعادة البناء (رغم إن باقي الأنواع كانت بالفعل بتتأجل لمخزن
+    // افتراضي صحيح). كل طرف من التحويل يتأجل لوحده لو اسمه غايب/فاضٍ.
+    const deferredTransferHalves = [];
     for (const row of rows) {
       let p = null; try { p = JSON.parse(row.payload); } catch { continue; }
       if (!p || typeof p !== "object") continue;
       if (row.entity_type === "Transfer") {
         const fromBranch = p.FromBranchCode ?? p.fromBranchCode, toBranch = p.ToBranchCode ?? p.toBranchCode;
-        const fromWh = p.FromWarehouseName ?? p.fromWarehouseName, toWh = p.ToWarehouseName ?? p.toWarehouseName;
+        const fromWh = normalizeWarehouseName(p.FromWarehouseName ?? p.fromWarehouseName);
+        const toWh = normalizeWarehouseName(p.ToWarehouseName ?? p.toWarehouseName);
         const barcode = p.Barcode ?? p.barcode, qty = Number(p.Quantity ?? p.quantity);
-        if (barcode && Number.isFinite(qty) && qty > 0) { bump(fromBranch, fromWh, barcode, -qty); bump(toBranch, toWh, barcode, qty); }
+        if (barcode && Number.isFinite(qty) && qty > 0) {
+          if (fromWh) bump(fromBranch, fromWh, barcode, -qty); else deferredTransferHalves.push({ branch: fromBranch, barcode, delta: -qty });
+          if (toWh) bump(toBranch, toWh, barcode, qty); else deferredTransferHalves.push({ branch: toBranch, barcode, delta: qty });
+        }
         continue;
       }
-      const explicitWarehouseName = p.WarehouseName ?? p.warehouseName;
+      const explicitWarehouseName = normalizeWarehouseName(p.WarehouseName ?? p.warehouseName);
       if (!explicitWarehouseName) { deferredRows.push({ row, p }); continue; }
       if (row.entity_type === "PurchaseEdit") {
         const adjustments = Array.isArray(p.Adjustments) ? p.Adjustments : (Array.isArray(p.adjustments) ? p.adjustments : []);
@@ -2999,6 +3329,9 @@ async function handleAdmin(req, url, env, auth) {
         const sign = row.entity_type === "Sale" ? -1 : 1;
         for (const it of items) bump(row.branch_code, warehouseName, it.Barcode ?? it.barcode, sign * Number(it.Quantity ?? it.quantity));
       }
+    }
+    for (const half of deferredTransferHalves) {
+      bump(half.branch, fallbackWarehouseForBranch(ledgerKeyPart(half.branch)), half.barcode, half.delta);
     }
     const stmts = [env.DB.prepare("DELETE FROM stock_ledger WHERE company_code=?").bind(auth.companyCode)];
     for (const [key, qty] of totals) {
