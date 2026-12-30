@@ -2498,3 +2498,65 @@ const twelfthRestoreGoldUnaffectedRes = await call("POST", "/api/sync/restore-re
   })
 ]);
 ok((twelfthRestoreGoldUnaffectedRes.j.acceptedEventIds || []).includes("TWELFTH-RESTORE-GOLD-RAW-1"), "الخطأ 1 (تقرير اثنا عشر): حساب gold لسه يقدر يستعيد بيانات خام (بلا فحص الإجمالي الجديد) بما يتوافق مع سابقة إصلاح إقفال الشفت - الفحوص الجديدة مقصورة على مفتاح الفرع العادي فقط");
+
+// ====== تقرير الفحص العميق (اثنا عشر) - ملاحظة 1: مشتريات المحل/مدفوعات التجار كأنواع مستقلة
+// بتاريخ قديم (الملاحظة نفسها تقول إن برنامج الويندوز الحقيقي ما بيبعتهاش كده، بس الفحص لازم
+// يتسد برضه لعميل مارق). تثبيت دائم: الفحص ده بالفعل متطبَّق (من إصلاح التقرير التاسع اللي
+// بيغطي Expense/ShopPurchase/TraderPayment الثلاثة بنفس المنطق) على مسار الدفع الحي وعلى مسار
+// الاستعادة، وده بيتأكد هنا بشكل صريح دائم بدل ما يفضل افتراض ضمني.
+const twelfthShopPurchaseOldRes = await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-SHOPPURCHASE-OLD-INDEPENDENT-1", "BR-TWELFTH", "ShopPurchase", "Create", { ProductName: "اختبار", Total: 20, CreatedAt: "2019-01-01T00:00:00.000Z" })
+]);
+ok((twelfthShopPurchaseOldRes.j.rejected || []).some(r => r.eventId === "TWELFTH-SHOPPURCHASE-OLD-INDEPENDENT-1"), "ملاحظة 1 (تقرير اثنا عشر): ShopPurchase كنوع حدث مستقل بتاريخ قديم (2019) يُرفض عبر مسار الدفع الحي");
+const twelfthTraderPaymentOldRes = await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-TRADERPAYMENT-OLD-INDEPENDENT-1", "BR-TWELFTH", "TraderPayment", "Create", { TraderName: "اختبار", Amount: 20, CreatedAt: "2019-01-01T00:00:00.000Z" })
+]);
+ok((twelfthTraderPaymentOldRes.j.rejected || []).some(r => r.eventId === "TWELFTH-TRADERPAYMENT-OLD-INDEPENDENT-1"), "ملاحظة 1 (تقرير اثنا عشر): TraderPayment كنوع حدث مستقل بتاريخ قديم (2019) يُرفض عبر مسار الدفع الحي");
+const twelfthShopPurchaseCurrentRes = await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-SHOPPURCHASE-CURRENT-INDEPENDENT-1", "BR-TWELFTH", "ShopPurchase", "Create", { ProductName: "اختبار", Total: 20, CreatedAt: new Date().toISOString() })
+]);
+ok((twelfthShopPurchaseCurrentRes.j.acceptedEventIds || []).includes("TWELFTH-SHOPPURCHASE-CURRENT-INDEPENDENT-1"), "ملاحظة 1 (تقرير اثنا عشر): ShopPurchase بتاريخ حالي يُقبل عادي عبر مسار الدفع الحي");
+const twelfthShopPurchaseOldRestoreRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-SHOPPURCHASE-OLD-RESTORE-1", "BR-TWELFTH", "ShopPurchase", "Create", { ProductName: "اختبار", Total: 20, CreatedAt: "2019-01-01T00:00:00.000Z" })
+]);
+ok((twelfthShopPurchaseOldRestoreRes.j.rejected || []).some(r => r.eventId === "TWELFTH-SHOPPURCHASE-OLD-RESTORE-1"), "ملاحظة 1 (تقرير اثنا عشر): ShopPurchase بتاريخ قديم يُرفض كمان عبر مسار الاستعادة (handleRestoreReplay)");
+
+// ====== تقرير الفحص العميق (اثنا عشر) - ملاحظة 5: تأريخ استلام البضاعة (Purchase/PurchaseEdit)
+// بتاريخ قديم - تم فحصه عمدًا ولم يُطبَّق: تاريخ فاتورة الشراء غالبًا هو تاريخ فاتورة المورد
+// الفعلي (ممكن يكون قبل بدء أي شفت حالي بأيام بشكل شرعي تمامًا، لأنه مش عملية "كاشير" مرتبطة
+// بشفت زي البيع/المصروف)، ومربوطش أصلًا بإجمالي أي شفت أو تقرير إقفاله. تجربة فعلية أثبتت إن
+// إضافة هذا الفحص بنفس منطق الشفت تكسر اختبارات مشتريات موجودة أصلًا بسبب توقيت تنفيذها الفعلي
+// (CreatedAt ثابت الساعة في نفس اليوم مقابل وقت تشغيل الاختبار الحقيقي)، وده دليل إن تطبيقه
+// سيُنتج رفض فواتير شراء شرعية بشكل متقطع وغير متوقع في الإنتاج كمان. تم توثيق القرار هنا بدل
+// تطبيقه بتهوّر، حسب القاعدة الصارمة "ما تدّعيش إصلاح حاجة من غير اختبار ناجح يثبته".
+
+// ====== تقرير الفحص العميق (اثنا عشر) - ملاحظة 3: مطابقة رقم الفاتورة في المرتجعات كانت حساسة
+// لحالة الأحرف بالكامل - مرتجع بـ"inv-x" مقابل فاتورة بيع مسجَّلة بـ"INV-X" (نفس الفاتورة
+// فعليًا) كان يُرفض بـ"الفاتورة الأصلية غير موجودة" رغم تسجيلها. دلوقتي المطابقة غير حساسة لحالة
+// الأحرف في كل المسارات الثلاثة (الدفع الحي، الاستعادة، مرتجعات الموبايل).
+await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-CASE-SALE-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-CASE-INV-1", Total: 50, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TWELFTH-CASE-SKU-1", Quantity: 1, UnitPrice: 50, Total: 50 }]
+  })
+]);
+const twelfthCaseInsensitiveReturnRes = await call("POST", "/api/sync/push", bTwelfthKey, [
+  env2("TWELFTH-CASE-RETURN-1", "BR-TWELFTH", "Return", "Create", {
+    OriginalInvoiceNo: "twelfth-case-inv-1",
+    Sale: { Total: 50 },
+    Items: [{ Barcode: "TWELFTH-CASE-SKU-1", Quantity: 1, UnitPrice: 50, Total: 50 }]
+  })
+]);
+ok((twelfthCaseInsensitiveReturnRes.j.acceptedEventIds || []).includes("TWELFTH-CASE-RETURN-1"), "ملاحظة 3 (تقرير اثنا عشر): مرتجع برقم فاتورة بحروف صغيرة (twelfth-case-inv-1) يُقبل عادي لفاتورة مسجَّلة بحروف كبيرة (TWELFTH-CASE-INV-1) عبر مسار الدفع الحي");
+const twelfthCaseInsensitiveRestoreRes = await call("POST", "/api/sync/restore-replay", bTwelfthKey, [
+  env2("TWELFTH-CASE-RESTORE-SALE-1", "BR-TWELFTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "TWELFTH-CASE-RESTORE-INV-1", Total: 30, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "TWELFTH-CASE-SKU-2", Quantity: 1, UnitPrice: 30, Total: 30 }]
+  }),
+  env2("TWELFTH-CASE-RESTORE-RETURN-1", "BR-TWELFTH", "Return", "Create", {
+    OriginalInvoiceNo: "twelfth-case-restore-inv-1",
+    Sale: { Total: 30 },
+    Items: [{ Barcode: "TWELFTH-CASE-SKU-2", Quantity: 1, UnitPrice: 30, Total: 30 }]
+  })
+]);
+ok((twelfthCaseInsensitiveRestoreRes.j.acceptedEventIds || []).includes("TWELFTH-CASE-RESTORE-RETURN-1"), "ملاحظة 3 (تقرير اثنا عشر): نفس مطابقة رقم الفاتورة غير الحساسة لحالة الأحرف تشتغل عبر مسار الاستعادة كمان");

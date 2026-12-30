@@ -815,7 +815,12 @@ async function handlePush(req, env, auth) {
       let returnCheckPayload = null;
       try { returnCheckPayload = JSON.parse(payload); } catch { returnCheckPayload = null; }
       if (returnCheckPayload && typeof returnCheckPayload === "object") {
-        const originalInvoiceNo = String(returnCheckPayload.OriginalInvoiceNo ?? returnCheckPayload.originalInvoiceNo ?? "").trim();
+        // تقرير الفحص العميق (اثنا عشر، ملاحظة 3): مطابقة رقم الفاتورة هنا كانت حساسة لحالة
+        // الأحرف تمامًا (invNo !== originalInvoiceNo بالحرف) - مرتجع لـ"inv-123" بدل "INV-123"
+        // (نفس الفاتورة فعليًا، اختلاف بسيط في الكتابة) كان يُرفض بـ"فاتورة غير موجودة" رغم إنها
+        // مسجَّلة فعلًا. طبّعنا المقارنة والبحث (هنا وفي استعلامات SQL تحت) لتكون غير حساسة لحالة
+        // الأحرف، بدون تغيير الشكل المخزَّن فعليًا في الأحداث نفسها.
+        const originalInvoiceNo = String(returnCheckPayload.OriginalInvoiceNo ?? returnCheckPayload.originalInvoiceNo ?? "").trim().toUpperCase();
         const returnItems = Array.isArray(returnCheckPayload.Items) ? returnCheckPayload.Items : (Array.isArray(returnCheckPayload.items) ? returnCheckPayload.items : []);
         if (!originalInvoiceNo || returnItems.length === 0) {
           rejected.push({ eventId, reason: "رقم الفاتورة الأصلية وأصناف المرتجع مطلوبة" });
@@ -841,7 +846,7 @@ async function handlePush(req, env, auth) {
             saleCursor = Number(row.id);
             const p = eventPayload(row.payload), saleEntityRow = p.Sale || p.sale || p;
             const invNo = String(saleEntityRow.InvoiceNo ?? saleEntityRow.invoiceNo ?? saleEntityRow.InvoiceNumber ?? saleEntityRow.invoiceNumber ?? p.InvoiceNo ?? p.invoiceNo ?? row.event_id ?? "").trim();
-            if (invNo !== originalInvoiceNo) continue;
+            if (invNo.toUpperCase() !== originalInvoiceNo) continue;
             saleRow = row;
             saleItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
             for (const item of saleItems) {
@@ -876,7 +881,7 @@ async function handlePush(req, env, auth) {
           const RETURN_SEARCH_MAX_PAGES = 50;
           for (let page = 0; page < RETURN_SEARCH_MAX_PAGES; page++) {
             const retRows = await env.DB.prepare(
-              "SELECT id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo'))=? AND id<? ORDER BY id DESC LIMIT 2000"
+              "SELECT id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND UPPER(COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo')))=UPPER(?) AND id<? ORDER BY id DESC LIMIT 2000"
             ).bind(auth.companyCode, upperBranch, originalInvoiceNo, retCursor).all();
             const rrows = retRows.results || [];
             if (!rrows.length) break;
@@ -896,7 +901,7 @@ async function handlePush(req, env, auth) {
             }
           }
         }
-        const balRows = await env.DB.prepare("SELECT barcode,returned_quantity FROM mobile_return_balances WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=?").bind(auth.companyCode, upperBranch, originalInvoiceNo).all();
+        const balRows = await env.DB.prepare("SELECT barcode,returned_quantity FROM mobile_return_balances WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND UPPER(invoice_no)=UPPER(?)").bind(auth.companyCode, upperBranch, originalInvoiceNo).all();
         const balReturned = new Map();
         for (const br of (balRows.results || [])) {
           const bc2 = String(br.barcode || "").trim();
@@ -1498,7 +1503,9 @@ async function handleRestoreReplay(req, env, auth) {
       }
 
       if (type === "Return" && op === "Create" && payload && typeof payload === "object") {
-        const originalInvoiceNo = String(payload.OriginalInvoiceNo ?? payload.originalInvoiceNo ?? "").trim();
+        // تقرير الفحص العميق (اثنا عشر، ملاحظة 3): نفس تطبيع حالة الأحرف المطبَّق في handlePush
+        // أعلاه، مطبَّق هنا كمان عشان مسار الاستعادة يتحاسب على نفس الأساس.
+        const originalInvoiceNo = String(payload.OriginalInvoiceNo ?? payload.originalInvoiceNo ?? "").trim().toUpperCase();
         const returnItems = Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : []);
         if (!originalInvoiceNo || returnItems.length === 0) {
           rejected.push({ eventId: rawId, reason: "رقم الفاتورة الأصلية وأصناف المرتجع مطلوبة" });
@@ -1516,7 +1523,7 @@ async function handleRestoreReplay(req, env, auth) {
             saleCursor = Number(row.id);
             const p = eventPayload(row.payload), saleEntityRow = p.Sale || p.sale || p;
             const invNo = String(saleEntityRow.InvoiceNo ?? saleEntityRow.invoiceNo ?? saleEntityRow.InvoiceNumber ?? saleEntityRow.invoiceNumber ?? p.InvoiceNo ?? p.invoiceNo ?? row.event_id ?? "").trim();
-            if (invNo !== originalInvoiceNo) continue;
+            if (invNo.toUpperCase() !== originalInvoiceNo) continue;
             saleRow = row;
             const saleItemsRow = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
             for (const item of saleItemsRow) {
@@ -1546,7 +1553,7 @@ async function handleRestoreReplay(req, env, auth) {
           let retCursor = Number.MAX_SAFE_INTEGER;
           for (let page = 0; page < 50; page++) {
             const retRows = await env.DB.prepare(
-              "SELECT id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo'))=? AND id<? ORDER BY id DESC LIMIT 2000"
+              "SELECT id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND UPPER(COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo')))=UPPER(?) AND id<? ORDER BY id DESC LIMIT 2000"
             ).bind(auth.companyCode, branch, originalInvoiceNo, retCursor).all();
             const rrows = retRows.results || [];
             if (!rrows.length) break;
@@ -1563,7 +1570,7 @@ async function handleRestoreReplay(req, env, auth) {
             if (rrows.length < 2000) break;
           }
         }
-        const balRows = await env.DB.prepare("SELECT barcode,returned_quantity FROM mobile_return_balances WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=?").bind(auth.companyCode, branch, originalInvoiceNo).all();
+        const balRows = await env.DB.prepare("SELECT barcode,returned_quantity FROM mobile_return_balances WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND UPPER(invoice_no)=UPPER(?)").bind(auth.companyCode, branch, originalInvoiceNo).all();
         const balReturned = new Map();
         for (const br of (balRows.results || [])) {
           const bc2 = String(br.barcode || "").trim();
@@ -2208,15 +2215,26 @@ function extractEventTimestamp(entityType, p, fallbackCreatedAt) {
   const expense = p?.Expense || p?.expense || {};
   const purchase = p?.Purchase || p?.purchase || {};
   const shift = p?.Shift || p?.shift || {};
+  // تقرير الفحص العميق (اثنا عشر، ملاحظة 1): "ShopPurchase" و"TraderPayment" ما كانش ليهم فرع خاص
+  // هنا زي "Expense" - لو جهاز بعتهم كنوع حدث مستقل فعلًا (مش ملفوفين كـ"Expense" بوصف نصي، زي
+  // ما برنامج الويندوز الحقيقي بيعملها) وكان تاريخهم متحط جوه كائن ShopPurchase/TraderPayment
+  // نفسه (مش على مستوى الحدث الأعلى)، الفرع العام تحت كان بيدوّر بس على p?.CreatedAt فيفشل
+  // يلاقيه، وفحص التاريخ القديم كان يتخطّى بصمت. أضفنا نفس المنطق المطبَّق على Expense هنا.
+  const shopPurchase = p?.ShopPurchase || p?.shopPurchase || {};
+  const traderPayment = p?.TraderPayment || p?.traderPayment || {};
   const raw = entityType === "Sale" || entityType === "Return"
     ? (sale.CreatedAt || sale.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
     : entityType === "Expense"
       ? (expense.CreatedAt || expense.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
-      : entityType === "Purchase" || entityType === "PurchaseEdit"
-        ? (purchase.CreatedAt || purchase.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
-        : entityType === "Shift"
-          ? (shift.StartedAt || shift.startedAt || shift.ClosedAt || shift.closedAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
-          : (p?.CreatedAt || p?.createdAt || fallbackCreatedAt);
+      : entityType === "ShopPurchase"
+        ? (shopPurchase.CreatedAt || shopPurchase.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
+        : entityType === "TraderPayment"
+          ? (traderPayment.CreatedAt || traderPayment.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
+          : entityType === "Purchase" || entityType === "PurchaseEdit"
+            ? (purchase.CreatedAt || purchase.createdAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
+            : entityType === "Shift"
+              ? (shift.StartedAt || shift.startedAt || shift.ClosedAt || shift.closedAt || p?.CreatedAt || p?.createdAt || fallbackCreatedAt)
+              : (p?.CreatedAt || p?.createdAt || fallbackCreatedAt);
   return normalizeIsoComparable(raw || fallbackCreatedAt || "");
 }
 
@@ -2224,6 +2242,8 @@ function extractEventActor(row, p) {
   const sale = p?.Sale || p?.sale || {};
   const expense = p?.Expense || p?.expense || {};
   const purchase = p?.Purchase || p?.purchase || {};
+  const shopPurchase = p?.ShopPurchase || p?.shopPurchase || {};
+  const traderPayment = p?.TraderPayment || p?.traderPayment || {};
   const rawDevice = String(row?.device_id || "").trim();
   const deviceUser = rawDevice.startsWith("android:") ? rawDevice.slice(8).trim() : "";
   return String(
@@ -2233,6 +2253,8 @@ function extractEventActor(row, p) {
     p?.UserName || p?.userName ||
     expense.UserName || expense.userName ||
     purchase.UserName || purchase.userName ||
+    shopPurchase.UserName || shopPurchase.userName ||
+    traderPayment.UserName || traderPayment.userName ||
     deviceUser || ""
   ).trim();
 }
@@ -2929,7 +2951,10 @@ async function handleMobileReturn(req, env, auth) {
     return { status: 403, body: { error: "غير مصرح بتسجيل مرتجع لفرع آخر غير فرعك المعيّن" } };
   }
   const branch = await mobileBranch(env, auth, b.branchCode);
-  const originalInvoiceNo = String(b.originalInvoiceNo || "").trim(), requestId = String(b.requestId || "").trim();
+  // تقرير الفحص العميق (اثنا عشر، ملاحظة 3): تطبيع حالة الأحرف هنا كمان - أي تضارب بين حالة
+  // الحروف المبعوتة من الموبايل وحالة الحروف الأصلية في فاتورة البيع (ويندوز أو موبايل) ما
+  // يمنعش العثور على الفاتورة الأصلية ولا مطابقة سجلات المرتجعات السابقة.
+  const originalInvoiceNo = String(b.originalInvoiceNo || "").trim().toUpperCase(), requestId = String(b.requestId || "").trim();
   if (!branch || !originalInvoiceNo || !requestId || !Array.isArray(b.items) || !b.items.length) return { status: 400, body: { error: "الفرع والفاتورة والأصناف مطلوبة" } };
   const eventId = auth.companyCode + ":MOBILE_RETURN:" + requestId;
   const duplicate = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
@@ -2956,7 +2981,7 @@ async function handleMobileReturn(req, env, auth) {
       saleCursor = Number(row.id);
       const p = eventPayload(row.payload), sale = p.Sale || p.sale || p;
       const invNo = String(sale.InvoiceNo ?? sale.invoiceNo ?? sale.InvoiceNumber ?? sale.invoiceNumber ?? p.InvoiceNo ?? p.invoiceNo ?? row.event_id ?? "").trim();
-      if (invNo !== originalInvoiceNo) continue;
+      if (invNo.toUpperCase() !== originalInvoiceNo) continue;
       saleRow = row;
       original = { ...sale, CreatedAt: sale.CreatedAt || sale.createdAt || row.created_at };
       saleItems = Array.isArray(p.Items) ? p.Items : (Array.isArray(p.items) ? p.items : []);
@@ -2995,7 +3020,7 @@ async function handleMobileReturn(req, env, auth) {
     const RETURN_SEARCH_MAX_PAGES = 50;
     for (let page = 0; page < RETURN_SEARCH_MAX_PAGES; page++) {
       const returnedEvents = await env.DB.prepare(
-        "SELECT id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo'))=? AND id<? ORDER BY id DESC LIMIT 2000"
+        "SELECT id,payload FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Return' AND held=0 AND json_valid(payload) AND UPPER(COALESCE(json_extract(payload,'$.OriginalInvoiceNo'),json_extract(payload,'$.originalInvoiceNo')))=UPPER(?) AND id<? ORDER BY id DESC LIMIT 2000"
       ).bind(auth.companyCode, branch, originalInvoiceNo, retCursor).all();
       const rrows = returnedEvents.results || [];
       if (!rrows.length) break;
@@ -3019,7 +3044,7 @@ async function handleMobileReturn(req, env, auth) {
     }
   }
 
-  const balRows = await env.DB.prepare("SELECT barcode,returned_quantity FROM mobile_return_balances WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=?").bind(auth.companyCode, branch, originalInvoiceNo).all();
+  const balRows = await env.DB.prepare("SELECT barcode,returned_quantity FROM mobile_return_balances WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND UPPER(invoice_no)=UPPER(?)").bind(auth.companyCode, branch, originalInvoiceNo).all();
   const balReturned = new Map();
   for (const br of (balRows.results || [])) {
     const bc = String(br.barcode || "").trim();
