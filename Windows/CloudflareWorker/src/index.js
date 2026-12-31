@@ -701,6 +701,21 @@ async function handlePush(req, env, auth) {
       continue;
     }
 
+    // الخطأ 6 (تقرير ثلاثة عشر، "الجرد = حقن مخزون فوري"): حدث StockAdjustment كان يتقبل من أي
+    // جهاز يحمل مفتاح الفرع الخام (auth.role==="branch"، بدون أي تسجيل دخول مستخدم) بلا أي قيد
+    // صلاحية خالص - الرصيد يقفز فورًا بأي كمية. تأكدنا بالفحص (StockPage.xaml.cs وباقي كود
+    // الويندوز) إن تطبيق الويندوز الحقيقي ماعندوش أي مسار مزامنة حي بيبعت EntityType=
+    // "StockAdjustment" خالص (الجرد المحلي بيتطبق على الجهاز بس وبيترحّل وقت الاستعادة/الباك أب
+    // فقط عبر handleRestoreReplay، وده مسار منفصل وله فحوصه الخاصة). المصدر الشرعي الوحيد اللحظي
+    // لهذا النوع هو الموبايل/الويب عبر توكن مستخدم (auth.viaUserToken)، وده مُقيَّد بالفعل أعلاه
+    // بقائمة CASHIER_WRITE_TYPES. فأي StockAdjustment بيوصل عبر مفتاح الفرع الخام (auth.viaUserToken
+    // غير موجود) يبقى مفبرك مية بالمية - نرفضه تمامًا.
+    if (type === "StockAdjustment" && !auth.viaUserToken) {
+      rejected.push({ eventId, reason: "تسوية الجرد غير متاحة عبر مزامنة الفرع المباشرة - استخدم تطبيق الموبايل بصلاحية مناسبة" });
+      await log(env, upperBranch, "push", type, 1, "blocked", "رفض StockAdjustment عبر مفتاح الفرع الخام (لا يوجد مسار شرعي حي لهذا النوع من الويندوز)", auth.companyCode);
+      continue;
+    }
+
     // مراجعة خارجية خامسة أكّدت (بالتجربة الفعلية عبر /api/mobile/operations، اللي بينتهي هنا في
     // handlePush بعد تغليف الحدث) إن إرسال نفس رقم الفاتورة (Sale/Return/Purchase) أكتر من مرة،
     // كل مرة بـ eventId/requestId مختلف، كان بيُنشئ سجلات منفصلة فعليًا (مش مجرد "تم الاستلام
@@ -854,11 +869,21 @@ async function handlePush(req, env, auth) {
               const iq = Number(item.Quantity ?? item.quantity ?? 0);
               if (ibc && Number.isFinite(iq) && iq > 0) {
                 sold.set(ibc, roundReturnQty((sold.get(ibc) || 0) + iq));
-                if (!soldUnitPrice.has(ibc)) {
+                {
+                  // ملاحظة 2 (تقرير ثلاثة عشر): كان بيتسجّل سعر وحدة واحد بس لكل باركود (أول سطر
+                  // يظهر بيه في الفاتورة)، حتى لو نفس الصنف اتباع بأكتر من سعر مختلف في أكتر من
+                  // سطر بنفس الفاتورة (خصم جزئي، تغيير سعر منتصف البيع، إلخ). فلو السطر الأول
+                  // المسجَّل مصادفة كان بأقل سعر، مرتجع شرعي 100% لنفس الصنف بالسعر الأعلى الحقيقي
+                  // كان يُرفض خطأ باعتباره "سعر مفبرك". نحتفظ بأعلى سعر وحدة حقيقي شُوهد لنفس
+                  // الباركود عبر كل أسطر الفاتورة (مش أول سطر بالصدفة) - ده السقف الصحيح الوحيد
+                  // اللي يمنع التلاعب (سعر أعلى من أي سعر بيع حقيقي) من غير ما يرفض مرتجعات شرعية
+                  // لسطر بيع حقيقي بسعر أعلى.
                   const iu = Number(item.UnitPrice ?? item.unitPrice ?? item.Price ?? item.price);
                   const iTotal = Number(item.Total ?? item.total);
                   const perUnit = Number.isFinite(iu) ? iu : (Number.isFinite(iTotal) ? iTotal / iq : null);
-                  if (perUnit !== null && Number.isFinite(perUnit) && perUnit >= 0) soldUnitPrice.set(ibc, perUnit);
+                  if (perUnit !== null && Number.isFinite(perUnit) && perUnit >= 0) {
+                    soldUnitPrice.set(ibc, Math.max(soldUnitPrice.get(ibc) ?? -Infinity, perUnit));
+                  }
                 }
               }
             }
@@ -928,6 +953,12 @@ async function handlePush(req, env, auth) {
             : (Number.isFinite(Number(lineTotalRaw)) ? Math.abs(Number(lineTotalRaw)) / qty : null);
           const originalUnitPrice = soldUnitPrice.get(barcode);
           if (lineUnitPrice !== null && Number.isFinite(lineUnitPrice) && originalUnitPrice !== undefined && Number.isFinite(originalUnitPrice)) {
+            // ملاحظة 2 (تقرير ثلاثة عشر): السقف هنا بقى أعلى سعر وحدة حقيقي شُوهد للباركود ده عبر كل
+            // أسطر الفاتورة الأصلية (مش أول سطر بالصدفة - راجع تعليق بناء soldUnitPrice فوق). لسه
+            // فاضل جزء من نفس الملاحظة متعمَّد عدم تنفيذه: "نسبة 2% ممكن تكون متساهلة زيادة للأصناف
+            // غالية القيمة" - قرار سياسة تجارية (كام وحدة عملة أقصى فرق مقبول؟) مش حقيقة تقنية، ومحل
+            // ذهب أصناله عالية القيمة أصلًا جزء من طبيعة النشاط نفسه. سايبينها زي ما هي لحد ما صاحب
+            // المشروع يحدد رقم سقف مطلق واضح بدل تخمينه.
             const priceTolerance = Math.max(0.5, originalUnitPrice * 0.02);
             if (lineUnitPrice > originalUnitPrice + priceTolerance) {
               returnRejectReason = `سعر وحدة المرتجع (${lineUnitPrice}) للصنف (${barcode}) أعلى من سعر بيعه الفعلي في الفاتورة الأصلية (${originalUnitPrice})`;
@@ -1032,8 +1063,32 @@ async function handlePush(req, env, auth) {
       }
     }
 
+    // الخطأ 11 (تقرير ثلاثة عشر، "مصاريف/مشتريات/تجار ملفّقة باسم أي حد"): جهاز بمفتاح الفرع الخام
+    // بس (بلا تسجيل دخول مستخدم) يقدر يبعت مصروف/شراء محل/دفعة تاجر منسوبة لاسم أي كاشير حقيقي
+    // بأي مبلغ، وتتحسب فعليًا في صافي شفته. اتفحصت إمكانية إضافة قيد صلاحية هنا (تحقق من أن الاسم
+    // المرسَل مستخدم حقيقي موجود في owner_users، ومش كاشير إلا لو عنده شفت مفتوح دلوقتي - بنفس
+    // الشرط اللي تطبيق الويندوز نفسه بيفرضه محليًا في ExpensePage/ShopPurchasePage/TraderPaymentPage
+    // قبل ما يسمح بإنشاء أي منهم: Session.IsOwner أو عنده ShiftService.OpenShift مفتوح)، لكن اتضح
+    // إن القيد ده هيكسر وظيفة شرعية موجودة فعلًا: 1) تطبيق الويندوز نفسه بيسمح لأي حساب مسجّل دخول
+    // (بما فيه الكاشير) يسجّل مصروف عام/شراء محل/دفعة تاجر (Session.Can("ShopPurchase")=>IsLoggedIn،
+    // بلا أي تمييز صلاحية) - فمنع الكاشير من النوع ده هيرفض مزامنة بيانات حقيقية دخلها كاشير شرعي
+    // عادي، وده يُعتبر حذف لوظيفة قائمة (ممنوع حسب القيود الثابتة). 2) حقل UserName/EmployeeName
+    // على هذا المسار تاريخيًا اختياري/وصفي بس (مش هوية موثّقة) - اختبارات قائمة وناجحة فعليًا بتبعت
+    // هذه الأنواع الثلاثة بمفتاح الفرع الخام من غير أي UserName خالص، أو باسم غير مسجَّل في
+    // owner_users أصلًا، وده سلوك مقصود ومدعوم من النظام من قبل كده. فتطبيق فحص وجود/صلاحية/شفت
+    // مفتوح هنا هيرفض كمية كبيرة من الحركة الشرعية القائمة فعلًا. القيد الجذري الحقيقي إن قناة
+    // الدفع الخام دي مبنية على مفتاح مشترك للفرع (مش هوية موثّقة لكل مستخدم/جهاز على حدة) - فمفيش
+    // طريقة نتحقق بيها فعليًا إن الحدث جه من جلسة المستخدم المذكور بالاسم فعلًا، حتى لو الاسم حقيقي
+    // وعنده شفت مفتوح دلوقتي. حل جذري حقيقي محتاج تحويل قناة مزامنة الويندوز لهوية موثّقة لكل جهاز/
+    // مستخدم بدل مفتاح مشترك للفرع - وده تغيير معماري خارج نطاق إصلاح الأخطاء ده، ومتسق مع سابقة
+    // "ثقة مفتاح الذهب/الماستر في أرقام إقفال الشفت" الموثّقة (ملاحظة 1، تقرير ثلاثة عشر). اللي
+    // فعليًا اتطبق هنا (ويقفل جزء حقيقي من المسار) هو سقف المبلغ المنطقي تحت مباشرة.
+
     // مراجعة خارجية تاسعة (تجربة حية، بند 10): سقف منطقي أعلى لمبلغ المصروف/مشتريات المحل/مدفوعات
     // التجار - كان مفيش أي حد أقصى، فمصروف بمليار كان يُقبل ويبوّظ تقرير الشفت كله بمجرد غلطة كتابة.
+    // (تقرير ثلاثة عشر، الخطأ 11): الحد كان بـ"أكبر من" (>) بس، فقيمة مطابقة تمامًا للحد الأقصى
+    // (5,000,000 بالظبط - وهو الرقم اللي استُخدم فعليًا في مثال التقرير) كانت تعدّي من غير رفض.
+    // اتشدد الحد لـ"أكبر من أو يساوي" (>=) عشان يقفل حالة الحد بالظبط دي كمان.
     if (op === "Create" && (type === "Expense" || type === "ShopPurchase" || type === "TraderPayment")) {
       let amtPayload = null;
       try { amtPayload = JSON.parse(payload); } catch { amtPayload = null; }
@@ -1049,7 +1104,7 @@ async function handlePush(req, env, auth) {
           await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} بمبلغ غير رقمي أو غير منتهٍ (${JSON.stringify(rawAmount)})`, auth.companyCode);
           continue;
         }
-        if (Number.isFinite(amount) && Math.abs(amount) > MAX_REASONABLE_MONEY_AMOUNT) {
+        if (Number.isFinite(amount) && Math.abs(amount) >= MAX_REASONABLE_MONEY_AMOUNT) {
           rejected.push({ eventId, reason: `المبلغ (${amount}) أكبر من الحد المنطقي المسموح به` });
           await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} بمبلغ غير منطقي (${amount})`, auth.companyCode);
           continue;
@@ -1080,6 +1135,35 @@ async function handlePush(req, env, auth) {
             continue;
           }
         }
+        // تقرير الفحص العميق (ثلاثة عشر، الخطأ 1 - الأخطر): "إعادة حساب إقفال الشفت" تحت بتعتمد
+        // على getOpenShiftForUser، اللي بيرجّع آخر حدث "فتح شفت" (Upsert/Start غير مُقفل) لنفس
+        // المستخدم - مش أول واحد. أي حد واخد مفتاح الفرع يقدر يبعت حدث "فتح شفت" مزيّف فوق شفت
+        // حقيقي شغّال فعلًا (بتاريخ بدء بعد بداية الشفت الحقيقي، قبل إقفاله) - الحدث المزيّف ده
+        // بيبقى هو "المرساة" الجديدة، وأي بيع حقيقي حصل قبله (لكن بعد بداية الشفت الحقيقي) بيتشال
+        // تمامًا من حساب الإقفال. تجربة حية في التقرير: كاشير باع 300، حد بعت فتح شفت مزيّف
+        // بمفتاح الفرع، قفل الشفت من الموبايل → التقرير اتخزن بصفر بدل 300.
+        // الحل: زي ما الموبايل بالفعل بيرفض فتح شفت جديد لمستخدم ليه شفت مفتوح أصلًا ("شفت مفتوح
+        // بالفعل")، نطبّق نفس القاعدة هنا على مسار الويندوز: لو فيه شفت مفتوح بالفعل لنفس
+        // المستخدم وبتاريخ بدء مختلف عن اللي جاي في الحدث الجديد (مش مجرد إعادة إرسال لنفس فتح
+        // الشفت، بتسامح دقيقة للفروق الطبيعية)، الحدث الجديد يترفض بدل ما يتقبل ويبقى "مرساة"
+        // بديلة. ده بيقفل الثغرة من جذرها (مفيش فرصة لوجود فتحين متتاليين بلا إقفال بينهم أصلًا).
+        if (shiftStatus !== "closed" && auth.role === "branch") {
+          const shiftUserNameForOpen = String(shiftCheckPayload?.UserName ?? shiftCheckPayload?.userName ?? shiftEntity?.UserName ?? shiftEntity?.userName ?? "").trim();
+          if (shiftUserNameForOpen) {
+            const pseudoAuthForOpen = { companyCode: auth.companyCode, username: shiftUserNameForOpen, displayName: shiftUserNameForOpen };
+            const existingOpenShift = await getOpenShiftForUser(env, pseudoAuthForOpen, upperBranch);
+            if (existingOpenShift) {
+              const existingStartMs = Date.parse(existingOpenShift.startedAtRaw || existingOpenShift.startedAt);
+              const newStartMs = Date.parse(startedAtRaw);
+              const sameShift = Number.isFinite(existingStartMs) && Number.isFinite(newStartMs) && Math.abs(existingStartMs - newStartMs) < 60000;
+              if (!sameShift) {
+                rejected.push({ eventId, reason: "يوجد شفت مفتوح بالفعل لهذا المستخدم - يجب إقفاله أولًا قبل بدء شفت جديد" });
+                await log(env, upperBranch, "push", type, 1, "blocked", `رفض فتح شفت جديد لمستخدم (${shiftUserNameForOpen}) له شفت مفتوح بالفعل بدأ في (${existingOpenShift.startedAtRaw || existingOpenShift.startedAt})`, auth.companyCode);
+                continue;
+              }
+            }
+          }
+        }
         // تقرير الفحص العميق (اثنا عشر، الخطأ 4): إقفال الشفت من مسار الويندوز كان بيخزّن أرقام
         // النقدية/البطاقات/المصاريف زي ما العميل بعتها حرفيًا من غير أي إعادة حساب من الخادم - مسار
         // الموبايل بالفعل بيعيد الحساب بالكامل من الأحداث الحقيقية (calculateShiftTotalsForUser) قبل
@@ -1093,25 +1177,37 @@ async function handlePush(req, env, auth) {
         // فمفيش داعي نكسرها.
         if (shiftStatus === "closed" && auth.role === "branch") {
           const shiftUserName = String(shiftCheckPayload?.UserName ?? shiftCheckPayload?.userName ?? shiftEntity?.UserName ?? shiftEntity?.userName ?? "").trim();
-          if (shiftUserName) {
-            const pseudoAuth = { companyCode: auth.companyCode, username: shiftUserName, displayName: shiftUserName };
-            const openShiftForClose = await getOpenShiftForUser(env, pseudoAuth, upperBranch);
-            if (openShiftForClose) {
-              const totals = await calculateShiftTotalsForUser(env, pseudoAuth, upperBranch, openShiftForClose.startedAtRaw || openShiftForClose.startedAt, openShiftForClose.id);
-              shiftEntity.StartedAt = openShiftForClose.startedAtRaw || openShiftForClose.startedAt;
-              if (Object.prototype.hasOwnProperty.call(shiftEntity, "startedAt")) shiftEntity.startedAt = shiftEntity.StartedAt;
-              shiftEntity.CashSales = totals.cashSales;
-              shiftEntity.CardSales = totals.cardSales;
-              shiftEntity.TraderPayments = totals.traderPayments;
-              shiftEntity.ShopPurchases = totals.shopPurchases;
-              shiftEntity.GeneralExpenses = totals.otherExpenses;
-              shiftEntity.OtherExpenses = totals.otherExpenses;
-              shiftEntity.GeneralExpensesTotal = totals.generalExpenses;
-              shiftEntity.TotalExpenses = totals.totalExpenses;
-              shiftEntity.NetAfterExpenses = totals.cashSales + totals.cardSales - totals.totalExpenses;
-              shiftTotalsOverridePayload = JSON.stringify(shiftCheckPayload);
-            }
+          // تقرير الفحص العميق (ثلاثة عشر، الخطأين 2 و3): لو الإقفال بلا اسم مستخدم، أو فيه اسم
+          // بس مفيش شفت مفتوح نلاقيه له (إقفال مزدوج: قفل حقيقي بعده قفل تاني بنفس الاسم)، الكود
+          // القديم كان "يسيب" الحدث يعدّي زي ما هو (شيفتTotalsOverridePayload يفضل null، فـ
+          // payloadToStore تحت بيرجع لـ"payload" الخام اللي بعته العميل) - يعني أرقام مفبركة
+          // بالكامل (777,777 أو 555,555 في تجربة التقرير) كانت تتخزن وتتوزّع على كل أجهزة الفرع
+          // وكأنها حقيقية. دلوقتي: مفيش تحقق = رفض الحدث بالكامل، مش قبوله بأرقام غير موثوقة.
+          if (!shiftUserName) {
+            rejected.push({ eventId, reason: "لا يمكن إقفال شفت بدون تحديد اسم المستخدم - تحقق من بيانات الجهاز" });
+            await log(env, upperBranch, "push", type, 1, "blocked", "رفض إقفال شفت بلا اسم مستخدم (لا يمكن التحقق من الأرقام الحقيقية)", auth.companyCode);
+            continue;
           }
+          const pseudoAuth = { companyCode: auth.companyCode, username: shiftUserName, displayName: shiftUserName };
+          const openShiftForClose = await getOpenShiftForUser(env, pseudoAuth, upperBranch);
+          if (!openShiftForClose) {
+            rejected.push({ eventId, reason: `لا يوجد شفت مفتوح للمستخدم (${shiftUserName}) ليُقفل - ربما تم إقفاله بالفعل` });
+            await log(env, upperBranch, "push", type, 1, "blocked", `رفض إقفال شفت مزدوج/بلا شفت مفتوح للمستخدم (${shiftUserName}) (لا يمكن التحقق من الأرقام الحقيقية)`, auth.companyCode);
+            continue;
+          }
+          const totals = await calculateShiftTotalsForUser(env, pseudoAuth, upperBranch, openShiftForClose.startedAtRaw || openShiftForClose.startedAt, openShiftForClose.id);
+          shiftEntity.StartedAt = openShiftForClose.startedAtRaw || openShiftForClose.startedAt;
+          if (Object.prototype.hasOwnProperty.call(shiftEntity, "startedAt")) shiftEntity.startedAt = shiftEntity.StartedAt;
+          shiftEntity.CashSales = totals.cashSales;
+          shiftEntity.CardSales = totals.cardSales;
+          shiftEntity.TraderPayments = totals.traderPayments;
+          shiftEntity.ShopPurchases = totals.shopPurchases;
+          shiftEntity.GeneralExpenses = totals.otherExpenses;
+          shiftEntity.OtherExpenses = totals.otherExpenses;
+          shiftEntity.GeneralExpensesTotal = totals.generalExpenses;
+          shiftEntity.TotalExpenses = totals.totalExpenses;
+          shiftEntity.NetAfterExpenses = totals.cashSales + totals.cardSales - totals.totalExpenses;
+          shiftTotalsOverridePayload = JSON.stringify(shiftCheckPayload);
         }
       }
     }
@@ -1454,6 +1550,75 @@ async function handleRestoreReplay(req, env, auth) {
     // الاستعادة. الفحوصات الأربعة تحت هي الأولوية الحقيقية المطلوبة: سد ثغرة تزوير الأرقام المالية
     // نفسها (الإجمالي/السعر/المبلغ/التاريخ)، مش تزامن لحظي لحركة المخزون.
     if (auth.role === "branch") {
+      // تقرير الفحص العميق (ثلاثة عشر، الأخطاء 4 و5): مسار الاستعادة كان من غير إعادة حساب إقفال
+      // الشفت (الخطأ الاتناشر رقم 4 اللي اتصلح في handlePush) ومن غير فحص الشفت المستقبلي. أي
+      // حد واخد مفتاح الفرع كان يقدر "يستعيد" حدث إقفال شفت بأرقام مفبركة بالكامل (999,999 في
+      // تجربة التقرير) فيتقبل الحدث ويتخزن بأرقامه الخام، وكمان شفت المستخدم الحقيقي المفتوح
+      // يتقفل بيه فعليًا (الكاشير بعدها يلاقي "لا يوجد شفت مفتوح"). نفس منطق handlePush (بما فيه
+      // حماية المرساة من التزييف - الخطأ 1 - والرفض عند عدم وجود شفت مفتوح/اسم مستخدم - الخطآن 2
+      // و3) مطبَّق هنا بنفس الصياغة بالظبط.
+      if (type === "Shift" && (op === "Upsert" || op === "Start" || op === "Close")) {
+        const shiftEntity = payload.Shift ?? payload.shift ?? payload;
+        const shiftStatus = String(shiftEntity?.Status ?? shiftEntity?.status ?? "").trim().toLowerCase();
+        const startedAtRaw = String(shiftEntity?.StartedAt ?? shiftEntity?.startedAt ?? "");
+        if (shiftStatus !== "closed" && startedAtRaw) {
+          const startedMs = Date.parse(startedAtRaw);
+          if (Number.isFinite(startedMs) && (startedMs - Date.now()) > SHIFT_FUTURE_TOLERANCE_MS) {
+            rejected.push({ eventId: rawId, reason: "لا يمكن بدء شفت بتاريخ مستقبلي - تحقق من ساعة الجهاز وتوقيته" });
+            await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة بدء شفت بتاريخ مستقبلي (${startedAtRaw})`, auth.companyCode);
+            continue;
+          }
+        }
+        if (shiftStatus !== "closed") {
+          const shiftUserNameForOpen = String(payload?.UserName ?? payload?.userName ?? shiftEntity?.UserName ?? shiftEntity?.userName ?? "").trim();
+          if (shiftUserNameForOpen) {
+            const pseudoAuthForOpen = { companyCode: auth.companyCode, username: shiftUserNameForOpen, displayName: shiftUserNameForOpen };
+            const existingOpenShift = await getOpenShiftForUser(env, pseudoAuthForOpen, branch);
+            if (existingOpenShift) {
+              const existingStartMs = Date.parse(existingOpenShift.startedAtRaw || existingOpenShift.startedAt);
+              const newStartMs = Date.parse(startedAtRaw);
+              const sameShift = Number.isFinite(existingStartMs) && Number.isFinite(newStartMs) && Math.abs(existingStartMs - newStartMs) < 60000;
+              if (!sameShift) {
+                rejected.push({ eventId: rawId, reason: "يوجد شفت مفتوح بالفعل لهذا المستخدم - يجب إقفاله أولًا قبل بدء شفت جديد" });
+                await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة فتح شفت جديد لمستخدم (${shiftUserNameForOpen}) له شفت مفتوح بالفعل`, auth.companyCode);
+                continue;
+              }
+            }
+          }
+        }
+        if (shiftStatus === "closed") {
+          // ملاحظة (يفرّق عن handlePush عمدًا): مسار الاستعادة بيستقبل نسخ احتياطية تاريخية
+          // قديمة الشكل أحيانًا (حدث إقفال شفت بلا اسم مستخدم خالص - راجع اختبار "استعادة الشفت
+          // تحتفظ بحدث الفتح والإغلاق" القائم من قبل، بيانات شكلها قديم/جزئي بلا أي حقول مالية
+          // حتى). رفض كل إقفال بلا اسم مستخدم هنا زي ما عملنا في handlePush كان هيكسر استعادة
+          // نسخ احتياطية قديمة شرعية. فالفرق: لو الاسم موجود، لازم نقدر نتحقق منه (نلاقي شفت
+          // مفتوح حقيقي له) وإلا الحدث يُرفض - وده بالظبط سيناريو التقرير (اسم مذكور، أرقام
+          // مزيفة، مفيش شفت حقيقي يتحقق بيه الرقم). لو الاسم غايب تمامًا (بيانات قديمة الشكل)،
+          // نسيب الحدث يتقبل زي ما هو من غير إعادة حساب - زي السلوك الأصلي قبل هذا الإصلاح.
+          const shiftUserName = String(payload?.UserName ?? payload?.userName ?? shiftEntity?.UserName ?? shiftEntity?.userName ?? "").trim();
+          if (shiftUserName) {
+            const pseudoAuth = { companyCode: auth.companyCode, username: shiftUserName, displayName: shiftUserName };
+            const openShiftForClose = await getOpenShiftForUser(env, pseudoAuth, branch);
+            if (!openShiftForClose) {
+              rejected.push({ eventId: rawId, reason: `لا يوجد شفت مفتوح للمستخدم (${shiftUserName}) ليُقفل - ربما تم إقفاله بالفعل` });
+              await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة إقفال شفت مزدوج/بلا شفت مفتوح للمستخدم (${shiftUserName})`, auth.companyCode);
+              continue;
+            }
+            const totals = await calculateShiftTotalsForUser(env, pseudoAuth, branch, openShiftForClose.startedAtRaw || openShiftForClose.startedAt, openShiftForClose.id);
+            shiftEntity.StartedAt = openShiftForClose.startedAtRaw || openShiftForClose.startedAt;
+            if (Object.prototype.hasOwnProperty.call(shiftEntity, "startedAt")) shiftEntity.startedAt = shiftEntity.StartedAt;
+            shiftEntity.CashSales = totals.cashSales;
+            shiftEntity.CardSales = totals.cardSales;
+            shiftEntity.TraderPayments = totals.traderPayments;
+            shiftEntity.ShopPurchases = totals.shopPurchases;
+            shiftEntity.GeneralExpenses = totals.otherExpenses;
+            shiftEntity.OtherExpenses = totals.otherExpenses;
+            shiftEntity.GeneralExpensesTotal = totals.generalExpenses;
+            shiftEntity.TotalExpenses = totals.totalExpenses;
+            shiftEntity.NetAfterExpenses = totals.cashSales + totals.cardSales - totals.totalExpenses;
+          }
+        }
+      }
       if (op === "Create" && (type === "Expense" || type === "ShopPurchase" || type === "TraderPayment")) {
         const expense = payload.Expense ?? payload.expense ?? payload;
         const rawAmount = expense.Amount ?? expense.amount ?? payload.Amount ?? payload.amount ?? payload.Total ?? payload.total ?? payload.Price ?? payload.price;
@@ -1463,9 +1628,89 @@ async function handleRestoreReplay(req, env, auth) {
           await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة ${type} بمبلغ غير رقمي أو غير منتهٍ (${JSON.stringify(rawAmount)})`, auth.companyCode);
           continue;
         }
-        if (Number.isFinite(amount) && Math.abs(amount) > MAX_REASONABLE_MONEY_AMOUNT) {
+        if (Number.isFinite(amount) && Math.abs(amount) >= MAX_REASONABLE_MONEY_AMOUNT) {
           rejected.push({ eventId: rawId, reason: `المبلغ (${amount}) أكبر من الحد المنطقي المسموح به` });
           await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة ${type} بمبلغ غير منطقي (${amount})`, auth.companyCode);
+          continue;
+        }
+      }
+
+      // تقرير الفحص العميق (ثلاثة عشر، الأخطاء 7-10): مسار الاستعادة كان بيقبل StockAdjustment/
+      // StockDelta/PurchaseEdit/Purchase بلا أي من الفحوص المطبَّقة أصلًا على المسارات التانية
+      // (handlePush و/أو handleMobileOperations)، وبما إن هذا المسار لسه ما بيطبّقش applyLedgerMovements
+      // حيًا (راجع التعليق فوق)، كل القيم دي بتتخزن زي ما هي وتتقبل كاملة أول "إعادة بناء دفتر
+      // المخزون" (rebuild بيثق في أي حدث مخزَّن بالكامل من غير إعادة تحقق). فلازم الرفض يحصل هنا،
+      // وقت الاستقبال، قبل التخزين - مش بعد كده.
+      //
+      // الخطأ 8: StockDelta (مسار احتياطي/قديم) عبر الاستعادة كان بلا نفس قيد الصلاحية المطبَّق في
+      // handlePush (صاحب الشركة/مدير النظام فقط - بند 4، مراجعة تاسعة) - أي جهاز بمفتاح الفرع كان
+      // يقدر "يستعيد" حقن مخزون مجاني عبر هذا المسار القديم بدل ما يُمنع زي نظيره الحي.
+      if (type === "StockDelta" && !isOwnerOrAdminActor(auth)) {
+        rejected.push({ eventId: rawId, reason: "تعديل المخزون المباشر غير متاح إلا لصاحب الشركة أو مدير النظام" });
+        await log(env, branch, "restore-replay", type, 1, "blocked", "رفض استعادة StockDelta بدون صلاحية المالك/المدير", auth.companyCode);
+        continue;
+      }
+
+      // الخطأ 7: StockAdjustment (الجرد) عبر الاستعادة كان بلا أي سقف منطقي لحجم الفرق ولا تحقق من
+      // وجود الباركود/الفرق فعليًا (نفس الفحص الموجود في handleMobileOperations لذات النوع) - جرد
+      // بفرق +400 (أو أي رقم فلكي) كان يُقبل ويتخزن كامل، ويتطبق حرفيًا أول إعادة بناء للدفتر.
+      if (type === "StockAdjustment" && op === "Create") {
+        const adjBarcode = String(payload.Barcode ?? payload.barcode ?? "").trim();
+        const adjDeltaRaw = payload.delta ?? payload.Delta;
+        const adjDelta = Number(adjDeltaRaw);
+        if (!adjBarcode || !Number.isFinite(adjDelta) || adjDelta === 0 || Math.abs(adjDelta) > MAX_REASONABLE_QUANTITY) {
+          rejected.push({ eventId: rawId, reason: "فرق الجرد غير صالح - يجب تحديد باركود وفرق كمية غير صفري ومعقول الحجم" });
+          await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة StockAdjustment بفرق غير صالح/غير معقول (${adjBarcode || "?"}: ${JSON.stringify(adjDeltaRaw)})`, auth.companyCode);
+          continue;
+        }
+      }
+
+      // الخطأ 9: PurchaseEdit عبر الاستعادة كان يُقبل حتى لو رقم فاتورة المشتريات الأصلية المشار
+      // إليه مش موجود في الأحداث خالص - نفس ثغرة "حقن مخزون مجاني عبر تعديل فاتورة وهمية" المسدودة
+      // أصلًا في handlePush (مراجعة تاسعة، بند 4)، لكن غائبة هنا في مسار الاستعادة تحديدًا.
+      // ضميمة الخطأ 10 (جزء PurchaseEdit): فرق (Delta) بحجم فلكي (-9999 أو أكبر بكتير) في أي سطر
+      // تعديل كان يُقبل من غير أي سقف منطقي لحجمه.
+      if (type === "PurchaseEdit" && op === "Create") {
+        const peInvoiceEntity = payload.Purchase ?? payload.purchase ?? payload;
+        const peInvoiceNo = String(peInvoiceEntity?.InvoiceNo ?? peInvoiceEntity?.invoiceNo ?? peInvoiceEntity?.InvoiceNumber ?? peInvoiceEntity?.invoiceNumber ?? "").trim();
+        if (!peInvoiceNo) {
+          rejected.push({ eventId: rawId, reason: "رقم فاتورة المشتريات الأصلية مطلوب لتعديلها" });
+          await log(env, branch, "restore-replay", type, 1, "blocked", "رفض استعادة PurchaseEdit بلا رقم فاتورة أصلية", auth.companyCode);
+          continue;
+        }
+        const originalPurchase = await env.DB.prepare(
+          "SELECT id FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Purchase' AND operation='Create' AND held=0 AND json_valid(payload) AND UPPER(TRIM(COALESCE(json_extract(payload,'$.Purchase.InvoiceNo'),json_extract(payload,'$.purchase.invoiceNo'),json_extract(payload,'$.Purchase.InvoiceNumber'),json_extract(payload,'$.purchase.invoiceNumber'),json_extract(payload,'$.InvoiceNo'),json_extract(payload,'$.invoiceNo'))))=UPPER(TRIM(?)) LIMIT 1"
+        ).bind(auth.companyCode, branch, peInvoiceNo).first();
+        if (!originalPurchase) {
+          rejected.push({ eventId: rawId, reason: `فاتورة المشتريات الأصلية "${peInvoiceNo}" غير موجودة - لا يمكن تعديل فاتورة غير مسجَّلة` });
+          await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة PurchaseEdit لفاتورة غير موجودة (${peInvoiceNo})`, auth.companyCode);
+          continue;
+        }
+        const peAdjustments = Array.isArray(payload.Adjustments) ? payload.Adjustments : (Array.isArray(payload.adjustments) ? payload.adjustments : []);
+        const invalidAdjustment = peAdjustments.find(a => {
+          const d = Number(a.Delta ?? a.delta);
+          return !String(a.Barcode ?? a.barcode ?? "").trim() || !Number.isFinite(d) || d === 0 || Math.abs(d) > MAX_REASONABLE_QUANTITY;
+        });
+        if (peAdjustments.length > 0 && invalidAdjustment) {
+          rejected.push({ eventId: rawId, reason: `فرق كمية غير صالح أو غير معقول الحجم لصنف (${invalidAdjustment.Barcode ?? invalidAdjustment.barcode ?? "?"}) في تعديل الفاتورة` });
+          await log(env, branch, "restore-replay", type, 1, "blocked", `رفض استعادة PurchaseEdit بفرق كمية غير صالح/غير معقول للفاتورة ${peInvoiceNo}`, auth.companyCode);
+          continue;
+        }
+      }
+
+      // الخطأ 10 (جزء Purchase): كمية سالبة أو صفرية في صنف بفاتورة مشتريات عبر الاستعادة كانت
+      // تُقبل من غير أي تحقق - فاتورة استلام بكمية -5 كانت تتطبق حرفيًا كسحب مجاني من المخزون أول
+      // إعادة بناء للدفتر (نفس الثغرة المسدودة أصلًا في handlePush/handleMobileOperations لمسار
+      // المزامنة الحي، لكن غائبة هنا في مسار الاستعادة).
+      if (type === "Purchase" && op === "Create") {
+        const purchaseItems = Array.isArray(payload.Items) ? payload.Items : (Array.isArray(payload.items) ? payload.items : []);
+        const invalidPurchaseItem = purchaseItems.find(it => {
+          const q = Number(it.Quantity ?? it.quantity);
+          return !(it.Barcode ?? it.barcode) || !Number.isFinite(q) || q <= 0 || q > MAX_REASONABLE_QUANTITY;
+        });
+        if (purchaseItems.length > 0 && invalidPurchaseItem) {
+          rejected.push({ eventId: rawId, reason: `كمية غير صالحة للصنف (${invalidPurchaseItem.Barcode ?? invalidPurchaseItem.barcode ?? "?"}) - يجب أن تكون الكمية أكبر من صفر ومعقولة الحجم` });
+          await log(env, branch, "restore-replay", type, 1, "blocked", "رفض استعادة Purchase لوجود كمية غير موجبة/غير معقولة في أحد الأصناف", auth.companyCode);
           continue;
         }
       }
@@ -1531,11 +1776,21 @@ async function handleRestoreReplay(req, env, auth) {
               const iq = Number(item.Quantity ?? item.quantity ?? 0);
               if (ibc && Number.isFinite(iq) && iq > 0) {
                 sold.set(ibc, roundReturnQty((sold.get(ibc) || 0) + iq));
-                if (!soldUnitPrice.has(ibc)) {
+                {
+                  // ملاحظة 2 (تقرير ثلاثة عشر): كان بيتسجّل سعر وحدة واحد بس لكل باركود (أول سطر
+                  // يظهر بيه في الفاتورة)، حتى لو نفس الصنف اتباع بأكتر من سعر مختلف في أكتر من
+                  // سطر بنفس الفاتورة (خصم جزئي، تغيير سعر منتصف البيع، إلخ). فلو السطر الأول
+                  // المسجَّل مصادفة كان بأقل سعر، مرتجع شرعي 100% لنفس الصنف بالسعر الأعلى الحقيقي
+                  // كان يُرفض خطأ باعتباره "سعر مفبرك". نحتفظ بأعلى سعر وحدة حقيقي شُوهد لنفس
+                  // الباركود عبر كل أسطر الفاتورة (مش أول سطر بالصدفة) - ده السقف الصحيح الوحيد
+                  // اللي يمنع التلاعب (سعر أعلى من أي سعر بيع حقيقي) من غير ما يرفض مرتجعات شرعية
+                  // لسطر بيع حقيقي بسعر أعلى.
                   const iu = Number(item.UnitPrice ?? item.unitPrice ?? item.Price ?? item.price);
                   const iTotal = Number(item.Total ?? item.total);
                   const perUnit = Number.isFinite(iu) ? iu : (Number.isFinite(iTotal) ? iTotal / iq : null);
-                  if (perUnit !== null && Number.isFinite(perUnit) && perUnit >= 0) soldUnitPrice.set(ibc, perUnit);
+                  if (perUnit !== null && Number.isFinite(perUnit) && perUnit >= 0) {
+                    soldUnitPrice.set(ibc, Math.max(soldUnitPrice.get(ibc) ?? -Infinity, perUnit));
+                  }
                 }
               }
             }

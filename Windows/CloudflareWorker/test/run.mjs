@@ -2560,3 +2560,249 @@ const twelfthCaseInsensitiveRestoreRes = await call("POST", "/api/sync/restore-r
   })
 ]);
 ok((twelfthCaseInsensitiveRestoreRes.j.acceptedEventIds || []).includes("TWELFTH-CASE-RESTORE-RETURN-1"), "ملاحظة 3 (تقرير اثنا عشر): نفس مطابقة رقم الفاتورة غير الحساسة لحالة الأحرف تشتغل عبر مسار الاستعادة كمان");
+
+// ====== تقرير الفحص العميق (ثلاثة عشر) - الأخطاء 1/2/3: تزييف تقارير الشفت عبر مسار الويندوز ======
+const bThirteenthKey = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR-THIRTEENTH", name: "فرع المراجعة الثالثة عشرة" })).j.key;
+
+// الخطأ 1 (الأخطر): كاشير بيبيع 300 → حد واخد مفتاح الفرع يحاول يفتح شفت مزيّف فوق شفته المفتوح
+// أصلًا (بتاريخ بدء بعد البيع الحقيقي) عشان يبقى هو "المرساة" ويخفي البيع ده لما الشفت يتقفل.
+await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-SHIFT-OPEN-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-01-01T08:00:00.000Z" }, UserName: "thirteenth-win-user" })
+]);
+await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-SALE-1", "BR-THIRTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "THIRTEENTH-SALE-INV-1", Total: 300, PaymentMethod: "Cash", CashierName: "thirteenth-win-user" },
+    Items: [{ Barcode: "THIRTEENTH-SKU-1", Quantity: 1, UnitPrice: 300, Total: 300 }]
+  })
+]);
+const thirteenthFakeReopenRes = await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-SHIFT-FAKE-REOPEN-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-01-01T09:00:00.000Z" }, UserName: "thirteenth-win-user" })
+]);
+ok((thirteenthFakeReopenRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-SHIFT-FAKE-REOPEN-1"), "الخطأ 1 (تقرير ثلاثة عشر): محاولة فتح شفت مزيّف (مرساة بديلة) فوق شفت مفتوح أصلًا لنفس المستخدم تُرفض دلوقتي");
+const thirteenthRealCloseRes = await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-SHIFT-CLOSE-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Closed", CashSales: 999999 }, UserName: "thirteenth-win-user" })
+]);
+ok((thirteenthRealCloseRes.j.acceptedEventIds || []).includes("THIRTEENTH-SHIFT-CLOSE-1"), "الخطأ 1 (تقرير ثلاثة عشر): إقفال الشفت الحقيقي بعد رفض المرساة المزيّفة يُقبل عادي");
+const thirteenthCloseStored = env.DB._db.prepare("SELECT payload FROM events WHERE company='MAIN' AND event_id='MAIN:THIRTEENTH-SHIFT-CLOSE-1'").get();
+const thirteenthCloseJson = JSON.parse(thirteenthCloseStored.payload);
+ok((thirteenthCloseJson.Shift?.CashSales ?? thirteenthCloseJson.Shift?.cashSales) === 300, "الخطأ 1 (تقرير ثلاثة عشر): تقرير الإقفال بيورّي 300 (البيع الحقيقي) مش صفر - المرساة ما اتزيّفتش");
+
+// الخطأ 2: إقفال مزدوج (إقفال حقيقي بعده إقفال تاني بنفس الاسم بأرقام مفبركة) كان يتخزن زي ما هو.
+await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-SHIFT-OPEN-2", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-01-02T08:00:00.000Z" }, UserName: "thirteenth-win-user-2" })
+]);
+await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-SHIFT-CLOSE-REAL-2", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Closed", CashSales: 1 }, UserName: "thirteenth-win-user-2" })
+]);
+const thirteenthDoubleCloseRes = await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-SHIFT-DOUBLE-CLOSE-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Closed", CashSales: 777777 }, UserName: "thirteenth-win-user-2" })
+]);
+ok((thirteenthDoubleCloseRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-SHIFT-DOUBLE-CLOSE-1"), "الخطأ 2 (تقرير ثلاثة عشر): إقفال مزدوج (مفيش شفت مفتوح) بأرقام مفبركة (777777) يُرفض دلوقتي بدل ما يتخزن زي ما هو");
+
+// الخطأ 3: إقفال بلا اسم مستخدم خالص بأرقام مفبركة كان يتخزن زي ما هو.
+await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-SHIFT-OPEN-3", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-01-03T08:00:00.000Z" }, UserName: "thirteenth-win-user-3" })
+]);
+const thirteenthNoNameCloseRes = await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-SHIFT-NONAME-CLOSE-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Closed", CashSales: 555555 } })
+]);
+ok((thirteenthNoNameCloseRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-SHIFT-NONAME-CLOSE-1"), "الخطأ 3 (تقرير ثلاثة عشر): إقفال بلا اسم مستخدم خالص بأرقام مفبركة (555555) يُرفض دلوقتي بدل ما يتخزن زي ما هو");
+
+// ====== تقرير الفحص العميق (ثلاثة عشر) - الأخطاء 4/5: نفس فحوص الشفت (مرساة مزيفة/إقفال بلا
+// شفت مفتوح أو اسم/تاريخ مستقبلي) لازم تتطبق في مسار الاستعادة (handleRestoreReplay) زي ما
+// اتطبقت في مسار الدفع الحي فوق - التقرير أثبت إن مسار الاستعادة كان بيقبل إقفال شفت بأرقام
+// مفبركة (999,999) ويقفل الشفت الحقيقي فعليًا، وكمان يقبل شفت بتاريخ بدء مستقبلي.
+
+// الخطأ 4: شفت حقيقي فيه بيع 300 يتقفل عبر الاستعادة بأرقام مفبركة (999999) - لازم يتقبل (مش
+// يُرفض، زي handlePush) لكن بعد إعادة الحساب من الأحداث الحقيقية، مش بالأرقام المفبركة.
+await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-SHIFT-OPEN-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-01-04T08:00:00.000Z" }, UserName: "thirteenth-restore-user" })
+]);
+await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-SALE-1", "BR-THIRTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "THIRTEENTH-RESTORE-SALE-INV-1", Total: 300, PaymentMethod: "Cash", CashierName: "thirteenth-restore-user" },
+    Items: [{ Barcode: "THIRTEENTH-RESTORE-SKU-1", Quantity: 1, UnitPrice: 300, Total: 300 }]
+  })
+]);
+const thirteenthRestoreForgedCloseRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-SHIFT-CLOSE-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Closed", CashSales: 999999 }, UserName: "thirteenth-restore-user" })
+]);
+ok((thirteenthRestoreForgedCloseRes.j.acceptedEventIds || []).includes("THIRTEENTH-RESTORE-SHIFT-CLOSE-1"), "الخطأ 4 (تقرير ثلاثة عشر): إقفال شفت حقيقي بأرقام مفبركة (999999) عبر الاستعادة يُقبل (بعد إعادة الحساب، مش بالرفض)");
+const thirteenthRestoreCloseStored = env.DB._db.prepare("SELECT payload FROM events WHERE company='MAIN' AND event_id='MAIN:THIRTEENTH-RESTORE-SHIFT-CLOSE-1'").get();
+const thirteenthRestoreCloseJson = JSON.parse(thirteenthRestoreCloseStored.payload);
+ok((thirteenthRestoreCloseJson.Shift?.CashSales ?? thirteenthRestoreCloseJson.Shift?.cashSales) === 300, "الخطأ 4 (تقرير ثلاثة عشر): القيمة المخزَّنة فعليًا عبر الاستعادة هي الحقيقية (300) مش المفبركة (999999)");
+
+// الخطأ 4 كمان: محاولة فتح شفت مزيف (مرساة بديلة) فوق شفت مفتوح أصلًا لنفس المستخدم عبر الاستعادة
+const thirteenthRestoreFakeReopenRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-SHIFT-OPEN-2", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-01-05T08:00:00.000Z" }, UserName: "thirteenth-restore-user-2" })
+]);
+ok((thirteenthRestoreFakeReopenRes.j.acceptedEventIds || []).includes("THIRTEENTH-RESTORE-SHIFT-OPEN-2"), "الخطأ 4 (تقرير ثلاثة عشر): فتح شفت حقيقي أول مرة لمستخدم جديد عبر الاستعادة يُقبل عادي");
+const thirteenthRestoreFakeReopen2Res = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-SHIFT-FAKE-REOPEN-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-01-05T09:00:00.000Z" }, UserName: "thirteenth-restore-user-2" })
+]);
+ok((thirteenthRestoreFakeReopen2Res.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-SHIFT-FAKE-REOPEN-1"), "الخطأ 4 (تقرير ثلاثة عشر): محاولة فتح شفت مزيّف (مرساة بديلة) فوق شفت مفتوح أصلًا لنفس المستخدم عبر الاستعادة تُرفض دلوقتي");
+
+// إقفال مزدوج (مفيش شفت مفتوح) عبر الاستعادة لازم يُرفض برضه (مش يتخزن زي ما هو)
+await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-SHIFT-CLOSE-2", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Closed", CashSales: 1 }, UserName: "thirteenth-restore-user-2" })
+]);
+const thirteenthRestoreDoubleCloseRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-SHIFT-DOUBLE-CLOSE-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Closed", CashSales: 888888 }, UserName: "thirteenth-restore-user-2" })
+]);
+ok((thirteenthRestoreDoubleCloseRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-SHIFT-DOUBLE-CLOSE-1"), "الخطأ 4 (تقرير ثلاثة عشر): إقفال مزدوج (مفيش شفت مفتوح) بأرقام مفبركة (888888) عبر الاستعادة يُرفض دلوقتي");
+
+// الخطأ 5: شفت بتاريخ بدء مستقبلي عبر الاستعادة لازم يُرفض (كان يتقبل بصمت تام)
+const thirteenthRestoreFutureShiftRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-SHIFT-FUTURE-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2099-01-01T08:00:00.000Z" }, UserName: "thirteenth-restore-user-3" })
+]);
+ok((thirteenthRestoreFutureShiftRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-SHIFT-FUTURE-1"), "الخطأ 5 (تقرير ثلاثة عشر): شفت بتاريخ بدء مستقبلي (2099) عبر الاستعادة يُرفض دلوقتي بدل ما يتقبل بصمت");
+
+// وشفت بتاريخ بدء حالي (مش مستقبلي) عبر الاستعادة لازم يتقبل عادي
+const thirteenthRestoreCurrentShiftRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-SHIFT-CURRENT-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: new Date().toISOString() }, UserName: "thirteenth-restore-user-4" })
+]);
+ok((thirteenthRestoreCurrentShiftRes.j.acceptedEventIds || []).includes("THIRTEENTH-RESTORE-SHIFT-CURRENT-1"), "الخطأ 5 (تقرير ثلاثة عشر): شفت بتاريخ بدء حالي عبر الاستعادة يُقبل عادي");
+
+// سند تأكيد: استعادة نسخة احتياطية قديمة الشكل (بلا اسم مستخدم خالص) لإقفال شفت لسه مقبولة
+// زي ما كانت (سابقة موجودة من قبل - راجع اختبار "استعادة الشفت تحتفظ بحدث الفتح والإغلاق" أعلاه)
+// حتى بعد إضافة فحوص الأخطاء 4/5 دي - مفيش تعارض بينهم.
+const thirteenthLegacyNoNameRestoreRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-LEGACY-OPEN-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Id: 99001, Status: "Open" } }),
+  env2("THIRTEENTH-RESTORE-LEGACY-CLOSE-1", "BR-THIRTEENTH", "Shift", "Upsert", { Shift: { Id: 99001, Status: "Closed" } })
+]);
+ok((thirteenthLegacyNoNameRestoreRes.j.acceptedEventIds || []).length === 2, "سند تأكيد (الأخطاء 4/5): استعادة شفت قديم الشكل بلا اسم مستخدم وبلا تاريخ بدء لسه تتقبل عادي بلا تعارض مع فحوص الأخطاء 4/5 الجديدة");
+
+// ====== تقرير الفحص العميق (ثلاثة عشر) - الخطأ 6: "الجرد = حقن مخزون فوري" ======
+// حدث StockAdjustment عبر مفتاح الفرع الخام (بدون أي تسجيل دخول مستخدم) ماكانش عليه أي قيد
+// صلاحية خالص - أي جهاز يحمل مفتاح الفرع كان يقدر يحقن أي كمية فورًا. تأكدنا إن تطبيق الويندوز
+// الحقيقي ماعندوش أي مسار مزامنة حي بيبعت StockAdjustment خالص (المصدر الشرعي الوحيد اللحظي هو
+// الموبايل/الويب عبر توكن مستخدم، وده مُقيَّد بالفعل). فأي StockAdjustment عبر مفتاح الفرع الخام
+// لازم يُرفض تمامًا.
+await call("POST", "/api/sync/push", bThirteenthKey, [env2("THIRTEENTH-STOCKADJ-PRODUCT-1", "BR-THIRTEENTH", "Product", "Upsert", { Barcode: "THIRTEENTH-STOCKADJ-SKU-1", Name: "صنف اختبار الجرد المزيف", IsActive: true })]);
+const thirteenthRawStockAdjustmentRes = await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-STOCKADJ-RAW-1", "BR-THIRTEENTH", "StockAdjustment", "Create", { Barcode: "THIRTEENTH-STOCKADJ-SKU-1", delta: 500, reason: "جرد" })
+]);
+ok((thirteenthRawStockAdjustmentRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-STOCKADJ-RAW-1"), "الخطأ 6 (تقرير ثلاثة عشر): StockAdjustment عبر مفتاح الفرع الخام (بلا تسجيل دخول مستخدم) يُرفض دلوقتي - لا يوجد مسار شرعي حي لهذا النوع من الويندوز");
+const thirteenthStockAdjLedgerAfter = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code='MAIN' AND branch_code='BR-THIRTEENTH' AND barcode='THIRTEENTH-STOCKADJ-SKU-1'").get();
+ok(!thirteenthStockAdjLedgerAfter || thirteenthStockAdjLedgerAfter.q === 0, "الخطأ 6 (تقرير ثلاثة عشر): الرصيد لم يتأثر بمحاولة الحقن المرفوضة (لسه صفر/غير موجود)");
+
+// سند تأكيد: الكاشير برضه لسه ممنوع من نفس النوع عبر مسار توكن المستخدم (CASHIER_WRITE_TYPES) -
+// الإصلاح الجديد ما لغاش ولا بدّل القيد القديم، وبس سكّر باب إضافي (مفتاح الفرع الخام).
+const thirteenthStockAdjMobileCashierRes = await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST", headers: { Authorization: `Bearer ${br1CashierLogin.j.accessToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("THIRTEENTH-STOCKADJ-MOBILE-CASHIER-1", "BR1", "StockAdjustment", "Create", { Barcode: "SKU-BR1", delta: 5 })])
+}), env);
+const thirteenthStockAdjMobileCashierJson = await thirteenthStockAdjMobileCashierRes.json();
+ok((thirteenthStockAdjMobileCashierJson.rejected || []).length === 1, "سند تأكيد (الخطأ 6): الكاشير عبر توكن المستخدم لسه ممنوع من StockAdjustment زي ما كان (مفيش تراجع في القيد القديم)");
+
+// ====== تقرير الفحص العميق (ثلاثة عشر) - الخطأ 11: "مصاريف/مشتريات/تجار ملفّقة باسم أي حد" ======
+// مثال التقرير استخدم بالظبط مبلغ 5,000,000 لمصروف مفبرك - وهو نفس الحد الأقصى المنطقي
+// (MAX_REASONABLE_MONEY_AMOUNT)، فكان بيعدّي من غير رفض لأن الفحص القديم كان بـ"أكبر من" بس.
+// اتشدد الحد لـ"أكبر من أو يساوي" عشان يقفل حالة الحد بالظبط دي (راجع التعليق الموثّق فوق فحص
+// الحد في handlePush لقرار عدم تطبيق قيد صلاحية/هوية أوسع هنا، وليه ده هيكسر وظيفة شرعية قائمة).
+const thirteenthExpenseExactCapRes = await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-EXPENSE-EXACT-CAP-1", "BR-THIRTEENTH", "Expense", "Create", { Expense: { Description: "مصروف مفبرك بالحد بالظبط", Amount: 5000000 } })
+]);
+ok((thirteenthExpenseExactCapRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-EXPENSE-EXACT-CAP-1"), "الخطأ 11 (تقرير ثلاثة عشر): مصروف بمبلغ مطابق تمامًا للحد الأقصى (5,000,000 - نفس رقم مثال التقرير) يُرفض دلوقتي بدل ما يعدّي");
+const thirteenthExpenseBelowCapRes = await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-EXPENSE-BELOW-CAP-1", "BR-THIRTEENTH", "Expense", "Create", { Expense: { Description: "مصروف منطقي", Amount: 4999999 } })
+]);
+ok((thirteenthExpenseBelowCapRes.j.acceptedEventIds || []).includes("THIRTEENTH-EXPENSE-BELOW-CAP-1"), "الخطأ 11 (تقرير ثلاثة عشر): مصروف بمبلغ أقل من الحد بقليل (4,999,999) لسه يُقبل عادي");
+
+// ====== تقرير الفحص العميق (ثلاثة عشر) - الأخطاء 7-10: فحوص المخزون الغائبة في مسار الاستعادة ======
+
+// الخطأ 8: StockDelta عبر الاستعادة بمفتاح فرع عادي (بلا صلاحية مالك/مدير نظام) يُرفض دلوقتي
+const thirteenthRestoreStockDeltaUnauthRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-STOCKDELTA-UNAUTH-1", "BR-THIRTEENTH", "StockDelta", "Create", { Barcode: "THIRTEENTH-RESTORE-STOCKDELTA-SKU-1", Quantity: 70, WarehouseName: "MAIN" })
+]);
+ok((thirteenthRestoreStockDeltaUnauthRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-STOCKDELTA-UNAUTH-1"), "الخطأ 8 (تقرير ثلاثة عشر): StockDelta عبر الاستعادة بمفتاح فرع عادي (بلا صلاحية مالك/مدير نظام) يُرفض دلوقتي");
+const thirteenthRestoreStockDeltaOwnerRes = await call("POST", "/api/sync/restore-replay", "owner-secret", [
+  env2("THIRTEENTH-RESTORE-STOCKDELTA-OWNER-1", "BR-THIRTEENTH", "StockDelta", "Create", { Barcode: "THIRTEENTH-RESTORE-STOCKDELTA-SKU-1", Quantity: 70, WarehouseName: "MAIN" })
+]);
+ok((thirteenthRestoreStockDeltaOwnerRes.j.acceptedEventIds || []).includes("THIRTEENTH-RESTORE-STOCKDELTA-OWNER-1"), "الخطأ 8 (تقرير ثلاثة عشر): StockDelta عبر الاستعادة بصلاحية صاحب الشركة لسه يُقبل عادي");
+
+// الخطأ 7: StockAdjustment عبر الاستعادة بفرق فلكي/صفري/بلا باركود يُرفض؛ فرق معقول يُقبل
+const thirteenthRestoreStockAdjHugeRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-STOCKADJ-HUGE-1", "BR-THIRTEENTH", "StockAdjustment", "Create", { Barcode: "THIRTEENTH-RESTORE-STOCKADJ-SKU-1", delta: 400000000, reason: "جرد" })
+]);
+ok((thirteenthRestoreStockAdjHugeRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-STOCKADJ-HUGE-1"), "الخطأ 7 (تقرير ثلاثة عشر): StockAdjustment عبر الاستعادة بفرق فلكي (400 مليون) يُرفض دلوقتي");
+const thirteenthRestoreStockAdjZeroRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-STOCKADJ-ZERO-1", "BR-THIRTEENTH", "StockAdjustment", "Create", { Barcode: "THIRTEENTH-RESTORE-STOCKADJ-SKU-1", delta: 0, reason: "جرد" })
+]);
+ok((thirteenthRestoreStockAdjZeroRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-STOCKADJ-ZERO-1"), "الخطأ 7 (تقرير ثلاثة عشر): StockAdjustment عبر الاستعادة بفرق صفري يُرفض دلوقتي");
+const thirteenthRestoreStockAdjOkRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-STOCKADJ-OK-1", "BR-THIRTEENTH", "StockAdjustment", "Create", { Barcode: "THIRTEENTH-RESTORE-STOCKADJ-SKU-1", delta: 5, reason: "جرد" })
+]);
+ok((thirteenthRestoreStockAdjOkRes.j.acceptedEventIds || []).includes("THIRTEENTH-RESTORE-STOCKADJ-OK-1"), "الخطأ 7 (تقرير ثلاثة عشر): StockAdjustment عبر الاستعادة بفرق معقول (5) لسه يُقبل عادي");
+
+// الخطأ 9: PurchaseEdit عبر الاستعادة لفاتورة غير موجودة يُرفض؛ ولفاتورة حقيقية بفرق فلكي يُرفض؛
+// ولفاتورة حقيقية بفرق معقول يُقبل
+const thirteenthRestorePurchaseEditGhostRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-PURCHASEEDIT-GHOST-1", "BR-THIRTEENTH", "PurchaseEdit", "Create", {
+    Purchase: { InvoiceNo: "THIRTEENTH-GHOST-INV-1" }, WarehouseName: "MAIN", Adjustments: [{ Barcode: "THIRTEENTH-RESTORE-PE-SKU-1", Delta: 100 }]
+  })
+]);
+ok((thirteenthRestorePurchaseEditGhostRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-PURCHASEEDIT-GHOST-1"), "الخطأ 9 (تقرير ثلاثة عشر): PurchaseEdit عبر الاستعادة لفاتورة مشتريات وهمية (مش موجودة) يُرفض دلوقتي");
+await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-PURCHASE-REAL-1", "BR-THIRTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "THIRTEENTH-REAL-PURCHASE-INV-1" }, WarehouseName: "MAIN",
+    Items: [{ Barcode: "THIRTEENTH-RESTORE-PE-SKU-1", Quantity: 10, UnitPrice: 5, Total: 50 }]
+  })
+]);
+const thirteenthRestorePurchaseEditHugeRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-PURCHASEEDIT-HUGE-1", "BR-THIRTEENTH", "PurchaseEdit", "Create", {
+    Purchase: { InvoiceNo: "THIRTEENTH-REAL-PURCHASE-INV-1" }, WarehouseName: "MAIN", Adjustments: [{ Barcode: "THIRTEENTH-RESTORE-PE-SKU-1", Delta: -9999999 }]
+  })
+]);
+ok((thirteenthRestorePurchaseEditHugeRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-PURCHASEEDIT-HUGE-1"), "الخطأ 10 (تقرير ثلاثة عشر): PurchaseEdit عبر الاستعادة بفرق فلكي (-9,999,999) لفاتورة حقيقية يُرفض دلوقتي");
+const thirteenthRestorePurchaseEditOkRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-PURCHASEEDIT-OK-1", "BR-THIRTEENTH", "PurchaseEdit", "Create", {
+    Purchase: { InvoiceNo: "THIRTEENTH-REAL-PURCHASE-INV-1" }, WarehouseName: "MAIN", Adjustments: [{ Barcode: "THIRTEENTH-RESTORE-PE-SKU-1", Delta: -3 }]
+  })
+]);
+ok((thirteenthRestorePurchaseEditOkRes.j.acceptedEventIds || []).includes("THIRTEENTH-RESTORE-PURCHASEEDIT-OK-1"), "الخطأ 9 (تقرير ثلاثة عشر): PurchaseEdit عبر الاستعادة لفاتورة حقيقية بفرق معقول (-3) لسه يُقبل عادي");
+
+// الخطأ 10 (جزء Purchase): فاتورة مشتريات بكمية سالبة عبر الاستعادة تُرفض؛ بكمية موجبة تُقبل
+const thirteenthRestorePurchaseNegativeRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-PURCHASE-NEG-1", "BR-THIRTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "THIRTEENTH-NEG-PURCHASE-INV-1" }, WarehouseName: "MAIN",
+    Items: [{ Barcode: "THIRTEENTH-RESTORE-PURCHASE-NEG-SKU-1", Quantity: -5, UnitPrice: 10, Total: -50 }]
+  })
+]);
+ok((thirteenthRestorePurchaseNegativeRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-PURCHASE-NEG-1"), "الخطأ 10 (تقرير ثلاثة عشر): فاتورة مشتريات بكمية سالبة (-5) عبر الاستعادة تُرفض دلوقتي");
+const thirteenthRestorePurchasePositiveRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-PURCHASE-POS-1", "BR-THIRTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "THIRTEENTH-POS-PURCHASE-INV-1" }, WarehouseName: "MAIN",
+    Items: [{ Barcode: "THIRTEENTH-RESTORE-PURCHASE-POS-SKU-1", Quantity: 5, UnitPrice: 10, Total: 50 }]
+  })
+]);
+ok((thirteenthRestorePurchasePositiveRes.j.acceptedEventIds || []).includes("THIRTEENTH-RESTORE-PURCHASE-POS-1"), "الخطأ 10 (تقرير ثلاثة عشر): فاتورة مشتريات بكمية موجبة (5) عبر الاستعادة لسه تُقبل عادي");
+
+// ====== تقرير الفحص العميق (ثلاثة عشر) - ملاحظة 2: سعر مرجعي واحد للمرتجع بدل سعر كل سطر بيع ======
+// نفس الباركود اتباع بسعرين مختلفين في نفس الفاتورة (80 في سطر، 100 في سطر تاني لاحق). قبل
+// الإصلاح كان بيتسجّل سعر أول سطر بس (80) كمرجع، فمرتجع شرعي 100% بالسعر الحقيقي الأعلى (100)
+// كان يُرفض خطأ. دلوقتي بنحتفظ بأعلى سعر حقيقي شوفناه للباركود ده، فالمرتجع الشرعي بالسعر
+// الأعلى يُقبل، والمرتجع بسعر أعلى من أي سعر بيع حقيقي (مفبرك) لسه يُرفض.
+await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-RETURN-MULTIPRICE-SALE-1", "BR-THIRTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "THIRTEENTH-MULTIPRICE-INV-1", Total: 180, PaymentMethod: "Cash" },
+    Items: [
+      { Barcode: "THIRTEENTH-MULTIPRICE-SKU-1", Quantity: 1, UnitPrice: 80, Total: 80 },
+      { Barcode: "THIRTEENTH-MULTIPRICE-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }
+    ]
+  })
+]);
+const thirteenthReturnAtHigherRealPriceRes = await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-RETURN-MULTIPRICE-1", "BR-THIRTEENTH", "Return", "Create", {
+    OriginalInvoiceNo: "THIRTEENTH-MULTIPRICE-INV-1", Total: 100,
+    Items: [{ Barcode: "THIRTEENTH-MULTIPRICE-SKU-1", Quantity: 1, UnitPrice: 100, Total: 100 }]
+  })
+]);
+ok((thirteenthReturnAtHigherRealPriceRes.j.acceptedEventIds || []).includes("THIRTEENTH-RETURN-MULTIPRICE-1"), "ملاحظة 2 (تقرير ثلاثة عشر): مرتجع بالسعر الحقيقي الأعلى (100) لصنف اتباع بسعرين مختلفين في نفس الفاتورة يُقبل عادي دلوقتي (كان يُرفض خطأ قبل الإصلاح)");
+const thirteenthReturnAboveAllRealPricesRes = await call("POST", "/api/sync/push", bThirteenthKey, [
+  env2("THIRTEENTH-RETURN-MULTIPRICE-FRAUD-1", "BR-THIRTEENTH", "Return", "Create", {
+    OriginalInvoiceNo: "THIRTEENTH-MULTIPRICE-INV-1", Total: 150,
+    Items: [{ Barcode: "THIRTEENTH-MULTIPRICE-SKU-1", Quantity: 1, UnitPrice: 150, Total: 150 }]
+  })
+]);
+ok((thirteenthReturnAboveAllRealPricesRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RETURN-MULTIPRICE-FRAUD-1"), "ملاحظة 2 (تقرير ثلاثة عشر): مرتجع بسعر (150) أعلى من كل الأسعار الحقيقية للصنف (80 و100) لسه يُرفض");
