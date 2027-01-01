@@ -2730,10 +2730,17 @@ const thirteenthRestoreStockAdjZeroRes = await call("POST", "/api/sync/restore-r
   env2("THIRTEENTH-RESTORE-STOCKADJ-ZERO-1", "BR-THIRTEENTH", "StockAdjustment", "Create", { Barcode: "THIRTEENTH-RESTORE-STOCKADJ-SKU-1", delta: 0, reason: "جرد" })
 ]);
 ok((thirteenthRestoreStockAdjZeroRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-STOCKADJ-ZERO-1"), "الخطأ 7 (تقرير ثلاثة عشر): StockAdjustment عبر الاستعادة بفرق صفري يُرفض دلوقتي");
-const thirteenthRestoreStockAdjOkRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+// تقرير رابع عشر (بند 8): دلوقتي StockAdjustment عبر الاستعادة بمفتاح فرع عادي يُرفض تمامًا (بغض
+// النظر عن معقولية الفرق) لعدم وجود صلاحية مالك/مدير نظام يمكن إثباتها بمفتاح الفرع الخام وقت
+// الاستعادة - فرق معقول (5) بمفتاح فرع عادي يُرفض دلوقتي، وبصلاحية صاحب الشركة (owner-secret) لسه يُقبل.
+const thirteenthRestoreStockAdjReasonableBranchKeyRes = await call("POST", "/api/sync/restore-replay", bThirteenthKey, [
+  env2("THIRTEENTH-RESTORE-STOCKADJ-BRANCHKEY-1", "BR-THIRTEENTH", "StockAdjustment", "Create", { Barcode: "THIRTEENTH-RESTORE-STOCKADJ-SKU-1", delta: 5, reason: "جرد" })
+]);
+ok((thirteenthRestoreStockAdjReasonableBranchKeyRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RESTORE-STOCKADJ-BRANCHKEY-1"), "الخطأ 8 (تقرير رابع عشر): StockAdjustment عبر الاستعادة بمفتاح فرع عادي (حتى بفرق معقول) يُرفض دلوقتي - يتطلب صلاحية مالك/مدير نظام");
+const thirteenthRestoreStockAdjOkRes = await call("POST", "/api/sync/restore-replay", "owner-secret", [
   env2("THIRTEENTH-RESTORE-STOCKADJ-OK-1", "BR-THIRTEENTH", "StockAdjustment", "Create", { Barcode: "THIRTEENTH-RESTORE-STOCKADJ-SKU-1", delta: 5, reason: "جرد" })
 ]);
-ok((thirteenthRestoreStockAdjOkRes.j.acceptedEventIds || []).includes("THIRTEENTH-RESTORE-STOCKADJ-OK-1"), "الخطأ 7 (تقرير ثلاثة عشر): StockAdjustment عبر الاستعادة بفرق معقول (5) لسه يُقبل عادي");
+ok((thirteenthRestoreStockAdjOkRes.j.acceptedEventIds || []).includes("THIRTEENTH-RESTORE-STOCKADJ-OK-1"), "الخطأ 7 (تقرير ثلاثة عشر): StockAdjustment عبر الاستعادة بفرق معقول (5) وصلاحية صاحب الشركة لسه يُقبل عادي");
 
 // الخطأ 9: PurchaseEdit عبر الاستعادة لفاتورة غير موجودة يُرفض؛ ولفاتورة حقيقية بفرق فلكي يُرفض؛
 // ولفاتورة حقيقية بفرق معقول يُقبل
@@ -2806,3 +2813,139 @@ const thirteenthReturnAboveAllRealPricesRes = await call("POST", "/api/sync/push
   })
 ]);
 ok((thirteenthReturnAboveAllRealPricesRes.j.rejected || []).some(r => r.eventId === "THIRTEENTH-RETURN-MULTIPRICE-FRAUD-1"), "ملاحظة 2 (تقرير ثلاثة عشر): مرتجع بسعر (150) أعلى من كل الأسعار الحقيقية للصنف (80 و100) لسه يُرفض");
+
+// ====== تقرير الأخطاء الكلية (رابع عشر) - الجذر الموحّد: توكن كاشير/مدير بيتعامل كمالك عبر
+// /api/sync/push لأن authenticate() بيرجّع role:"owner" لأي توكن صالح. الإصلاح: أي توكن كاشير/مدير
+// (isBranchBoundStaff) بيوصل لمسار /api/sync/push **من برّه مباشرة** بيُرفض تمامًا - مفيش عميل
+// شرعي بيستخدم المسار ده بتوكن أصلًا (الموبايل بيستخدم /api/mobile/operations، والويندوز بيبعت
+// مفتاح الفرع الخام بس). هنا بنثبت إن كل هجمات التقرير نفسها (بتوكن كاشير/مدير حقيقي، من غير أي
+// مفتاح) بقت مرفوضة، وإن المسار الشرعي (الموبايل، واستدعاؤه الداخلي لـ handlePush) لسه شغال عادي.
+const bFourteenthKey = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR-FOURTEENTH", name: "فرع المراجعة الرابعة عشرة" })).j.key;
+ok((await call("POST", "/api/admin/users", "owner-secret", { username: "fourteenth-cashier", password: "Fourteenth-Pass-123!", role: "Cashier", branchCode: "BR-FOURTEENTH" })).s === 201, "تقرير رابع عشر: إنشاء كاشير معيّن لفرع BR-FOURTEENTH");
+ok((await call("POST", "/api/admin/users", "owner-secret", { username: "fourteenth-manager", password: "Fourteenth-Mgr-123!", role: "Manager", branchCode: "BR-FOURTEENTH" })).s === 201, "تقرير رابع عشر: إنشاء مدير معيّن لفرع BR-FOURTEENTH");
+const fourteenthCashierLogin = await call("POST", "/api/auth/login", "", { username: "fourteenth-cashier", password: "Fourteenth-Pass-123!" });
+const fourteenthManagerLogin = await call("POST", "/api/auth/login", "", { username: "fourteenth-manager", password: "Fourteenth-Mgr-123!" });
+ok(fourteenthCashierLogin.s === 200 && fourteenthManagerLogin.s === 200, "تقرير رابع عشر: دخول الكاشير والمدير المعيّنين لفرع BR-FOURTEENTH ينجح");
+const fourteenthCashierToken = fourteenthCashierLogin.j.accessToken, fourteenthManagerToken = fourteenthManagerLogin.j.accessToken;
+
+// شفت حقيقي (بمفتاح الفرع - زي جهاز ويندوز حقيقي) فيه بيع 300.
+await call("POST", "/api/sync/push", bFourteenthKey, [
+  env2("FOURTEENTH-SHIFT-OPEN-REAL-1", "BR-FOURTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-02-01T08:00:00.000Z" }, UserName: "fourteenth-cashier" })
+]);
+await call("POST", "/api/sync/push", bFourteenthKey, [
+  env2("FOURTEENTH-SALE-REAL-1", "BR-FOURTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "FOURTEENTH-SALE-INV-1", Total: 300, PaymentMethod: "Cash", CashierName: "fourteenth-cashier" },
+    Items: [{ Barcode: "FOURTEENTH-SKU-1", Quantity: 1, UnitPrice: 300, Total: 300 }]
+  })
+]);
+
+// الخطأ 1 (أخطر باب): نفس الكاشير (بتوكنه العادي، من غير أي مفتاح) يحاول يقفل شفته بأرقام مفبركة
+// (999,999 نقدية) مباشرة عبر /api/sync/push.
+const fourteenthFakeCloseRes = await (await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${fourteenthCashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("FOURTEENTH-SHIFT-FAKE-CLOSE-1", "BR-FOURTEENTH", "Shift", "Upsert", { Shift: { Status: "Closed", CashSales: 999999 }, UserName: "fourteenth-cashier" })])
+}), env)).json();
+ok((fourteenthFakeCloseRes.rejected || []).some(r => r.eventId === "FOURTEENTH-SHIFT-FAKE-CLOSE-1"), "الخطأ 1 (تقرير رابع عشر): إقفال شفت بأرقام مفبركة (999,999) بتوكن الكاشير مباشرة عبر /api/sync/push يُرفض تمامًا دلوقتي");
+const fourteenthShiftStillOpen = env.DB._db.prepare("SELECT payload FROM events WHERE company='MAIN' AND event_id='MAIN:FOURTEENTH-SHIFT-OPEN-REAL-1'").get();
+ok(!!fourteenthShiftStillOpen, "الخطأ 1 (تقرير رابع عشر): الشفت الحقيقي لم يتأثر بمحاولة الإقفال المزيّفة المرفوضة");
+
+// الخطأ 2: نفس الكاشير يحاول يفتح "مرساة" زائفة فوق شفته المفتوح أصلًا (عشان لما يتقفل بعدين يطلع
+// صفر بدل 300) - مباشرة بتوكنه.
+const fourteenthFakeAnchorRes = await (await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${fourteenthCashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("FOURTEENTH-SHIFT-FAKE-ANCHOR-1", "BR-FOURTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-02-01T09:00:00.000Z" }, UserName: "fourteenth-cashier" })])
+}), env)).json();
+ok((fourteenthFakeAnchorRes.rejected || []).some(r => r.eventId === "FOURTEENTH-SHIFT-FAKE-ANCHOR-1"), "الخطأ 2 (تقرير رابع عشر): فتح مرساة زائفة فوق شفت مفتوح بتوكن الكاشير مباشرة يُرفض تمامًا دلوقتي");
+
+// الخطأ 4: نفس الكاشير يلفّق "ShopPurchase" باسم زميل (مدير الفرع) مباشرة بتوكنه.
+const fourteenthFakeShopPurchaseRes = await (await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${fourteenthCashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("FOURTEENTH-FAKE-SHOPPURCHASE-1", "BR-FOURTEENTH", "ShopPurchase", "Create", { ProductName: "مستلزمات مفبركة", Total: 250, EmployeeName: "fourteenth-manager", CreatedAt: new Date().toISOString() })])
+}), env)).json();
+ok((fourteenthFakeShopPurchaseRes.rejected || []).some(r => r.eventId === "FOURTEENTH-FAKE-SHOPPURCHASE-1"), "الخطأ 4 (تقرير رابع عشر): مشتريات محل ملفّقة باسم الزميل (المدير) بتوكن الكاشير مباشرة تُرفض تمامًا دلوقتي");
+
+// الخطأ 5: نفس الكاشير يلفّق بيعًا منسوبًا للمدير (الضحية) مباشرة بتوكنه.
+const fourteenthFakeSaleOnVictimRes = await (await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${fourteenthCashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("FOURTEENTH-FAKE-SALE-VICTIM-1", "BR-FOURTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "FOURTEENTH-FAKE-SALE-VICTIM-INV-1", Total: 400, PaymentMethod: "Cash", CashierName: "fourteenth-manager" },
+    Items: [{ Barcode: "FOURTEENTH-SKU-1", Quantity: 1, UnitPrice: 400, Total: 400 }]
+  })])
+}), env)).json();
+ok((fourteenthFakeSaleOnVictimRes.rejected || []).some(r => r.eventId === "FOURTEENTH-FAKE-SALE-VICTIM-1"), "الخطأ 5 (تقرير رابع عشر): بيع ملفّق منسوب لزميل (المدير) بتوكن الكاشير مباشرة يُرفض تمامًا دلوقتي");
+
+// الخطأ 10: المدير يحاول يبعت TraderPayment بتاريخ قديم (أمس) مباشرة بتوكنه.
+const fourteenthBackdateRes = await (await worker.fetch(new Request("https://x/api/sync/push", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${fourteenthManagerToken}`, "content-type": "application/json" },
+  body: JSON.stringify([env2("FOURTEENTH-BACKDATE-TRADERPAY-1", "BR-FOURTEENTH", "TraderPayment", "Create", { TraderName: "مورد", Amount: 150, EmployeeName: "fourteenth-manager", CreatedAt: new Date(Date.now() - 86400000).toISOString() })])
+}), env)).json();
+ok((fourteenthBackdateRes.rejected || []).some(r => r.eventId === "FOURTEENTH-BACKDATE-TRADERPAY-1"), "الخطأ 10 (تقرير رابع عشر): تأريخ قديم متداخل (أمس) بتوكن المدير مباشرة عبر /api/sync/push يُرفض تمامًا دلوقتي");
+
+// سند تأكيد: نفس المسار المفروض (مفتاح الفرع، بلا توكن) لسه شغال عادي لعمليات مشروعة عادية.
+const fourteenthBranchKeyShiftRes = await call("POST", "/api/sync/push", bFourteenthKey, [
+  env2("FOURTEENTH-BRANCHKEY-SALE-1", "BR-FOURTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "FOURTEENTH-BRANCHKEY-INV-1", Total: 50, PaymentMethod: "Cash", CashierName: "fourteenth-cashier" },
+    Items: [{ Barcode: "FOURTEENTH-SKU-1", Quantity: 1, UnitPrice: 50, Total: 50 }]
+  })
+]);
+ok((fourteenthBranchKeyShiftRes.j.acceptedEventIds || []).includes("FOURTEENTH-BRANCHKEY-SALE-1"), "سند تأكيد (تقرير رابع عشر): مفتاح الفرع الخام لسه يُقبل عاديًا في /api/sync/push بعد الإصلاح");
+
+// سند تأكيد: المسار الشرعي للموبايل (اللي بينادي handlePush داخليًا بنفس توكن الكاشير) لسه شغال
+// عادي ولم يتأثر بمنع التوكنات المباشرة - منتج جديد (باركود غير موجود) عبر /api/mobile/operations.
+const fourteenthMobileProductRes = await worker.fetch(new Request("https://x/api/mobile/operations", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${fourteenthCashierToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId: "fourteenth-mobile-product-1", branchCode: "BR-FOURTEENTH", entityType: "Product", operation: "Upsert", payload: { Barcode: "FOURTEENTH-MOBILE-SKU-1", Name: "منتج موبايل رابع عشر", SalePrice: 75 } })
+}), env);
+ok(fourteenthMobileProductRes.status === 201, "سند تأكيد (تقرير رابع عشر): المسار الشرعي لمزامنة الموبايل (عبر توكن الكاشير، استدعاء داخلي لـ handlePush) لسه شغال عادي بعد منع التوكنات المباشرة لمسار push");
+
+// الخطأ 3 (تقرير رابع عشر): مسار push الحي كان بيفحص "الكمية أكبر من صفر" بس لفاتورة مشتريات -
+// بمفتاح الفرع (زي جهاز ويندوز حقيقي) قدرنا نمرر 2 مليار وحدة وتتقبل فورًا في نفس تجربة التقرير.
+const fourteenthHugePurchaseRes = await call("POST", "/api/sync/push", bFourteenthKey, [
+  env2("FOURTEENTH-HUGE-PURCHASE-1", "BR-FOURTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "FOURTEENTH-HUGE-PURCHASE-INV-1", Total: 1, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "FOURTEENTH-SKU-1", Quantity: 2000000000, UnitPrice: 0, Total: 0 }]
+  })
+]);
+ok((fourteenthHugePurchaseRes.j.rejected || []).some(r => r.eventId === "FOURTEENTH-HUGE-PURCHASE-1"), "الخطأ 3 (تقرير رابع عشر): فاتورة مشتريات بكمية فلكية (2 مليار) عبر مسار push الحي بمفتاح الفرع تُرفض تمامًا دلوقتي");
+const fourteenthHugePurchaseStockCheck = await env.DB.prepare("SELECT quantity FROM stock_ledger WHERE company_code=? AND barcode=?").bind("MAIN", "FOURTEENTH-SKU-1").first();
+ok(!fourteenthHugePurchaseStockCheck || Number(fourteenthHugePurchaseStockCheck.quantity) < 1000000, "الخطأ 3 (تقرير رابع عشر): محاولة حقن الكمية الفلكية المرفوضة لم تؤثر على رصيد المخزون");
+const fourteenthNormalPurchaseRes = await call("POST", "/api/sync/push", bFourteenthKey, [
+  env2("FOURTEENTH-NORMAL-PURCHASE-1", "BR-FOURTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "FOURTEENTH-NORMAL-PURCHASE-INV-1", Total: 50, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "FOURTEENTH-SKU-1", Quantity: 5, UnitPrice: 10, Total: 50 }]
+  })
+]);
+ok((fourteenthNormalPurchaseRes.j.acceptedEventIds || []).includes("FOURTEENTH-NORMAL-PURCHASE-1"), "الخطأ 3 (تقرير رابع عشر): فاتورة مشتريات بكمية معقولة (5) لسه تُقبل عادي بعد إضافة السقف");
+
+// الخطأ 7 (تقرير رابع عشر): مرساة "إعادة الإرسال" - فوق شفت fourteenth-cashier المفتوح فعلًا
+// (بدأ 2026-02-01T08:00:00Z، وفيه بالفعل مبيعات حقيقية بـ300 و50 = 350 إجمالاً)، نبعت حدث "فتح"
+// جديد بتاريخ بدء قريب (30 ثانية فرق - جوه تسامح الـ60 ثانية) لكن بـevent_id مختلف تمامًا، بمفتاح
+// الفرع (زي ما لو جهاز اتعطّل وأعاد الإرسال - أو زي ما التقرير جرّب، بتاريخ قريب عمدًا). الحدث ده
+// المفروض يتقبل (تسامح إعادة الإرسال شغال)، لكن المرساة الحقيقية المستخدمة وقت الإقفال المفروض
+// تفضل أقدم صف فتح (الأصلي)، مش الصف الجديد - فالإقفال يحسب الـ350 صح مش صفر.
+const fourteenthResendAnchorRes = await call("POST", "/api/sync/push", bFourteenthKey, [
+  env2("FOURTEENTH-RESEND-ANCHOR-1", "BR-FOURTEENTH", "Shift", "Upsert", { Shift: { Status: "Open", StartedAt: "2026-02-01T08:00:30.000Z" }, UserName: "fourteenth-cashier" })
+]);
+ok((fourteenthResendAnchorRes.j.acceptedEventIds || []).includes("FOURTEENTH-RESEND-ANCHOR-1"), "الخطأ 7 (تقرير رابع عشر): حدث فتح بتاريخ قريب (تسامح إعادة الإرسال) لسه يُقبل ولا يُرفض بالخطأ");
+const fourteenthCloseAfterResendRes = await call("POST", "/api/sync/push", bFourteenthKey, [
+  env2("FOURTEENTH-CLOSE-AFTER-RESEND-1", "BR-FOURTEENTH", "Shift", "Upsert", { Shift: { Status: "Closed", CashSales: 1 }, UserName: "fourteenth-cashier" })
+]);
+const fourteenthClosedRow = env.DB._db.prepare("SELECT payload FROM events WHERE company='MAIN' AND event_id='MAIN:FOURTEENTH-CLOSE-AFTER-RESEND-1'").get();
+const fourteenthClosedPayload = fourteenthClosedRow ? JSON.parse(fourteenthClosedRow.payload) : null;
+const fourteenthClosedCashSales = Number(fourteenthClosedPayload?.Shift?.CashSales ?? fourteenthClosedPayload?.shift?.CashSales ?? -1);
+ok((fourteenthCloseAfterResendRes.j.acceptedEventIds || []).includes("FOURTEENTH-CLOSE-AFTER-RESEND-1") && fourteenthClosedCashSales === 350, `الخطأ 7 (تقرير رابع عشر): إقفال الشفت بعد "مرساة إعادة إرسال" مُلفَّقة بتاريخ قريب لسه بيحسب 350 صح (الفعلي: ${fourteenthClosedCashSales}) مش صفر - المرساة الحقيقية (أقدم صف فتح) لم تتزحزح`);
+
+// الخطأ 8 (تقرير رابع عشر): جرد (StockAdjustment) +400 عبر الاستعادة بمفتاح فرع عادي (بدون أي
+// صلاحية مالك/مدير نظام) - زي ما جرّب التقرير حرفيًا - يُرفض تمامًا دلوقتي.
+const fourteenthRestoreStockAdjBranchKeyRes = await call("POST", "/api/sync/restore-replay", bFourteenthKey, [
+  env2("FOURTEENTH-RESTORE-STOCKADJ-INJECT-1", "BR-FOURTEENTH", "StockAdjustment", "Create", { Barcode: "FOURTEENTH-SKU-1", delta: 400, reason: "جرد" })
+]);
+ok((fourteenthRestoreStockAdjBranchKeyRes.j.rejected || []).some(r => r.eventId === "FOURTEENTH-RESTORE-STOCKADJ-INJECT-1"), "الخطأ 8 (تقرير رابع عشر): جرد +400 عبر الاستعادة بمفتاح فرع عادي يُرفض تمامًا دلوقتي (يتطلب صلاحية مالك/مدير نظام)");
+const fourteenthStockAfterRejectedAdj = await env.DB.prepare("SELECT quantity FROM stock_ledger WHERE company_code=? AND barcode=?").bind("MAIN", "FOURTEENTH-SKU-1").first();
+ok(!fourteenthStockAfterRejectedAdj || Number(fourteenthStockAfterRejectedAdj.quantity) < 400, "الخطأ 8 (تقرير رابع عشر): محاولة الجرد المرفوضة لم تؤثر على رصيد المخزون");

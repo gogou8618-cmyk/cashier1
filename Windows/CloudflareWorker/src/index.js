@@ -626,7 +626,7 @@ async function applyLedgerMovements(env, companyCode, movements) {
   return { ok: true };
 }
 
-async function handlePush(req, env, auth) {
+async function handlePush(req, env, auth, internalFromMobile = false) {
   let list;
   try { list = await req.json(); } catch { return { status: 400, body: { error: "JSON غير صالح" } }; }
   if (!Array.isArray(list)) return { status: 400, body: { error: "المتوقع قائمة أحداث" } };
@@ -645,16 +645,30 @@ async function handlePush(req, env, auth) {
     const storedEventId = rawEventId.toUpperCase().startsWith(companyPrefix.toUpperCase())
       ? companyPrefix + rawEventId.slice(companyPrefix.length)
       : companyPrefix + rawEventId;
-    if (auth.viaUserToken) {
-      const eventType = String(type).trim();
-      const eventOperation = String(op).trim();
-      if (!MOBILE_WRITE_TYPES.has(eventType) ||
-          (auth.userRole === "cashier" && !CASHIER_WRITE_TYPES.has(eventType)) ||
-          !isAllowedMobileWriteOperation(eventType, eventOperation)) {
-        rejected.push({ eventId, reason: "نوع العملية أو الصلاحية غير مسموح بها لهذا الحساب" });
-        await log(env, auth.assignedBranch || String(branch), "push", eventType, 1, "blocked", "رفض نوع عملية غير مسموح عبر مزامنة المستخدم", auth.companyCode);
-        continue;
-      }
+    // تقرير رابع عشر (الجذر الموحّد لمعظم الأبواب الحمراء): authenticate() بيرجع role:"owner" لأي
+    // توكن دخول (JWT) صالح - بغض النظر عن رتبة المستخدم الحقيقية (كاشير/مدير) - فكل فحوص التزييف
+    // المضافة طول المشروع (مرساة الشفت، رفض الإقفال بدون إعادة حساب، سقوف الفلوس والكميات، تاريخ
+    // فاتورة المشتريات الأصلية، التأريخ القديم، سعر المرتجع) كانت كلها مشروطة بـ auth.role==="branch"
+    // فقط - فكاشير أو مدير داخل بتوكنه العادي (من غير أي مفتاح) كان بيتخطاها كلها ويتعامل كمالك.
+    // ملحوظة مهمة: صاحب الشركة/مدير النظام اللي بيسجل دخول بتوكن (مش مفتاح خام) فعلاً مسار شرعي
+    // ومُختبَر (مثلاً ACME عبر acmeAccess) وموثوق بالفعل لأن isOwnerOrAdminActor بتفحص الرتبة
+    // الحقيقية (userRole) مش role المغلوط - فمالك/مدير نظام بتوكن لسه "owner" فعلي وملوش داعي
+    // لأي فحص إضافي هنا. المشكلة بالتحديد في الكاشير والمدير (isBranchBoundStaff) اللي بياخدوا
+    // role:"owner" رغم إنهم مش مالكين، وده اللي بيخليهم يتخطوا فحوص auth.role==="branch". اتأكدنا
+    // بالفحص إن مفيش أي عميل شرعي حي (لا الويندوز ولا الموبايل/الويب) بيبعت توكن كاشير/مدير مباشرة
+    // لمسار /api/sync/push من برّه: الموبايل دايمًا بيستخدم /api/mobile/operations و/api/mobile/return
+    // (اللي بيفرض الهوية من التوكن صح وعنده كل فحوص القيمة دي بالفعل) - حتى لو handleMobileOperations
+    // بتنادي handlePush داخليًا لإعادة استخدام منطق التخزين، فده استدعاء داخلي بعد ما الفحوص الحقيقية
+    // خلصت (internalFromMobile===true)، مش طلب HTTP خارجي جديد. والويندوز (AddHeaders في
+    // AuthAndSyncServices.cs) بيبعت X-CashierGold-Key بس، مفيش Authorization:Bearer خالص لمسار push.
+    // يبقى وصول توكن كاشير/مدير لمسار /api/sync/push **من برّه مباشرة** مش مسار استخدام حقيقي أبدًا -
+    // هو باب خلفي غير مقصود وغير محمي بنفس فحوص مسار الموبايل. بدل تكرار كل فحص قيمة موجود بالفرع
+    // ده كمان، أبسط وأضمن إصلاح (زي ما اقترح التقرير نفسه): توكنات الكاشير/المدير مايدخلوش push من
+    // برّه خالص.
+    if (auth.viaUserToken && isBranchBoundStaff(auth) && !internalFromMobile) {
+      rejected.push({ eventId, reason: "هذا المسار لا يقبل تسجيل دخول الكاشير/المدير مباشرة - استخدم مزامنة تطبيق الموبايل" });
+      await log(env, auth.assignedBranch || String(branch), "push", String(type).trim(), 1, "blocked", "رفض توكن كاشير/مدير مباشرة عبر /api/sync/push (مسار غير مخصص لأي عميل شرعي خارجي)", auth.companyCode);
+      continue;
     }
     const upperBranch = String(branch).trim().toUpperCase();
     if (auth.role === "branch" && auth.code.toUpperCase() !== upperBranch) {
@@ -1323,13 +1337,21 @@ async function handlePush(req, env, auth) {
           // مراجعة عاشرة (بند 4): كمية سالبة في صنف بفاتورة مشتريات (أو بيع/مرتجع) كانت بتتقبل من
           // غير أي تحقق، فتنعكس إشارة الحركة (مثلًا مشتريات بكمية سالبة = سحب من المخزون مجانًا
           // متنكّر في صورة استلام بضاعة عادي). أي صنف بكمية غير موجبة أو غير رقمية يرفض الحدث كله.
+          // تقرير رابع عشر (بند 3): نفس الفحص ما كانش فيه سقف أعلى (MAX_REASONABLE_QUANTITY) - مسار
+          // push الحي (هنا) كان الوحيد اللي بيسمح بكمية مهما كانت ضخمة (اتجرّب حيًا: 2,000,000,000
+          // وحدة اتقبلت فورًا بمفتاح الفرع)، رغم إن نفس السقف مطبَّق أصلًا على الموبايل والاستعادة.
+          // بنضيف نفس السقف هنا كمان عشان يتطابق المسار الثلاثة.
           const invalidQtyItem = items.find(it => {
             const q = Number(it.Quantity ?? it.quantity);
-            return !(it.Barcode ?? it.barcode) || !Number.isFinite(q) || q <= 0;
+            return !(it.Barcode ?? it.barcode) || !Number.isFinite(q) || q <= 0 || q > MAX_REASONABLE_QUANTITY;
           });
           if (items.length > 0 && invalidQtyItem) {
-            rejected.push({ eventId, reason: `كمية غير صالحة للصنف (${invalidQtyItem.Barcode ?? invalidQtyItem.barcode ?? "?"}) - يجب أن تكون الكمية أكبر من صفر` });
-            await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} لوجود كمية غير موجبة في أحد الأصناف`, auth.companyCode);
+            const qRaw = Number(invalidQtyItem.Quantity ?? invalidQtyItem.quantity);
+            const reason = Number.isFinite(qRaw) && qRaw > MAX_REASONABLE_QUANTITY
+              ? `كمية غير منطقية للصنف (${invalidQtyItem.Barcode ?? invalidQtyItem.barcode ?? "?"}) - تتجاوز الحد الأقصى المعقول (${MAX_REASONABLE_QUANTITY})`
+              : `كمية غير صالحة للصنف (${invalidQtyItem.Barcode ?? invalidQtyItem.barcode ?? "?"}) - يجب أن تكون الكمية أكبر من صفر`;
+            rejected.push({ eventId, reason });
+            await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} لوجود كمية غير موجبة أو فلكية في أحد الأصناف`, auth.companyCode);
             continue;
           }
           movements = items.map(it => ({
@@ -1595,6 +1617,12 @@ async function handleRestoreReplay(req, env, auth) {
           // مفتوح حقيقي له) وإلا الحدث يُرفض - وده بالظبط سيناريو التقرير (اسم مذكور، أرقام
           // مزيفة، مفيش شفت حقيقي يتحقق بيه الرقم). لو الاسم غايب تمامًا (بيانات قديمة الشكل)،
           // نسيب الحدث يتقبل زي ما هو من غير إعادة حساب - زي السلوك الأصلي قبل هذا الإصلاح.
+          // إعادة تأكيد (تقرير رابع عشر، بند 9): التقرير رفع نفس النقطة تاني (قفل بلا اسم عبر
+          // الاستعادة بيتخزن خام ويتوزّع) - التقرير نفسه صنّفها "أخف من الباقي" لأنها مش بتقفل
+          // شفت شخص معيّن بأرقام موجّهة ضده (زي باقي الأخطاء)، قصاها بتلوّث شاشات الشفتات بأرقام
+          // خام. القرار يتأكد زي ما هو: تضييقها (رفض كل إقفال بلا اسم) هيكسر استعادة نسخ احتياطية
+          // قديمة شرعية فعلًا موجودة في الاختبارات - فضّلنا الإبقاء على التوافق مع توثيق الفجوة
+          // بوضوح هنا بدل إخفائها.
           const shiftUserName = String(payload?.UserName ?? payload?.userName ?? shiftEntity?.UserName ?? shiftEntity?.userName ?? "").trim();
           if (shiftUserName) {
             const pseudoAuth = { companyCode: auth.companyCode, username: shiftUserName, displayName: shiftUserName };
@@ -1654,6 +1682,21 @@ async function handleRestoreReplay(req, env, auth) {
       // الخطأ 7: StockAdjustment (الجرد) عبر الاستعادة كان بلا أي سقف منطقي لحجم الفرق ولا تحقق من
       // وجود الباركود/الفرق فعليًا (نفس الفحص الموجود في handleMobileOperations لذات النوع) - جرد
       // بفرق +400 (أو أي رقم فلكي) كان يُقبل ويتخزن كامل، ويتطبق حرفيًا أول إعادة بناء للدفتر.
+      //
+      // تقرير رابع عشر (بند 8): الفحص فوق كان بيتأكد من شكل/حجم الفرق بس - مفيش فحص صلاحية خالص.
+      // جرد +400 بمفتاح فرع عادي (بدون أي هوية مستخدم) كان يُقبل طالما الشكل سليم. مسار push الحي
+      // (أعلى الملف، بند 6 تقرير ثلاثة عشر) أصلًا بيرفض StockAdjustment تمامًا لمفتاح الفرع الخام -
+      // المصدر الشرعي الوحيد له هو توكن موبايل/ويب لمدير أو مالك (StockAdjustment مش ضمن
+      // CASHIER_WRITE_TYPES، فالكاشير ممنوع منه أصلًا حتى في الموبايل). مسار الاستعادة هنا ما بيقبلش
+      // توكنات مستخدم إطلاقًا (فقط مفتاح الفرع الخام أو مفتاح gold الرئيسي - راجع أعلى الدالة)، يعني
+      // مفيش طريقة لإثبات "أنا مدير" وقت الاستعادة بمفتاح فرع عادي. فبنطبّق هنا نفس القيد المطبَّق
+      // فعلًا على StockAdjustment (isOwnerOrAdminActor) - يعني فقط مفتاح gold (صاحب الشركة/مدير
+      // النظام الموثوق) يقدر يعيد تشغيل حدث جرد، ومفتاح الفرع الخام العادي يُرفض بالكامل لهذا النوع.
+      if (type === "StockAdjustment" && op === "Create" && !isOwnerOrAdminActor(auth)) {
+        rejected.push({ eventId: rawId, reason: "الجرد (تسوية المخزون) غير متاح عبر استعادة مفتاح الفرع المباشر - يتطلب صلاحية صاحب الشركة أو مدير النظام" });
+        await log(env, branch, "restore-replay", type, 1, "blocked", "رفض استعادة StockAdjustment بدون صلاحية المالك/المدير", auth.companyCode);
+        continue;
+      }
       if (type === "StockAdjustment" && op === "Create") {
         const adjBarcode = String(payload.Barcode ?? payload.barcode ?? "").trim();
         const adjDeltaRaw = payload.delta ?? payload.Delta;
@@ -2543,6 +2586,19 @@ async function getOpenShiftForUser(env, auth, branch) {
   const PAGE_SIZE = SHIFT_SCAN_LIMIT;
   const MAX_PAGES = 200; // حد وقائي مطلق: حتى 600,000 حدث Shift لفرع واحد قبل التوقف مع تسجيل واضح
   let cursorId = null;
+  // تقرير رابع عشر (بند 7 - مرساة "إعادة الإرسال"): الكود القديم كان بيرجع عند أول صف "فتح" يلاقيه
+  // (الأحدث id بترتيب DESC) فورًا - يعني لو فيه أكتر من صف "فتح" متتابع لنفس المستخدم بلا إقفال
+  // بينهم (فتح حقيقي، ثم فتح تاني - سواء إعادة إرسال شرعية بعد تعطّل الجهاز، أو حدث مُلفَّق بتاريخ
+  // بدء قريب من الحقيقي عمدًا عشان يمر من فحص التسامح الزمني في handlePush)، الدالة كانت بترجع
+  // الصف الأحدث (الأعلى id) كـ"المرساة". المرساة دي بعدين بتُستخدم كحد فاصل (id>startRowId) في
+  // calculateShiftTotalsForUser - فأي بيع حقيقي حصل *قبل* هذا الصف المُلفَّق (لكن بعد بداية الشفت
+  // الحقيقية) بيتقصّى من الإجمالي بالكامل، حتى لو تاريخ بدء الصف المُلفَّق قريب (فرق أقل من 60 ثانية)
+  // من تاريخ بدء الشفت الحقيقي. الإصلاح: بدل الاعتماد على تاريخ بدء الشفت (حقل نصي يقدر أي حد يملي
+  // فيه أي قيمة)، المرساة الحقيقية دلوقتي هي أقدم صف "فتح" متتابع (أصغر id) في نفس السلسلة المفتوحة
+  // الحالية لهذا المستخدم - أي صف "فتح" لاحق (أعلى id) بنفس السلسلة (بغض النظر عن قرب تاريخه) محتفَظ
+  // بيه كحدث مسجَّل في السجل، لكنه مايعدّلش المرساة المُستخدمة فعليًا لأي حساب أو فحص. السلسلة
+  // بتتوقف فقط عند أول صف "مُقفل" حقيقي لنفس المستخدم (أو نهاية الجدول).
+  let earliestOpen = null;
   for (let page = 0; page < MAX_PAGES; page++) {
     const rs = cursorId == null
       ? await env.DB.prepare(
@@ -2552,7 +2608,7 @@ async function getOpenShiftForUser(env, auth, branch) {
           "SELECT id,operation,device_id,payload,created_at FROM events WHERE company=? AND UPPER(branch_code)=UPPER(?) AND entity_type='Shift' AND held=0 AND id<? ORDER BY id DESC LIMIT ?"
         ).bind(auth.companyCode, branch, cursorId, PAGE_SIZE).all();
     const rows = rs.results || [];
-    if (rows.length === 0) return null; // وصلنا لآخر الجدول فعليًا؛ لا يوجد شفت لهذا المستخدم خالص
+    if (rows.length === 0) return earliestOpen; // وصلنا لآخر الجدول فعليًا
     for (const row of rows) {
       const p = eventPayload(row.payload);
       const shift = p?.Shift || p?.shift || {};
@@ -2573,16 +2629,18 @@ async function getOpenShiftForUser(env, auth, branch) {
       if (isOpenRow) {
         const startedAtRaw = String(shift.StartedAt || shift.startedAt || row.created_at || "");
         // id الصف نفسه (ترقيم events التلقائي أحادي الاتجاه وبلا تعادل) بيتبعت مع النتيجة - بند 6،
-        // مراجعة تاسعة، تفاصيل الاستخدام في calculateShiftTotalsForUser تحت.
-        return { id: row.id, startedAt: normalizeIsoComparable(startedAtRaw), startedAtRaw };
+        // مراجعة تاسعة، تفاصيل الاستخدام في calculateShiftTotalsForUser تحت. بنكمّل المسح للخلف
+        // (مش بنرجع فورًا) عشان نلاقي أقدم صف فتح متتابع في نفس السلسلة (بند 7 أعلاه).
+        earliestOpen = { id: row.id, startedAt: normalizeIsoComparable(startedAtRaw), startedAtRaw };
+        continue;
       }
-      return null;
+      return earliestOpen; // أول صف "مُقفل" حقيقي لنفس المستخدم = نهاية السلسلة المفتوحة الحالية
     }
-    if (rows.length < PAGE_SIZE) return null; // آخر صفحة فعليًا (أقل من حجم صفحة كامل)
+    if (rows.length < PAGE_SIZE) return earliestOpen; // آخر صفحة فعليًا (أقل من حجم صفحة كامل)
     cursorId = rows[rows.length - 1].id;
   }
-  await log(env, branch, "pull", "Shift", MAX_PAGES * PAGE_SIZE, "partial", `getOpenShiftForUser لم يعثر على شفت لـ ${auth.username} بعد فحص ${MAX_PAGES * PAGE_SIZE} حدث Shift (حد وقائي مطلق) - حجم بيانات غير معتاد لهذا الفرع، راجع الأمر يدويًا.`, auth.companyCode);
-  return null;
+  await log(env, branch, "pull", "Shift", MAX_PAGES * PAGE_SIZE, "partial", `getOpenShiftForUser لم يعثر على نهاية السلسلة المفتوحة لـ ${auth.username} بعد فحص ${MAX_PAGES * PAGE_SIZE} حدث Shift (حد وقائي مطلق) - حجم بيانات غير معتاد لهذا الفرع، راجع الأمر يدويًا.`, auth.companyCode);
+  return earliestOpen;
 }
 
 // مراجعة خارجية تاسعة (تجربة حية، بند 5): فحص التاريخ القديم للويندوز (أسفل، في handlePush) كان
@@ -3191,7 +3249,7 @@ async function handleMobileOperations(req, url, env, auth) {
   if (await env.DB.prepare("SELECT 1 x FROM events WHERE event_id=?").bind(eventId).first()) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
   const targetPushBranch = type === "Product" && isOwnerOrAdminActor(auth) ? "CENTRAL" : branch;
   const envelope = { eventId, companyCode: auth.companyCode, deviceId: "android:" + auth.username, branchCode: targetPushBranch, entityType: type, operation, payload: JSON.stringify(b.payload), createdAt: now() };
-  const result = await handlePush(new Request("https://worker.local/api/sync/push", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([envelope]) }), env, auth);
+  const result = await handlePush(new Request("https://worker.local/api/sync/push", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([envelope]) }), env, auth, true);
   if (!result.body?.acceptedEventIds?.includes(eventId)) return { status: 409, body: { error: "تعذر حفظ العملية", rejected: result.body?.rejected || [] } };
   return { status: 201, body: { accepted: true, eventId, entityType: type, branchCode: branch } };
 }
