@@ -1451,68 +1451,98 @@ async function handlePush(req, env, auth, internalFromMobile = false) {
       }
     }
 
-    let held = 0, note = null;
-    if (!ownerOrAdmin && OWNER_ONLY.has(type)) { held = 2; note = "للمالك فقط"; }
-    let payloadToStore = shiftTotalsOverridePayload ?? payload, priceChange = null;
-    if (type === "Product" && held === 0) {
-      let p = null; try { p = JSON.parse(payload); } catch { }
-      if (p && (p.Barcode ?? p.barcode)) {
-        const barcode = String(p.Barcode ?? p.barcode), rawPriceInput = p.SalePrice ?? p.salePrice;
-        const newPrice = Number(rawPriceInput ?? 0);
-        // تقرير عاشر (ملاحظة صغيرة 4): سعر سالب أو فلكي (99 مليار) كان يُقبل عند تعريف المنتج -
-        // فحوص البيع نفسها بتحمي من ضرر مادي مباشر، لكن كتالوج فيه تعريفات منتجات سخيفة (سعر
-        // سالب أو فلكي) بيبوّظ أي تقرير/شاشة بتعرض السعر المعتمد من الكتالوج مباشرة. سعر غير
-        // منطقي = رفض الحدث كله (صفر أو قيمة غير موجودة مسموح - منتج بدون سعر معتمد بعد).
-        if (rawPriceInput !== undefined && rawPriceInput !== null && rawPriceInput !== "") {
-          if (typeof rawPriceInput !== "number" && typeof rawPriceInput !== "string") {
-            rejected.push({ eventId, reason: "سعر المنتج غير صالح" });
-            await log(env, upperBranch, "push", type, 1, "blocked", `رفض تعريف منتج بسعر غير صالح (${barcode})`, auth.companyCode);
-            continue;
+    // تقرير خامس عشر (بند 3): لو حصل خطأ غير متوقَّع (انقطاع مؤقت في D1، تايم أوت، استثناء غير
+    // متوقَّع) في أي خطوة من هنا لحد الإدراج النهائي للحدث - يعني بعد ما حركة المخزون فوق (لو
+    // وُجدت) اتطبّقت وانحفظت فعليًا كمعاملة مستقلة (كل await هنا ده commit منفصل في D1، مش جزء من
+    // معاملة واحدة بتلف كل الكتلة) - كانت النتيجة: حركة المخزون اتسجّلت بدل دائم في stock_ledger
+    // لكن الحدث نفسه ضاع بالكامل (الاستثناء بيوصل لـcatch العام في fetch() تحت ويرجّع 500 للعميل
+    // من غير ما يدخل accepted ولا rejected). العميل (بتصميمه الصحيح للمرونة) هيعيد إرسال نفس
+    // event_id تلقائيًا، فتتطبّق حركة المخزون مرة تانية لمعاملة حقيقية واحدة بس - ازدواج مخزون
+    // صامت. تم إثبات هذا فعليًا بحقن استثناء مُتحكَّم فيه في الإدراج النهائي أثناء هذا الإصلاح.
+    // الحل: تغليف كل الخطوات من هنا لحد الإدراج (وتفريغاته) في try/catch واحد - لو حصل أي
+    // استثناء، نرجّع (compensate) أي حركة مخزون أو حجز مرتجع كان اتطبّق بالفعل لهذا الحدث بالذات،
+    // ونرفض الحدث برسالة واضحة بدل ما نسيب الاستثناء يوصل للـcatch العام (اللي كان بيقتل الـresponse
+    // كله ويُسقط حتى الأحداث التانية المقبولة فعلًا في نفس الدفعة من تقرير acceptedEventIds).
+    let held = 0, note = null, payloadToStore = shiftTotalsOverridePayload ?? payload, priceChange = null, fresh = false;
+    try {
+      if (!ownerOrAdmin && OWNER_ONLY.has(type)) { held = 2; note = "للمالك فقط"; }
+      if (type === "Product" && held === 0) {
+        let p = null; try { p = JSON.parse(payload); } catch { }
+        if (p && (p.Barcode ?? p.barcode)) {
+          const barcode = String(p.Barcode ?? p.barcode), rawPriceInput = p.SalePrice ?? p.salePrice;
+          const newPrice = Number(rawPriceInput ?? 0);
+          // تقرير عاشر (ملاحظة صغيرة 4): سعر سالب أو فلكي (99 مليار) كان يُقبل عند تعريف المنتج -
+          // فحوص البيع نفسها بتحمي من ضرر مادي مباشر، لكن كتالوج فيه تعريفات منتجات سخيفة (سعر
+          // سالب أو فلكي) بيبوّظ أي تقرير/شاشة بتعرض السعر المعتمد من الكتالوج مباشرة. سعر غير
+          // منطقي = رفض الحدث كله (صفر أو قيمة غير موجودة مسموح - منتج بدون سعر معتمد بعد).
+          if (rawPriceInput !== undefined && rawPriceInput !== null && rawPriceInput !== "") {
+            if (typeof rawPriceInput !== "number" && typeof rawPriceInput !== "string") {
+              rejected.push({ eventId, reason: "سعر المنتج غير صالح" });
+              await log(env, upperBranch, "push", type, 1, "blocked", `رفض تعريف منتج بسعر غير صالح (${barcode})`, auth.companyCode);
+              continue;
+            }
+            if (!Number.isFinite(newPrice) || newPrice < 0 || newPrice > MAX_REASONABLE_MONEY_AMOUNT) {
+              rejected.push({ eventId, reason: `سعر المنتج (${rawPriceInput}) غير منطقي - يجب أن يكون بين 0 و${MAX_REASONABLE_MONEY_AMOUNT}` });
+              await log(env, upperBranch, "push", type, 1, "blocked", `رفض تعريف منتج بسعر غير منطقي (${barcode}: ${rawPriceInput})`, auth.companyCode);
+              continue;
+            }
           }
-          if (!Number.isFinite(newPrice) || newPrice < 0 || newPrice > MAX_REASONABLE_MONEY_AMOUNT) {
-            rejected.push({ eventId, reason: `سعر المنتج (${rawPriceInput}) غير منطقي - يجب أن يكون بين 0 و${MAX_REASONABLE_MONEY_AMOUNT}` });
-            await log(env, upperBranch, "push", type, 1, "blocked", `رفض تعريف منتج بسعر غير منطقي (${barcode}: ${rawPriceInput})`, auth.companyCode);
-            continue;
+          const cur = await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code=? AND barcode=?").bind(auth.companyCode, barcode).first();
+          // Only genuine Owner/Admin or MasterKey can publish approved central prices; Manager/Cashier/Branch go through approval queue.
+          if (ownerOrAdmin) {
+            const decidedBy = auth.username || "owner";
+            await env.DB.prepare("INSERT INTO product_prices_by_company(company_code,barcode,price,updated_at,decided_by) VALUES(?,?,?,?,?) ON CONFLICT(company_code,barcode) DO UPDATE SET price=?,updated_at=?,decided_by=?").bind(auth.companyCode, barcode, newPrice, now(), decidedBy, newPrice, now(), decidedBy).run();
+            if (!cur || cur.price !== newPrice) {
+              await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?, 'approved',?,?,?)").bind(auth.companyCode, barcode, p.Name ?? p.name ?? null, cur ? cur.price : null, newPrice, upperBranch, now(), now(), decidedBy).run();
+              await env.DB.prepare("UPDATE price_changes SET status='approved',decided_at=?,decided_by=? WHERE company_code=? AND barcode=? AND status='pending'").bind(now(), decidedBy, auth.companyCode, barcode).run();
+            }
+          } else if (!cur) {
+            held = 1; note = "منتج جديد بانتظار اعتماد السعر"; priceChange = { barcode, name: p.Name ?? p.name, old: null, nu: newPrice };
+          } else if (cur.price !== newPrice) {
+            if (p.SalePrice !== undefined) p.SalePrice = cur.price; else p.salePrice = cur.price;
+            payloadToStore = JSON.stringify(p); note = "السعر المعتمد بقي كما هو";
+            priceChange = { barcode, name: p.Name ?? p.name, old: cur.price, nu: newPrice };
           }
         }
-        const cur = await env.DB.prepare("SELECT price FROM product_prices_by_company WHERE company_code=? AND barcode=?").bind(auth.companyCode, barcode).first();
-        // Only genuine Owner/Admin or MasterKey can publish approved central prices; Manager/Cashier/Branch go through approval queue.
-        if (ownerOrAdmin) {
-          const decidedBy = auth.username || "owner";
-          await env.DB.prepare("INSERT INTO product_prices_by_company(company_code,barcode,price,updated_at,decided_by) VALUES(?,?,?,?,?) ON CONFLICT(company_code,barcode) DO UPDATE SET price=?,updated_at=?,decided_by=?").bind(auth.companyCode, barcode, newPrice, now(), decidedBy, newPrice, now(), decidedBy).run();
-          if (!cur || cur.price !== newPrice) {
-            await env.DB.prepare("INSERT INTO price_changes(company_code,barcode,name,old_price,new_price,branch_code,status,created_at,decided_at,decided_by) VALUES(?,?,?,?,?,?, 'approved',?,?,?)").bind(auth.companyCode, barcode, p.Name ?? p.name ?? null, cur ? cur.price : null, newPrice, upperBranch, now(), now(), decidedBy).run();
-            await env.DB.prepare("UPDATE price_changes SET status='approved',decided_at=?,decided_by=? WHERE company_code=? AND barcode=? AND status='pending'").bind(now(), decidedBy, auth.companyCode, barcode).run();
-          }
-        } else if (!cur) {
-          held = 1; note = "منتج جديد بانتظار اعتماد السعر"; priceChange = { barcode, name: p.Name ?? p.name, old: null, nu: newPrice };
-        } else if (cur.price !== newPrice) {
-          if (p.SalePrice !== undefined) p.SalePrice = cur.price; else p.salePrice = cur.price;
-          payloadToStore = JSON.stringify(p); note = "السعر المعتمد بقي كما هو";
-          priceChange = { barcode, name: p.Name ?? p.name, old: cur.price, nu: newPrice };
+      }
+      const ins = await env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held,invoice_dedup_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(storedEventId, auth.companyCode, upperBranch, device ?? null, type, op, payloadToStore, created ?? null, now(), held, invoiceDedupKey).run();
+      fresh = (ins.meta?.changes ?? 0) > 0;
+      if (!fresh && returnReservation) {
+        // تقرير خامس عشر (بند 2): نفس منطق تراجع حركة المخزون جنبه - الحجز اتطبّق فعلًا، لكن الحدث
+        // خسر سباق الإدراج النهائي (مكرر حقيقي أو تعارض invoice_dedup_key) فمش هيتسجّل أصلًا - يبقى
+        // لازم نرجّع الحجز وإلا فضل مستهلك بلا أي حدث حقيقي يقابله.
+        await returnReservation.undo();
+      }
+      if (!fresh && appliedLedgerMovements) {
+        // الإدراج اتجاهل (OR IGNORE) - إما نفس event_id اتسجّل قبل كده (إعادة محاولة عادية) أو
+        // (الحالة اللي بنعالجها هنا تحديدًا) خسر سباقًا على فهرس invoice_dedup_key لصالح حدث آخر
+        // بـevent_id مختلف لنفس رقم الفاتورة وصل وسُجّل أولًا بين لحظة تطبيق حركات المخزون فوق
+        // ولحظة الإدراج هنا. في الحالتين الحدث ده "مش حقيقي" (مكرر)، فلازم نرجّع أثر حركات
+        // المخزون اللي كنا طبّقناها له بالخطأ قبل ما نعرف إنه خسر - وإلا كان هيتخصم/يتضاف مرتين.
+        const reverseMovements = appliedLedgerMovements.map(m => ({ ...m, delta: -m.delta }));
+        const reverseResult = await applyLedgerMovements(env, auth.companyCode, reverseMovements);
+        if (!reverseResult.ok) {
+          await log(env, upperBranch, "push", type, 1, "blocked", `تحذير: فشل تراجع تلقائي عن حركة مخزون لحدث خسر سباق فاتورة مكررة (${storedEventId}) - راجع stock_ledger يدويًا لصنف ${reverseResult.insufficientBarcode}`, auth.companyCode);
         }
       }
-    }
-    const ins = await env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held,invoice_dedup_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(storedEventId, auth.companyCode, upperBranch, device ?? null, type, op, payloadToStore, created ?? null, now(), held, invoiceDedupKey).run();
-    const fresh = (ins.meta?.changes ?? 0) > 0;
-    if (!fresh && returnReservation) {
-      // تقرير خامس عشر (بند 2): نفس منطق تراجع حركة المخزون جنبه - الحجز اتطبّق فعلًا، لكن الحدث
-      // خسر سباق الإدراج النهائي (مكرر حقيقي أو تعارض invoice_dedup_key) فمش هيتسجّل أصلًا - يبقى
-      // لازم نرجّع الحجز وإلا فضل مستهلك بلا أي حدث حقيقي يقابله.
-      await returnReservation.undo();
-    }
-    if (!fresh && appliedLedgerMovements) {
-      // الإدراج اتجاهل (OR IGNORE) - إما نفس event_id اتسجّل قبل كده (إعادة محاولة عادية) أو
-      // (الحالة اللي بنعالجها هنا تحديدًا) خسر سباقًا على فهرس invoice_dedup_key لصالح حدث آخر
-      // بـevent_id مختلف لنفس رقم الفاتورة وصل وسُجّل أولًا بين لحظة تطبيق حركات المخزون فوق
-      // ولحظة الإدراج هنا. في الحالتين الحدث ده "مش حقيقي" (مكرر)، فلازم نرجّع أثر حركات
-      // المخزون اللي كنا طبّقناها له بالخطأ قبل ما نعرف إنه خسر - وإلا كان هيتخصم/يتضاف مرتين.
-      const reverseMovements = appliedLedgerMovements.map(m => ({ ...m, delta: -m.delta }));
-      const reverseResult = await applyLedgerMovements(env, auth.companyCode, reverseMovements);
-      if (!reverseResult.ok) {
-        await log(env, upperBranch, "push", type, 1, "blocked", `تحذير: فشل تراجع تلقائي عن حركة مخزون لحدث خسر سباق فاتورة مكررة (${storedEventId}) - راجع stock_ledger يدويًا لصنف ${reverseResult.insufficientBarcode}`, auth.companyCode);
+    } catch (eventStorageErr) {
+      // استثناء غير متوقَّع في أي خطوة من الكتلة فوق - نعتبر هذا الحدث بالذات لم يُسجَّل أصلًا
+      // ونرجّع فورًا أي أثر جانبي كان اتطبّق له فعلًا (حجز مرتجع و/أو حركة مخزون)، بدل ما نسيبه
+      // يفضل orphan ويتسبب في ازدواج عند إعادة محاولة العميل بنفس event_id.
+      if (returnReservation) { try { await returnReservation.undo(); } catch { } }
+      if (appliedLedgerMovements) {
+        try {
+          const reverseMovements = appliedLedgerMovements.map(m => ({ ...m, delta: -m.delta }));
+          const reverseResult = await applyLedgerMovements(env, auth.companyCode, reverseMovements);
+          if (!reverseResult.ok) {
+            await log(env, upperBranch, "push", type, 1, "blocked", `تحذير: فشل التراجع التلقائي عن حركة مخزون بعد خطأ غير متوقَّع أثناء حفظ حدث (${storedEventId}) - راجع stock_ledger يدويًا`, auth.companyCode);
+          }
+        } catch { }
       }
+      rejected.push({ eventId, reason: "تعذر حفظ الحدث بسبب خطأ غير متوقَّع أثناء الحفظ - تم التراجع التلقائي عن أي أثر على المخزون، ويمكن إعادة المحاولة بأمان" });
+      await log(env, upperBranch, "push", type, 1, "error", `خطأ غير متوقَّع أثناء حفظ حدث (${storedEventId}) بعد تطبيق حركة المخزون/الحجز - تم التراجع التلقائي: ${eventStorageErr?.message || eventStorageErr}`, auth.companyCode);
+      continue;
     }
     if (fresh && priceChange) {
       const row = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(storedEventId, auth.companyCode).first();

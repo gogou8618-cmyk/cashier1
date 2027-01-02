@@ -3099,3 +3099,58 @@ const fifteenthXdevLedgerAfter = env.DB._db.prepare("SELECT quantity q FROM stoc
 ok(fifteenthXdevLedgerAfter === fifteenthXdevLedgerBefore + 4, `الخطأ 1/2 (تقرير خامس عشر، متعدد الأجهزة): الرصيد المركزي زاد بمقدار 4 بالظبط مش 8 عبر المسارين معًا (الفعلي: ${fifteenthXdevLedgerAfter - fifteenthXdevLedgerBefore})`);
 const fifteenthXdevBalance = env.DB._db.prepare("SELECT returned_quantity rq FROM mobile_return_balances WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND invoice_no='FIFTEENTH-RACE-XDEV-SALE-INV-1' AND barcode='FIFTEENTH-SKU-XDEV-1'").get("MAIN").rq;
 ok(Number(fifteenthXdevBalance) === 4, `الخطأ 1/2 (تقرير خامس عشر، متعدد الأجهزة): رصيد المرتجع المسجَّل = 4 بالظبط مش 8 (الفعلي: ${fifteenthXdevBalance})`);
+
+// ====== تقرير المراجعة العميقة (خامس عشر) - بند 3: ذرّية applyLedgerMovements/events تحت انقطاع
+// التنفيذ ======
+// كل await هنا (applyLedgerMovements، ثم لاحقًا الإدراج النهائي للحدث) commit منفصل ومستقل في D1 -
+// مش جزء من معاملة واحدة. لو حصل استثناء غير متوقَّع (انقطاع شبكة لحظي، تايم أوت، إلخ) بعد ما حركة
+// المخزون اتطبّقت لكن قبل ما الحدث يتسجّل، كانت حركة المخزون تفضل مُطبَّقة بدل دائم والحدث نفسه
+// يضيع بالكامل (استثناء بيوصل للـ catch العام في fetch() ويرجّع 500 بلا accepted ولا rejected) -
+// فإعادة محاولة العميل التلقائية (بنفس event_id، سلوك طبيعي ومتوقَّع للمزامنة) كانت هتطبّق نفس
+// حركة المخزون مرة تانية لمعاملة حقيقية واحدة بس. تم إثبات هذا فعليًا بحقن استثناء متحكَّم فيه في
+// الإدراج النهائي أثناء هذا الإصلاح (قبل الإصلاح: المخزون نزل مرتين فعليًا). الإصلاح: تغليف الخطوة
+// كلها (من بعد تطبيق حركة المخزون لحد الإدراج وتفريغاته) في try/catch واحد يرجّع (compensate) أي
+// حركة مخزون أو حجز مرتجع اتطبّق فعلًا لو حصل أي استثناء، ويرفض الحدث برسالة واضحة بدل ما يسيب
+// الاستثناء يوصل لأعلى.
+await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-CRASH-PURCHASE-1", "BR-FIFTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "FIFTEENTH-CRASH-PURCHASE-INV-1", Total: 100, PaymentMethod: "Cash" },
+    WarehouseName: "MAIN",
+    Items: [{ Barcode: "FIFTEENTH-SKU-CRASH-1", Quantity: 10, UnitPrice: 10, Total: 100 }]
+  })
+]);
+const fifteenthCrashLedgerBefore = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-CRASH-1'").get("MAIN").q;
+{
+  // نحاكي انقطاع/استثناء غير متوقَّع بالظبط في لحظة إدراج الحدث النهائي - بعد ما حركة المخزون
+  // (فوق) كانت اتطبّقت بالفعل كـcommit منفصل ومستقل.
+  const origPrepare = env.DB.prepare.bind(env.DB);
+  let armed = true;
+  env.DB.prepare = (sql) => {
+    const s = origPrepare(sql);
+    if (armed && sql.startsWith("INSERT OR IGNORE INTO events")) {
+      armed = false;
+      return { ...s, bind: (...bargs) => ({ ...s.bind(...bargs), run: async () => { throw new Error("محاكاة انقطاع/استثناء غير متوقَّع أثناء اختبار تقرير خامس عشر بند 3"); } }) };
+    }
+    return s;
+  };
+  await call("POST", "/api/sync/push", bFifteenthKey, [
+    env2("FIFTEENTH-CRASH-SALE-1", "BR-FIFTEENTH", "Sale", "Create", {
+      Sale: { InvoiceNo: "FIFTEENTH-CRASH-SALE-INV-1", Total: 50, PaymentMethod: "Cash" },
+      Items: [{ Barcode: "FIFTEENTH-SKU-CRASH-1", Quantity: 5, UnitPrice: 10, Total: 50 }]
+    })
+  ]);
+  env.DB.prepare = origPrepare;
+}
+const fifteenthCrashLedgerAfterCrash = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-CRASH-1'").get("MAIN").q;
+const fifteenthCrashEventRow = env.DB._db.prepare("SELECT id FROM events WHERE event_id='MAIN:FIFTEENTH-CRASH-SALE-1'").get();
+ok(fifteenthCrashLedgerAfterCrash === fifteenthCrashLedgerBefore, `بند 3 (تقرير خامس عشر): بعد استثناء غير متوقَّع أثناء الإدراج النهائي، الرصيد المركزي رجع لقيمته الأصلية (${fifteenthCrashLedgerBefore}) بدل ما يفضل مُطبَّقًا بلا حدث (الفعلي: ${fifteenthCrashLedgerAfterCrash})`);
+ok(!fifteenthCrashEventRow, "بند 3 (تقرير خامس عشر): لم يتسجَّل أي صف حدث للمحاولة اللي فشلت (مفيش حدث يتيم)");
+const fifteenthCrashRetryRes = await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-CRASH-SALE-1", "BR-FIFTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "FIFTEENTH-CRASH-SALE-INV-1", Total: 50, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "FIFTEENTH-SKU-CRASH-1", Quantity: 5, UnitPrice: 10, Total: 50 }]
+  })
+]);
+ok((fifteenthCrashRetryRes.j.acceptedEventIds || []).includes("FIFTEENTH-CRASH-SALE-1"), "بند 3 (تقرير خامس عشر): إعادة إرسال العميل لنفس event_id بعد الفشل تُقبل عادي وتتسجّل فعليًا هذه المرة");
+const fifteenthCrashLedgerAfterRetry = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-CRASH-1'").get("MAIN").q;
+ok(fifteenthCrashLedgerAfterRetry === fifteenthCrashLedgerBefore - 5, `بند 3 (تقرير خامس عشر): بعد إعادة المحاولة الناجحة، الرصيد نقص بمقدار 5 بالظبط (معاملة واحدة حقيقية) مش 10 (ازدواج) (الفعلي: ${fifteenthCrashLedgerBefore - fifteenthCrashLedgerAfterRetry})`);
