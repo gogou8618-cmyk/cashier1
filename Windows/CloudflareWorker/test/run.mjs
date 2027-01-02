@@ -2949,3 +2949,153 @@ const fourteenthRestoreStockAdjBranchKeyRes = await call("POST", "/api/sync/rest
 ok((fourteenthRestoreStockAdjBranchKeyRes.j.rejected || []).some(r => r.eventId === "FOURTEENTH-RESTORE-STOCKADJ-INJECT-1"), "الخطأ 8 (تقرير رابع عشر): جرد +400 عبر الاستعادة بمفتاح فرع عادي يُرفض تمامًا دلوقتي (يتطلب صلاحية مالك/مدير نظام)");
 const fourteenthStockAfterRejectedAdj = await env.DB.prepare("SELECT quantity FROM stock_ledger WHERE company_code=? AND barcode=?").bind("MAIN", "FOURTEENTH-SKU-1").first();
 ok(!fourteenthStockAfterRejectedAdj || Number(fourteenthStockAfterRejectedAdj.quantity) < 400, "الخطأ 8 (تقرير رابع عشر): محاولة الجرد المرفوضة لم تؤثر على رصيد المخزون");
+
+// ====== تقرير المراجعة العميقة (خامس عشر) - الخطأ الحرج رقم 1/2: سباق تزامن كمية المرتجع ======
+// الفحص القديم (قراءة "المتبقي" ثم قرار القبول) كان بيحصل قبل أي كتابة فعلية، فطلبين مرتجع
+// بـ eventId/requestId مختلفين لنفس الفاتورة والصنف يقدروا الاتنين يعدّوا نفس الفحص اعتمادًا على
+// نفس القيمة القديمة للمتبقي، ويتقبلوا الاتنين فعليًا (استرداد حقيقي + زيادة مخزون حقيقية) حتى لو
+// مجموع المرتجع تجاوز المباع الفعلي. الاختبارات دي بتطلق طلبات متزامنة فعليًا (Promise.all) بنفس
+// الفاتورة/الصنف وتتحقق إن إجمالي المرتجع المقبول ما يتجاوزش أبدًا الكمية المباعة، ومفيش استرداد
+// أو حركة مخزون مزدوجة.
+const bFifteenthKey = (await call("POST", "/api/admin/branches", "owner-secret", { code: "BR-FIFTEENTH", name: "فرع المراجعة الخامسة عشرة" })).j.key;
+const fifteenthOwnerLogin = await call("POST", "/api/auth/login", "", { username: "real-admin-account", password });
+const fifteenthOwnerToken = fifteenthOwnerLogin.j.accessToken;
+
+// --- اختبار 1: مسار الويندوز (handlePush) - طلبا مرتجع متزامنان (eventId مختلف) كل منهم بيطلب
+// الكمية الكاملة المباعة (4) لنفس الفاتورة/الصنف. المفروض واحد بس ينجح فعليًا، والتاني يُرفض بسبب
+// خسارة سباق الحجز الذرّي - مش الاتنين ينجحوا.
+await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-RACE-WIN-PURCHASE-1", "BR-FIFTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "FIFTEENTH-RACE-WIN-PURCHASE-INV-1", Total: 40, PaymentMethod: "Cash" },
+    WarehouseName: "MAIN",
+    Items: [{ Barcode: "FIFTEENTH-SKU-WIN-1", Quantity: 10, UnitPrice: 4, Total: 40 }]
+  })
+]);
+await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-RACE-WIN-SALE-1", "BR-FIFTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "FIFTEENTH-RACE-WIN-SALE-INV-1", Total: 40, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "FIFTEENTH-SKU-WIN-1", Quantity: 4, UnitPrice: 10, Total: 40 }]
+  })
+]);
+const fifteenthWinLedgerBefore = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-WIN-1'").get("MAIN").q;
+const [fifteenthWinRaceARes, fifteenthWinRaceBRes] = await Promise.all([
+  call("POST", "/api/sync/push", bFifteenthKey, [
+    env2("FIFTEENTH-RACE-WIN-RETURN-A-1", "BR-FIFTEENTH", "Return", "Create", {
+      Sale: { InvoiceNo: "FIFTEENTH-RACE-WIN-RETINV-A-1", Total: 40 }, OriginalInvoiceNo: "FIFTEENTH-RACE-WIN-SALE-INV-1",
+      Items: [{ Barcode: "FIFTEENTH-SKU-WIN-1", Quantity: 4, UnitPrice: 10, Total: 40 }]
+    })
+  ]),
+  call("POST", "/api/sync/push", bFifteenthKey, [
+    env2("FIFTEENTH-RACE-WIN-RETURN-B-1", "BR-FIFTEENTH", "Return", "Create", {
+      Sale: { InvoiceNo: "FIFTEENTH-RACE-WIN-RETINV-B-1", Total: 40 }, OriginalInvoiceNo: "FIFTEENTH-RACE-WIN-SALE-INV-1",
+      Items: [{ Barcode: "FIFTEENTH-SKU-WIN-1", Quantity: 4, UnitPrice: 10, Total: 40 }]
+    })
+  ])
+]);
+const fifteenthWinAccepted = [...(fifteenthWinRaceARes.j.acceptedEventIds || []), ...(fifteenthWinRaceBRes.j.acceptedEventIds || [])];
+const fifteenthWinRejected = [...(fifteenthWinRaceARes.j.rejected || []), ...(fifteenthWinRaceBRes.j.rejected || [])];
+ok(fifteenthWinAccepted.includes("FIFTEENTH-RACE-WIN-RETURN-A-1") !== fifteenthWinAccepted.includes("FIFTEENTH-RACE-WIN-RETURN-B-1"), "الخطأ 1/2 (تقرير خامس عشر، ويندوز): من طلبي مرتجع متزامنين بنفس الكمية الكاملة (4) لنفس الفاتورة، واحد بالظبط اتقبل والتاني اترفض (مش الاتنين)");
+ok(fifteenthWinRejected.length === 1, "الخطأ 1/2 (تقرير خامس عشر، ويندوز): طلب واحد بالظبط اترفض بسبب خسارة سباق الحجز الذرّي");
+const fifteenthWinLedgerAfter = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-WIN-1'").get("MAIN").q;
+ok(fifteenthWinLedgerAfter === fifteenthWinLedgerBefore + 4, `الخطأ 1/2 (تقرير خامس عشر، ويندوز): الرصيد المركزي زاد بمقدار 4 بالظبط (المرتجع المقبول الوحيد) مش 8 (الفعلي: ${fifteenthWinLedgerAfter - fifteenthWinLedgerBefore})`);
+const fifteenthWinBalance = env.DB._db.prepare("SELECT returned_quantity rq FROM mobile_return_balances WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND invoice_no='FIFTEENTH-RACE-WIN-SALE-INV-1' AND barcode='FIFTEENTH-SKU-WIN-1'").get("MAIN").rq;
+ok(Number(fifteenthWinBalance) === 4, `الخطأ 1/2 (تقرير خامس عشر، ويندوز): رصيد المرتجع المسجَّل (returned_quantity) = 4 بالظبط مش أكتر من المباع (الفعلي: ${fifteenthWinBalance})`);
+
+// --- اختبار 2: مسار الويندوز - 3 طلبات متزامنة، كل واحد بيطلب 2 من أصل مباع 3 فقط (المجموع
+// المطلوب = 6 أكتر من الضعف). المفروض مجموع المقبول فعليًا ما يتجاوزش 3 إطلاقًا.
+await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-RACE3-WIN-PURCHASE-1", "BR-FIFTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "FIFTEENTH-RACE3-WIN-PURCHASE-INV-1", Total: 30, PaymentMethod: "Cash" },
+    WarehouseName: "MAIN",
+    Items: [{ Barcode: "FIFTEENTH-SKU-WIN-3", Quantity: 10, UnitPrice: 3, Total: 30 }]
+  })
+]);
+await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-RACE3-WIN-SALE-1", "BR-FIFTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "FIFTEENTH-RACE3-WIN-SALE-INV-1", Total: 30, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "FIFTEENTH-SKU-WIN-3", Quantity: 3, UnitPrice: 10, Total: 30 }]
+  })
+]);
+const fifteenthRace3LedgerBefore = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-WIN-3'").get("MAIN").q;
+const fifteenthRace3Results = await Promise.all(["A", "B", "C"].map(tag => call("POST", "/api/sync/push", bFifteenthKey, [
+  env2(`FIFTEENTH-RACE3-WIN-RETURN-${tag}-1`, "BR-FIFTEENTH", "Return", "Create", {
+    Sale: { InvoiceNo: `FIFTEENTH-RACE3-WIN-RETINV-${tag}-1`, Total: 20 }, OriginalInvoiceNo: "FIFTEENTH-RACE3-WIN-SALE-INV-1",
+    Items: [{ Barcode: "FIFTEENTH-SKU-WIN-3", Quantity: 2, UnitPrice: 10, Total: 20 }]
+  })
+])));
+const fifteenthRace3Accepted = fifteenthRace3Results.flatMap(r => r.j.acceptedEventIds || []);
+ok(fifteenthRace3Accepted.length <= 1, `الخطأ 1/2 (تقرير خامس عشر، ويندوز، 3 متزامنة): طلب واحد بحد أقصى (كل واحد = 2) اتقبل فعليًا (الفعلي: ${fifteenthRace3Accepted.length}) - مش اتنين أو أكتر (كانوا هيتجاوزوا المباع=3)`);
+const fifteenthRace3LedgerAfter = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-WIN-3'").get("MAIN").q;
+ok(fifteenthRace3LedgerAfter - fifteenthRace3LedgerBefore <= 3, `الخطأ 1/2 (تقرير خامس عشر، ويندوز، 3 متزامنة): إجمالي الزيادة في الرصيد المركزي (${fifteenthRace3LedgerAfter - fifteenthRace3LedgerBefore}) لم يتجاوز الكمية المباعة فعليًا (3)`);
+const fifteenthRace3Balance = env.DB._db.prepare("SELECT returned_quantity rq FROM mobile_return_balances WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND invoice_no='FIFTEENTH-RACE3-WIN-SALE-INV-1' AND barcode='FIFTEENTH-SKU-WIN-3'").get("MAIN").rq;
+ok(Number(fifteenthRace3Balance) <= 3, `الخطأ 1/2 (تقرير خامس عشر، ويندوز، 3 متزامنة): رصيد المرتجع المسجَّل (${fifteenthRace3Balance}) لم يتجاوز المباع (3)`);
+
+// --- اختبار 3: مسار الموبايل (handleMobileReturn) - نفس اختبار الطلبين المتزامنين لكن عبر
+// /api/mobile/returns مباشرة (requestId مختلف لكل طلب)، للتأكد إن الإصلاح اتطبق هنا كمان.
+await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-RACE-MOB-PURCHASE-1", "BR-FIFTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "FIFTEENTH-RACE-MOB-PURCHASE-INV-1", Total: 40, PaymentMethod: "Cash" },
+    WarehouseName: "MAIN",
+    Items: [{ Barcode: "FIFTEENTH-SKU-MOB-1", Quantity: 10, UnitPrice: 4, Total: 40 }]
+  })
+]);
+await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-RACE-MOB-SALE-1", "BR-FIFTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "FIFTEENTH-RACE-MOB-SALE-INV-1", Total: 40, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "FIFTEENTH-SKU-MOB-1", Quantity: 4, UnitPrice: 10, Total: 40 }]
+  })
+]);
+const fifteenthMobLedgerBefore = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-MOB-1'").get("MAIN").q;
+const mobileReturnCall = (requestId) => worker.fetch(new Request("https://x/api/mobile/returns", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${fifteenthOwnerToken}`, "content-type": "application/json" },
+  body: JSON.stringify({ requestId, branchCode: "BR-FIFTEENTH", originalInvoiceNo: "FIFTEENTH-RACE-MOB-SALE-INV-1", items: [{ barcode: "FIFTEENTH-SKU-MOB-1", quantity: 4 }] })
+}), env);
+const [fifteenthMobRaceARes, fifteenthMobRaceBRes] = await Promise.all([
+  mobileReturnCall("fifteenth-mob-race-a-1"),
+  mobileReturnCall("fifteenth-mob-race-b-1")
+]);
+const fifteenthMobStatuses = [fifteenthMobRaceARes.status, fifteenthMobRaceBRes.status].sort();
+ok(fifteenthMobStatuses[0] === 201 && fifteenthMobStatuses[1] === 409, `الخطأ 1 (تقرير خامس عشر، موبايل): من طلبي مرتجع موبايل متزامنين بنفس الكمية الكاملة (4)، واحد بالظبط نجح (201) والتاني اترفض (409) (الفعلي: ${fifteenthMobStatuses.join(",")})`);
+const fifteenthMobLedgerAfter = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-MOB-1'").get("MAIN").q;
+ok(fifteenthMobLedgerAfter === fifteenthMobLedgerBefore + 4, `الخطأ 1 (تقرير خامس عشر، موبايل): الرصيد المركزي زاد بمقدار 4 بالظبط مش 8 (الفعلي: ${fifteenthMobLedgerAfter - fifteenthMobLedgerBefore})`);
+const fifteenthMobBalance = env.DB._db.prepare("SELECT returned_quantity rq FROM mobile_return_balances WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND invoice_no='FIFTEENTH-RACE-MOB-SALE-INV-1' AND barcode='FIFTEENTH-SKU-MOB-1'").get("MAIN").rq;
+ok(Number(fifteenthMobBalance) === 4, `الخطأ 1 (تقرير خامس عشر، موبايل): رصيد المرتجع المسجَّل = 4 بالظبط (الفعلي: ${fifteenthMobBalance})`);
+
+// --- اختبار 4: متعدد الأجهزة (Cross-device) - طلب مرتجع عبر مسار الويندوز (handlePush بمفتاح
+// الفرع) وطلب مرتجع عبر مسار الموبايل (handleMobileReturn) في نفس اللحظة لنفس الفاتورة/الصنف،
+// كل واحد بيطلب الكمية الكاملة المباعة (4). المفروض واحد بس ينجح عبر أي المسارين، مش الاتنين.
+await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-RACE-XDEV-PURCHASE-1", "BR-FIFTEENTH", "Purchase", "Create", {
+    Purchase: { InvoiceNo: "FIFTEENTH-RACE-XDEV-PURCHASE-INV-1", Total: 40, PaymentMethod: "Cash" },
+    WarehouseName: "MAIN",
+    Items: [{ Barcode: "FIFTEENTH-SKU-XDEV-1", Quantity: 10, UnitPrice: 4, Total: 40 }]
+  })
+]);
+await call("POST", "/api/sync/push", bFifteenthKey, [
+  env2("FIFTEENTH-RACE-XDEV-SALE-1", "BR-FIFTEENTH", "Sale", "Create", {
+    Sale: { InvoiceNo: "FIFTEENTH-RACE-XDEV-SALE-INV-1", Total: 40, PaymentMethod: "Cash" },
+    Items: [{ Barcode: "FIFTEENTH-SKU-XDEV-1", Quantity: 4, UnitPrice: 10, Total: 40 }]
+  })
+]);
+const fifteenthXdevLedgerBefore = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-XDEV-1'").get("MAIN").q;
+const [fifteenthXdevWinRes, fifteenthXdevMobRes] = await Promise.all([
+  call("POST", "/api/sync/push", bFifteenthKey, [
+    env2("FIFTEENTH-RACE-XDEV-RETURN-WIN-1", "BR-FIFTEENTH", "Return", "Create", {
+      Sale: { InvoiceNo: "FIFTEENTH-RACE-XDEV-RETINV-WIN-1", Total: 40 }, OriginalInvoiceNo: "FIFTEENTH-RACE-XDEV-SALE-INV-1",
+      Items: [{ Barcode: "FIFTEENTH-SKU-XDEV-1", Quantity: 4, UnitPrice: 10, Total: 40 }]
+    })
+  ]),
+  worker.fetch(new Request("https://x/api/mobile/returns", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${fifteenthOwnerToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ requestId: "fifteenth-xdev-mob-1", branchCode: "BR-FIFTEENTH", originalInvoiceNo: "FIFTEENTH-RACE-XDEV-SALE-INV-1", items: [{ barcode: "FIFTEENTH-SKU-XDEV-1", quantity: 4 }] })
+  }), env)
+]);
+const fifteenthXdevWinAccepted = (fifteenthXdevWinRes.j.acceptedEventIds || []).includes("FIFTEENTH-RACE-XDEV-RETURN-WIN-1");
+const fifteenthXdevMobAccepted = fifteenthXdevMobRes.status === 201;
+ok(fifteenthXdevWinAccepted !== fifteenthXdevMobAccepted, `الخطأ 1/2 (تقرير خامس عشر، متعدد الأجهزة): واحد بالظبط من مسار الويندوز ومسار الموبايل نجح، مش الاتنين معًا (ويندوز=${fifteenthXdevWinAccepted}, موبايل=${fifteenthXdevMobAccepted})`);
+const fifteenthXdevLedgerAfter = env.DB._db.prepare("SELECT quantity q FROM stock_ledger WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND warehouse_name='MAIN' AND barcode='FIFTEENTH-SKU-XDEV-1'").get("MAIN").q;
+ok(fifteenthXdevLedgerAfter === fifteenthXdevLedgerBefore + 4, `الخطأ 1/2 (تقرير خامس عشر، متعدد الأجهزة): الرصيد المركزي زاد بمقدار 4 بالظبط مش 8 عبر المسارين معًا (الفعلي: ${fifteenthXdevLedgerAfter - fifteenthXdevLedgerBefore})`);
+const fifteenthXdevBalance = env.DB._db.prepare("SELECT returned_quantity rq FROM mobile_return_balances WHERE company_code=? AND branch_code='BR-FIFTEENTH' AND invoice_no='FIFTEENTH-RACE-XDEV-SALE-INV-1' AND barcode='FIFTEENTH-SKU-XDEV-1'").get("MAIN").rq;
+ok(Number(fifteenthXdevBalance) === 4, `الخطأ 1/2 (تقرير خامس عشر، متعدد الأجهزة): رصيد المرتجع المسجَّل = 4 بالظبط مش 8 (الفعلي: ${fifteenthXdevBalance})`);

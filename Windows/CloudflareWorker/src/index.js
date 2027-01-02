@@ -577,6 +577,51 @@ async function resolveFallbackWarehouseName(env, companyCode, branchCode) {
   return best;
 }
 
+// تقرير خامس عشر (بندان 1 و2 - سباق تزامن المرتجعات): حجز كمية مرتجع لكل باركود عبر فاتورة واحدة
+// بشكل ذرّي حقيقي. المشكلة القديمة: الفحص ("هل المتبقي يكفي؟") كان بيقرأ mobile_return_balances
+// قبل أي تحديث، وبعدين التحديث النهائي كان إما غير مشروط خالص (handlePush، بنفس منطق MIN البسيط
+// اللي بيقصّ الرقم المخزَّن فقط) أو مشروط بتفاوت تقريب ضيق (handleMobileReturn) - في الحالتين
+// مفيش شرط حقيقي في جملة UPDATE نفسها يمنع تجاوز sold_quantity عند التنفيذ الفعلي. طلبان مختلفان
+// (requestId/eventId مختلف) بيقدروا يقروا نفس "المتبقي" قبل ما أي منهم يكتب، فيعدّوا الفحص
+// الاثنين، ويُقبل الحدثان بالكامل (بمبلغ استرداد وحركة مخزون لكل واحد) حتى لو إجمالي المطلوب
+// تعدّى المباع فعليًا. الإصلاح: تحديث واحد مشروط (atomic conditional UPDATE) بيتأكد وقت التنفيذ
+// الفعلي (مش من قراءة سابقة) إن الكمية الجديدة لسه جوه الحد - لو فشل (غيّره طلب متزامن آخر بينا
+// وبين لحظة التنفيذ)، بنرجّع (نعوّض) أي أسطر سابقة في نفس الطلب كانت نجحت، ونرجّع فشل بالكامل
+// عشان الطلب/الحدث يُرفض ككل بدل ما يتسجل بأرقام غير صحيحة. لازم يتنفّذ هذا الحجز *قبل* إدراج حدث
+// المرتجع نفسه في events (مش بعده)، عشان لو فشل الحجز يبقى الحدث مارفضش كمقبول أصلًا.
+async function reserveReturnQuantities(env, companyCode, branchForInsert, branchForMatch, invoiceNo, lines) {
+  const reserved = [];
+  for (const { barcode, qty, soldQty } of lines) {
+    if (!barcode || !Number.isFinite(qty) || qty <= 0) continue;
+    // يضمن وجود الصف بـsold_quantity محدَّث، من غير ما يلمس returned_quantity لو الصف موجود
+    // بالفعل (عشان ميمحيش تقدّم محاولات متزامنة سابقة ناجحة لنفس الفاتورة/الباركود).
+    await env.DB.prepare(
+      "INSERT INTO mobile_return_balances(company_code,branch_code,invoice_no,barcode,sold_quantity,returned_quantity) VALUES(?,?,?,?,?,0) " +
+      "ON CONFLICT(company_code,branch_code,invoice_no,barcode) DO UPDATE SET sold_quantity=excluded.sold_quantity"
+    ).bind(companyCode, branchForInsert, invoiceNo, barcode, soldQty || 0).run();
+    const upd = await env.DB.prepare(
+      "UPDATE mobile_return_balances SET returned_quantity=ROUND(returned_quantity+?,4) " +
+      "WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND UPPER(invoice_no)=UPPER(?) AND barcode=? AND ROUND(returned_quantity+?,4)<=sold_quantity+0.0005"
+    ).bind(qty, companyCode, branchForMatch, invoiceNo, barcode, qty).run();
+    if ((upd.meta?.changes ?? 0) === 0) {
+      for (const r of reserved.slice().reverse()) {
+        await env.DB.prepare(
+          "UPDATE mobile_return_balances SET returned_quantity=ROUND(MAX(0,returned_quantity-?),4) WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND UPPER(invoice_no)=UPPER(?) AND barcode=?"
+        ).bind(r.qty, companyCode, branchForMatch, invoiceNo, r.barcode).run();
+      }
+      return { ok: false, barcode };
+    }
+    reserved.push({ barcode, qty });
+  }
+  return { ok: true, undo: async () => {
+    for (const r of reserved.slice().reverse()) {
+      await env.DB.prepare(
+        "UPDATE mobile_return_balances SET returned_quantity=ROUND(MAX(0,returned_quantity-?),4) WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND UPPER(invoice_no)=UPPER(?) AND barcode=?"
+      ).bind(r.qty, companyCode, branchForMatch, invoiceNo, r.barcode).run();
+    }
+  } };
+}
+
 // يطبّق مجموعة حركات مخزون (بيع/مرتجع/مشتريات/تحويل) تخص حدثًا واحدًا على stock_ledger بشكل ذرّي.
 // كل حركة = {branchCode, warehouseName, barcode, delta} (دلتا سالبة = خصم، موجبة = إضافة).
 // بيرجع {ok:true} لو كل الحركات اتطبقت، أو {ok:false, insufficientBarcode} لو حركة خصم لقت رصيد
@@ -848,7 +893,11 @@ async function handlePush(req, env, auth, internalFromMobile = false) {
     // سابقًا" بالجمع بين أحداث Return سابقة وجدول mobile_return_balances سوا، عشان مساري الويندوز
     // والموبايل يتحاسبوا على نفس الأساس ومايفوتش حدّ التاني)، زائد فحص تطابق الإجمالي (نفس فحص
     // Sale فوق بالظبط لكن للمرتجع).
-    let returnBookkeeping = null;
+    // تقرير خامس عشر (بند 2): هولدر للحجز الذرّي (reserveReturnQuantities) - لو الحدث اتفحص صحيح
+    // وتحجز له الكمية بنجاح، لكن اترفض بعدين (تاريخ قديم، كمية خارجة عن المعقول، أو خسر سباق
+    // invoice_dedup_key/event_id عند الإدراج النهائي)، لازم نعوّض (نرجّع) الحجز في كل نقطة رفض
+    // ممكنة بعد نجاحه - وإلا فضل الحجز "مُطبَّق" لحدث اترفض فعليًا، فيمنع مرتجع حقيقي تاني بالخطأ.
+    let returnReservation = null;
     if (type === "Return" && op === "Create") {
       let returnCheckPayload = null;
       try { returnCheckPayload = JSON.parse(payload); } catch { returnCheckPayload = null; }
@@ -1029,7 +1078,19 @@ async function handlePush(req, env, auth, internalFromMobile = false) {
             continue;
           }
         }
-        returnBookkeeping = { invoiceNo: originalInvoiceNo, items: returnItems, sold };
+        // تقرير خامس عشر (بند 2 - سباق تزامن المرتجعات): الفحص فوق (returnRejectReason) بيقارن
+        // بقراءة سابقة لـmobile_return_balances - ممكن تبقى قديمة لو مرتجع تاني لنفس الفاتورة
+        // اتنفّذ بالتوازي. الحجز الذرّي هنا هو الضمان الحقيقي: بيتنفّذ *قبل* قبول الحدث، وبيتأكد
+        // وقت الكتابة الفعلية (مش من القراءة القديمة) إن الإجمالي لسه جوه حد المباع. لو فشل، الحدث
+        // يُرفض بالكامل (مش بس يتقصّ الرقم المخزَّن) - وده الفرق الجوهري عن السلوك القديم.
+        const requestedLines = Array.from(requestedByBarcode, ([barcode, qty]) => ({ barcode, qty, soldQty: sold.get(barcode) || 0 }));
+        const reservation = await reserveReturnQuantities(env, auth.companyCode, upperBranch, upperBranch, originalInvoiceNo, requestedLines);
+        if (!reservation.ok) {
+          rejected.push({ eventId, reason: `كمية المرتجع تجاوزت الكمية المتبقية فعليًا للصنف (${reservation.barcode}) - على الأرجح بسبب مرتجع متزامن آخر لنفس الفاتورة` });
+          await log(env, upperBranch, "push", type, 1, "blocked", `رفض مرتجع ويندوز للفاتورة ${originalInvoiceNo}: خسر سباق الحجز الذرّي على الصنف (${reservation.barcode})`, auth.companyCode);
+          continue;
+        }
+        returnReservation = reservation; // نجح الحجز - لازم يتعوَّض لو الحدث اترفض بعد كده لأي سبب تاني قبل الإدراج النهائي
       }
     }
 
@@ -1080,6 +1141,7 @@ async function handlePush(req, env, auth, internalFromMobile = false) {
               }
             }
             if (startedMs !== null && Number.isFinite(startedMs) && (startedMs - createdMs) > SHIFT_FUTURE_TOLERANCE_MS) {
+              if (returnReservation) await returnReservation.undo(); // تقرير خامس عشر (بند 2): الحدث اترفض بعد نجاح الحجز - لازم يتعوّض
               rejected.push({ eventId, reason: "لا يمكن تسجيل عملية بتاريخ سابق على بدء الشفت الحالي - تحقق من ساعة الجهاز وتوقيته" });
               await log(env, upperBranch, "push", type, 1, "blocked", `رفض ${type} بتاريخ سابق على بدء ${baselineKind} (${createdAtRaw} قبل ${startedAtRawForLog})`, auth.companyCode);
               continue;
@@ -1358,6 +1420,7 @@ async function handlePush(req, env, auth, internalFromMobile = false) {
             return !(it.Barcode ?? it.barcode) || !Number.isFinite(q) || q <= 0 || q > MAX_REASONABLE_QUANTITY;
           });
           if (items.length > 0 && invalidQtyItem) {
+            if (returnReservation) await returnReservation.undo(); // تقرير خامس عشر (بند 2): تعويض احتياطي - نادر الحدوث لمرتجع اجتاز فحص المتبقي بالفعل
             const qRaw = Number(invalidQtyItem.Quantity ?? invalidQtyItem.quantity);
             const reason = Number.isFinite(qRaw) && qRaw > MAX_REASONABLE_QUANTITY
               ? `كمية غير منطقية للصنف (${invalidQtyItem.Barcode ?? invalidQtyItem.barcode ?? "?"}) - تتجاوز الحد الأقصى المعقول (${MAX_REASONABLE_QUANTITY})`
@@ -1433,6 +1496,12 @@ async function handlePush(req, env, auth, internalFromMobile = false) {
     const ins = await env.DB.prepare("INSERT OR IGNORE INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held,invoice_dedup_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
       .bind(storedEventId, auth.companyCode, upperBranch, device ?? null, type, op, payloadToStore, created ?? null, now(), held, invoiceDedupKey).run();
     const fresh = (ins.meta?.changes ?? 0) > 0;
+    if (!fresh && returnReservation) {
+      // تقرير خامس عشر (بند 2): نفس منطق تراجع حركة المخزون جنبه - الحجز اتطبّق فعلًا، لكن الحدث
+      // خسر سباق الإدراج النهائي (مكرر حقيقي أو تعارض invoice_dedup_key) فمش هيتسجّل أصلًا - يبقى
+      // لازم نرجّع الحجز وإلا فضل مستهلك بلا أي حدث حقيقي يقابله.
+      await returnReservation.undo();
+    }
     if (!fresh && appliedLedgerMovements) {
       // الإدراج اتجاهل (OR IGNORE) - إما نفس event_id اتسجّل قبل كده (إعادة محاولة عادية) أو
       // (الحالة اللي بنعالجها هنا تحديدًا) خسر سباقًا على فهرس invoice_dedup_key لصالح حدث آخر
@@ -1471,18 +1540,10 @@ async function handlePush(req, env, auth, internalFromMobile = false) {
             .bind(auth.companyCode, upperBranch, invoiceForBal, ibc, iq).run();
         }
       }
-    } else if (fresh && type === "Return" && op === "Create" && returnBookkeeping) {
-      for (const item of returnBookkeeping.items) {
-        const ibc = String(item.Barcode ?? item.barcode ?? "").trim(), iq = Math.abs(Number(item.Quantity ?? item.quantity ?? 0));
-        if (ibc && Number.isFinite(iq) && iq > 0) {
-          const soldForBc = returnBookkeeping.sold.get(ibc) || 0;
-          await env.DB.prepare("INSERT INTO mobile_return_balances(company_code,branch_code,invoice_no,barcode,sold_quantity,returned_quantity) VALUES(?,?,?,?,?,0) ON CONFLICT(company_code,branch_code,invoice_no,barcode) DO UPDATE SET sold_quantity=excluded.sold_quantity")
-            .bind(auth.companyCode, upperBranch, returnBookkeeping.invoiceNo, ibc, soldForBc).run();
-          await env.DB.prepare("UPDATE mobile_return_balances SET returned_quantity=MIN(sold_quantity,returned_quantity+?) WHERE company_code=? AND UPPER(branch_code)=UPPER(?) AND invoice_no=? AND barcode=?")
-            .bind(iq, auth.companyCode, upperBranch, returnBookkeeping.invoiceNo, ibc).run();
-        }
-      }
     }
+    // تقرير خامس عشر (بند 2): الكتلة القديمة هنا (تحديث mobile_return_balances لحدث Return بعد
+    // الإدراج، بتحديث MIN غير مشروط وقت الكتابة) اتشالت - الحجز الذرّي (reserveReturnQuantities)
+    // أعلاه بقى بيطبّق نفس التحديث لكن *قبل* قبول الحدث وبضمان ذرّي حقيقي بدل تحديث غير مشروط.
     accepted.push(rawEventId);
   }
   const bc = auth.role === "branch" ? auth.code : (list[0]?.branchCode ?? list[0]?.BranchCode);
@@ -3432,38 +3493,33 @@ async function handleMobileReturn(req, env, auth) {
     Items: lines
   };
 
-  const statements = [];
-  for (const line of lines) {
-    const lineSold = roundReturnQty(sold.get(line.Barcode) || 0);
-    const lineReturned = Math.min(lineSold, roundReturnQty(returned.get(line.Barcode) || 0));
-    statements.push(
-      env.DB.prepare(
-        "INSERT INTO mobile_return_balances(company_code,branch_code,invoice_no,barcode,sold_quantity,returned_quantity) VALUES(?,?,?,?,?,?) " +
-        "ON CONFLICT(company_code,branch_code,invoice_no,barcode) DO UPDATE SET sold_quantity=excluded.sold_quantity,returned_quantity=MIN(excluded.sold_quantity,MAX(returned_quantity,excluded.returned_quantity))"
-      ).bind(auth.companyCode, branch, originalInvoiceNo, line.Barcode, lineSold, lineReturned)
-    );
+  // تقرير الفحص العميق (خامس عشر، بند 1 - الأهم/الحرج): الفحص أعلاه (rawQty > remaining) بيقرأ
+  // قيمة الكمية المتبقية قبل أي كتابة، فطلبين مرتجع متزامنين لنفس الفاتورة (بـ requestId/eventId
+  // مختلفين) ممكن الاتنين يعدّوا الفحص بنجاح اعتمادًا على نفس "المتبقي" القديم، ويتسجّل الاتنين
+  // فعليًا (بمبالغ استرداد حقيقية وحركة مخزون حقيقية)، فيتجاوز إجمالي المرتجع الكمية المباعة فعلًا.
+  // التحديثين القدام (upsert ثم UPDATE بـ CASE) ما كانوش حجزًا ذريًا حقيقيًا: كل قراءة/كتابة منفصلة
+  // تمامًا عن فحص rawQty>remaining فوق. نستبدلهم بخطوة حجز ذرّية واحدة عبر reserveReturnQuantities:
+  // تحديث شرطي واحد لكل صنف (UPDATE ... WHERE ROUND(returned_quantity+qty,4)<=sold_quantity+tol)
+  // بيتحقق فعليًا وقت الكتابة نفسها (لا وقت القراءة فقط)، فلو طلب متزامن سبق وحجز نفس الكمية، هذا
+  // التحديث يفشل (meta.changes=0) ويُرفض الحدث بدل ما يتسجّل فوق الحد.
+  const reservationLines = lines.map(line => ({ barcode: line.Barcode, qty: line.Quantity, soldQty: sold.get(line.Barcode) || 0 }));
+  const reservation = await reserveReturnQuantities(env, auth.companyCode, branch, branch, originalInvoiceNo, reservationLines);
+  if (!reservation.ok) {
+    await log(env, branch, "mobile", "Return", lines.length, "blocked", `رفض مرتجع موبايل للفاتورة ${originalInvoiceNo}: خسر سباق الحجز الذرّي على الصنف (${reservation.barcode})`, auth.companyCode);
+    return { status: 409, body: { error: "كمية المرتجع تجاوزت الكمية المتبقية فعليًا - على الأرجح بسبب مرتجع متزامن آخر لنفس الفاتورة", barcode: reservation.barcode } };
   }
-  for (const line of lines) {
-    statements.push(
-      env.DB.prepare(
-        "UPDATE mobile_return_balances SET returned_quantity=CASE " +
-        "WHEN (returned_quantity+?)>sold_quantity AND (returned_quantity+?)<=sold_quantity+0.0005 THEN sold_quantity " +
-        "ELSE ROUND(returned_quantity+?,4) END " +
-        "WHERE company_code=? AND branch_code=? AND invoice_no=? AND barcode=?"
-      ).bind(line.Quantity, line.Quantity, line.Quantity, auth.companyCode, branch, originalInvoiceNo, line.Barcode)
-    );
-  }
-  statements.push(
-    env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)")
-      .bind(eventId, auth.companyCode, branch, "android:" + auth.username, "Return", "Create", JSON.stringify(payload), timestamp, timestamp)
-  );
 
   try {
-    await env.DB.batch(statements);
+    await env.DB.prepare("INSERT INTO events(event_id,company,branch_code,device_id,entity_type,operation,payload,created_at,received_at,held) VALUES(?,?,?,?,?,?,?,?,?,0)")
+      .bind(eventId, auth.companyCode, branch, "android:" + auth.username, "Return", "Create", JSON.stringify(payload), timestamp, timestamp).run();
   } catch (err) {
+    // سواء كان هذا فعليًا إعادة إرسال لنفس requestId (الحدث اتسجل فعلًا من محاولة سابقة) أو خطأ
+    // حقيقي في الحفظ، الحجز اللي عملناه فوق في هذه المحاولة بالذات يبقى زائد/غير صحيح ولازم يُلغى:
+    // لو كان إعادة إرسال، المحاولة الأصلية الناجحة عندها حجزها الخاص محفوظ بالفعل.
+    await reservation.undo();
     const existing = await env.DB.prepare("SELECT id FROM events WHERE event_id=? AND company=?").bind(eventId, auth.companyCode).first();
     if (existing) return { status: 200, body: { accepted: true, eventId, duplicate: true } };
-    await log(env, branch, "mobile", "Return", lines.length, "error", err?.message || "return batch failed", auth.companyCode);
+    await log(env, branch, "mobile", "Return", lines.length, "error", err?.message || "return insert failed", auth.companyCode);
     return { status: 409, body: { error: "كمية المرتجع تجاوزت المتبقي أو تعذر حفظه" } };
   }
   // تقرير عاشر (بند 2): المرتجع هنا بيتسجل كحدث صحيح في events (فوق) لكن قبل هذا الإصلاح ما كانش
